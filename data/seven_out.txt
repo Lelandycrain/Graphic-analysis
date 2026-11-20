@@ -1,0 +1,42 @@
+[07:13:01] waiting for hist download ...
+[07:16:22] download_done=True
+[07:16:22] hist_cached=4996
+[07:16:22] run reg (block=False) ...
+[07:16:54] reg stream 500/4996 ok=473
+[07:17:28] reg stream 1000/4996 ok=948
+[07:18:01] reg stream 1500/4996 ok=1416
+[07:18:33] reg stream 2000/4996 ok=1885
+[07:19:00] reg stream 2500/4996 ok=2380
+[07:19:22] reg stream 3000/4996 ok=2811
+[07:19:55] reg stream 3500/4996 ok=3284
+[07:20:27] reg stream 4000/4996 ok=3764
+[07:20:59] reg stream 4500/4996 ok=4239
+[07:21:28] === reg ===
+[07:21:28] metrics={"total_return": 0.29006794999999985, "annual_return": 0.054291651226508586, "max_drawdown": -0.033795006290596175, "sharpe": 1.1800303091253206, "win_rate": 0.545045045045045, "profit_factor": 1.723757410054743, "n_trades": 222, "avg_hold_days": 3.608108108108108}
+[07:21:28] benchmark ret=0.7808 excess=-0.4907
+[07:21:28] --- 2019-2023 reg 分年 ---
+[07:21:28]        n   pnl_sum    win     avg
+year                             
+2019  19   -7365.0  0.368  -388.0
+2020  30  110142.0  0.767  3671.0
+2021  57   99816.0  0.579  1751.0
+2022  59   11201.0  0.424   190.0
+2023  57   81438.0  0.579  1429.0
+[07:21:28] run regnobuy (block=True) ...
+[07:22:00] regnobuy stream 500/4996 ok=473
+[07:22:34] regnobuy stream 1000/4996 ok=948
+[07:23:07] regnobuy stream 1500/4996 ok=1416
+[07:23:38] regnobuy stream 2000/4996 ok=1885
+[07:24:06] regnobuy stream 2500/4996 ok=2380
+[07:24:27] regnobuy stream 3000/4996 ok=2811
+[07:25:01] regnobuy stream 3500/4996 ok=3284
+[07:25:32] regnobuy stream 4000/4996 ok=3764
+[07:26:03] regnobuy stream 4500/4996 ok=4239
+[07:26:31] === regnobuy ===
+[07:26:31] metrics={"total_return": 0.010881329999999911, "annual_return": 0.0022490522579097227, "max_drawdown": -9.345999999998966e-05, "sharpe": 0.636923015099325, "win_rate": 1.0, "profit_factor": Infinity, "n_trades": 1, "avg_hold_days": 4.0}
+[07:26:31] benchmark ret=0.7808 excess=-0.7699
+[07:26:32] --- 2019-2023 regnobuy 分年 ---
+[07:26:32]       n  pnl_sum  win      avg
+year                          
+2020  1  10900.0  1.0  10900.0
+[07:26:32] ALL DONE

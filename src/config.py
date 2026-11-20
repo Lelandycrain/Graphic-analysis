@@ -1,0 +1,174 @@
+"""配置加载模块。
+
+读取 config/config.yaml，提供默认值与常量访问。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Dict
+
+import yaml
+
+# 项目根目录
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config" / "config.yaml"
+
+# ------------------------------------------------------------------
+# 硬编码常量：偏离值基准指数（A股口径，固定写死）
+#   偏离值 = 个股区间涨跌幅 - 基准指数区间涨跌幅（同期）
+# ------------------------------------------------------------------
+DEVIATION_BENCHMARK: Dict[str, str] = {
+    "sh_main": "000002",   # 沪市主板 -> 上证A股指数
+    "sz_main": "399107",   # 深市主板 -> 深证A股指数
+    "bse": "899050",       # 北交所   -> 北证50成份指数
+    "chinext": "399102",   # 创业板   -> 创业板综合指数
+    "star": "000688",      # 科创板   -> 上证科创板50成份指数
+}
+
+BENCHMARK_EXCHANGE: Dict[str, str] = {
+    "sh_main": "sh",
+    "sz_main": "sz",
+    "bse": "bj",
+    "chinext": "sz",
+    "star": "sh",
+}
+
+# 板块中文名
+BOARD_NAMES: Dict[str, str] = {
+    "sh_main": "沪市主板",
+    "sz_main": "深市主板",
+    "bse": "北交所",
+    "chinext": "创业板",
+    "star": "科创板",
+    "unknown": "未知",
+}
+
+DEFAULT_CONFIG: Dict[str, Any] = {
+    "paths": {
+        "data_dir": "data",
+        "cache_dir": "data/cache",
+        "output_dir": "output",
+    },
+    "data": {
+        "request_interval": 0.5,
+        "start_date": "20220101",
+        "end_date": "",
+    },
+    "tushare": {"token": ""},
+    "deviation_benchmark": dict(DEVIATION_BENCHMARK),
+    "benchmark_exchange": dict(BENCHMARK_EXCHANGE),
+    "risk": {
+        "severe_deviation_10d": 1.00,
+        "severe_deviation_30d": 2.00,
+        "warning_ratio": 0.80,
+        "abnormal_deviation_3d": {
+            "sh_main": 0.20,
+            "sz_main": 0.20,
+            "chinext": 0.30,
+            "star": 0.30,
+            "bse": 0.40,
+        },
+    },
+    "sentiment": {
+        "limit_up_down_ratio_strong": 3.0,
+        "limit_up_down_ratio_weak": 0.5,
+        "max_board_high": 6,
+        "max_board_low": 2,
+        "zhaban_rate_high": 0.40,
+        "zhaban_rate_low": 0.20,
+        "premium_strong": 0.05,
+        "premium_weak": -0.02,
+        # 情绪温度（分位数口径，见 docs/短线收益率因素与分析框架.md F1）
+        "temperature": {
+            "window": 60,
+            "min_periods": 20,
+            "delta_lookback": 3,
+            "weights": {
+                "zt_count": 25,
+                "max_board": 20,
+                "prev_zt_premium": 20,
+                "zhaban_rate": 15,
+                "limit_up_down_ratio": 10,
+                "damian_ratio": 10,
+            },
+            "ice_max": 20,
+            "repair_max": 45,
+            "divergence_min": 55,
+            "fermentation_max": 70,
+            "climax_min": 80,
+            "zhaban_rate_climax": 0.20,
+            "zhaban_rate_fermentation": 0.30,
+            "retreat_max": 45,
+            "retreat_drop": -10,
+        },
+    },
+    "selection": {
+        "min_pct_chg_5d": 0.10,
+        "min_turnover": 0.05,
+        "max_turnover": 0.35,
+        "min_amount": 2.0e8,
+        "max_float_mktcap": 3.0e10,
+        "new_high_window": 60,
+        "ma_periods": [5, 10, 20, 60],
+        # 选股综合打分权重（自动归一化）。
+        # 注意：v3 因子检验显示动量/换手/成交额类在 1~5 日为负 IC，
+        # 这里的先验权重只保证"可配置、可审计"，方向性重构需单独回测。
+        "weights": {"technical": 0.5, "leader": 0.3, "sector": 0.2},
+    },
+    "position": {
+        "total_capital": 1000000,
+        "max_single_position": 0.30,
+        "max_positions": 4,
+        "stop_loss_pct": 0.05,
+        "max_loss_per_trade": 0.02,
+        # 单一参数源：5 档仓位（992 分位口径，实盘/回测共用）
+        "bucket_cap": {1: 0.20, 2: 0.30, 3: 0.50, 4: 0.70, 5: 0.80},
+        # 6 阶段（温度口径，仅作为无 THS 数据时的本地替代）
+        "cycle_cap": {
+            "ice": 0.20,
+            "repair": 0.30,
+            "fermentation": 0.70,
+            "climax": 0.80,
+            "divergence": 0.40,
+            "retreat": 0.00,
+        },
+    },
+    "backtest": {
+        "commission_rate": 0.00025,
+        "stamp_duty": 0.0005,
+        "slippage": 0.001,
+        "limit_up_pct": {
+            "sh_main": 0.10,
+            "sz_main": 0.10,
+            "chinext": 0.20,
+            "star": 0.20,
+            "bse": 0.30,
+        },
+    },
+}
+
+
+def _deep_merge(base: Dict[str, Any], override: Dict[str, Any]) -> Dict[str, Any]:
+    """递归合并字典，override 覆盖 base。"""
+    result = dict(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _deep_merge(result[key], value)
+        else:
+            result[key] = value
+    return result
+
+
+def load_config(path: str | Path | None = None) -> Dict[str, Any]:
+    """加载配置，与默认值深度合并后返回。"""
+    config_path = Path(path) if path else DEFAULT_CONFIG_PATH
+    config = dict(DEFAULT_CONFIG)
+    if config_path.exists():
+        with open(config_path, "r", encoding="utf-8") as f:
+            user_config = yaml.safe_load(f) or {}
+        config = _deep_merge(config, user_config)
+    return config
+
+
+# 模块级默认可直接导入
+CONFIG: Dict[str, Any] = load_config()

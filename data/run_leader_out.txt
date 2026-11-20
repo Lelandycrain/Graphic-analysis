@@ -1,0 +1,20 @@
+[14:18:39] cached=5577
+[14:18:39] exclude=550 (北交所+ST/退市)
+[14:18:39] leader-model streaming start ...
+[14:19:28] stream 500/5577 ok=475
+[14:20:04] stream 1000/5577 ok=950
+[14:20:41] stream 1500/5577 ok=1417
+[14:21:16] stream 2000/5577 ok=1884
+[14:21:49] stream 2500/5577 ok=2379
+[14:22:22] stream 3000/5577 ok=2856
+[14:22:54] stream 3500/5577 ok=3323
+[14:23:28] stream 4000/5577 ok=3814
+[14:24:00] stream 4500/5577 ok=4292
+[14:24:32] stream 5000/5577 ok=4778
+[14:24:46] stream 5500/5577 ok=4989
+[14:24:54] n_stocks=4989 n_traded=499 n_signals=598
+[14:24:54] benchmark ret=0.1769 dd=-0.2944
+[14:24:54] metrics={"total_return": -0.66881748, "annual_return": -0.332869592468403, "max_drawdown": -0.6691331468299354, "sharpe": -3.512533712604337, "win_rate": 0.28205128205128205, "profit_factor": 0.4918358979296175, "n_trades": 507, "avg_hold_days": 3.1972386587771204}
+[14:24:54] excess=-0.8458
+[14:24:54] cycle_dist={'fermentation': 325, 'divergence': 293, 'repair': 39, 'retreat': 13, 'ice': 9, 'climax': 9}
+[14:24:54] ALL DONE

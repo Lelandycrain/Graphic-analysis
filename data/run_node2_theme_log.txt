@@ -1,0 +1,19 @@
+[20:29:50] codes=5578 code2ind=5657
+[20:30:04] cached=5577 exclude=550
+[20:30:04] node2-theme streaming start ...
+[20:31:36] stream 500/5577 ok=475
+[20:32:35] stream 1000/5577 ok=950
+[20:33:36] stream 1500/5577 ok=1417
+[20:34:31] stream 2000/5577 ok=1884
+[20:35:29] stream 2500/5577 ok=2379
+[20:36:22] stream 3000/5577 ok=2856
+[20:37:21] stream 3500/5577 ok=3323
+[20:38:20] stream 4000/5577 ok=3814
+[20:39:19] stream 4500/5577 ok=4292
+[20:40:16] stream 5000/5577 ok=4778
+[20:40:38] stream 5500/5577 ok=4989
+[20:41:04] n_stocks=4989 n_traded=660 n_signals=853 n_big_theme=34535 n_duanban=51354
+[20:41:04] benchmark ret=0.1769 dd=-0.2944
+[20:41:04] metrics={"total_return": 0.14033883000000014, "annual_return": 0.049277423418664146, "max_drawdown": -0.028824081862575346, "sharpe": 1.5234880302961393, "win_rate": 0.5443037974683544, "profit_factor": 2.1384008154841894, "n_trades": 79, "avg_hold_days": 4.632911392405063}
+[20:41:04] excess=-0.0366
+[20:41:05] ALL DONE

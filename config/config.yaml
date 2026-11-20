@@ -1,0 +1,150 @@
+# ============================================================
+# 短线（持股 1~5 天）量化交易模型 配置文件
+# ============================================================
+
+paths:
+  data_dir: "data"
+  cache_dir: "data/cache"
+  output_dir: "output"
+
+data:
+  # akshare 请求间隔（秒），避免被限流/封禁
+  request_interval: 0.5
+  # 批量下载的起始日期（YYYYMMDD）
+  start_date: "20220101"
+  # 结束日期，留空表示到今天
+  end_date: ""
+
+tushare:
+  # tushare pro token；留空则自动降级为纯 akshare 模式
+  token: ""
+
+# ------------------------------------------------------------
+# 偏离值基准指数（A股口径，固定写死）
+#   偏离值 = 个股区间涨跌幅 - 基准指数区间涨跌幅（同期）
+# ------------------------------------------------------------
+deviation_benchmark:
+  sh_main: "000002"    # 沪市主板 -> 上证A股指数
+  sz_main: "399107"    # 深市主板 -> 深证A股指数
+  bse: "899050"        # 北交所   -> 北证50成份指数
+  chinext: "399102"    # 创业板   -> 创业板综合指数
+  star: "000688"       # 科创板   -> 上证科创板50成份指数
+
+# 基准指数所属交易所（用于 akshare 前缀）
+benchmark_exchange:
+  sh_main: "sh"
+  sz_main: "sz"
+  bse: "bj"
+  chinext: "sz"
+  star: "sh"
+
+# ------------------------------------------------------------
+# 排雷风控：严重异常波动阈值（偏离值累计）
+# ------------------------------------------------------------
+risk:
+  severe_deviation_10d: 1.00    # 10日偏离值 >= +100%  -> 严重异动
+  severe_deviation_30d: 2.00    # 30日偏离值 >= +200%  -> 严重异动
+  warning_ratio: 0.80           # 达到阈值的 80% 即预警
+  # 各板块"异常波动"口径（连续3日偏离值累计）
+  abnormal_deviation_3d:
+    sh_main: 0.20
+    sz_main: 0.20
+    chinext: 0.30
+    star: 0.30
+    bse: 0.40
+
+# ------------------------------------------------------------
+# 情绪周期：指标阈值
+# ------------------------------------------------------------
+sentiment:
+  # 涨停/跌停家数比
+  limit_up_down_ratio_strong: 3.0
+  limit_up_down_ratio_weak: 0.5
+  # 连板高度
+  max_board_high: 6
+  max_board_low: 2
+  # 炸板率
+  zhaban_rate_high: 0.40
+  zhaban_rate_low: 0.20
+  # 昨日涨停今日溢价（平均涨幅）
+  premium_strong: 0.05
+  premium_weak: -0.02
+  # 情绪温度：把绝对阈值换成分位数（自适应牛熊），对应 F1
+  temperature:
+    window: 60            # 滚动分位窗口（交易日）
+    min_periods: 20       # 分位计算最少样本
+    delta_lookback: 3     # ΔT = T(t) - T(t-3)
+    weights:              # 1~5 日收益解释力先验，和为 100
+      zt_count: 25
+      max_board: 20
+      prev_zt_premium: 20
+      zhaban_rate: 15
+      limit_up_down_ratio: 10
+      damian_ratio: 10
+    ice_max: 20           # T < 20 且 ΔT<=0 -> 冰点
+    repair_max: 45        # 20<=T<45 且 ΔT>0 -> 修复
+    divergence_min: 55    # 55<=T<80 且 ΔT<0 -> 分歧
+    fermentation_max: 70  # 45<=T<70 且 ΔT>0 -> 发酵
+    climax_min: 80        # T>=80 且炸板率低 -> 高潮
+    zhaban_rate_climax: 0.20
+    zhaban_rate_fermentation: 0.30
+    retreat_max: 45       # T<45 且 ΔT<=-10 且溢价为负 -> 退潮
+    retreat_drop: -10
+
+# ------------------------------------------------------------
+# 选股：强势股筛选阈值
+# ------------------------------------------------------------
+selection:
+  min_pct_chg_5d: 0.10      # 近5日涨幅下限
+  min_turnover: 0.05        # 最低换手率
+  max_turnover: 0.35        # 最高换手率（过热）
+  min_amount: 200000000      # 最低成交额（2亿）
+  max_float_mktcap: 30000000000  # 自由流通市值上限（300亿）
+  new_high_window: 60       # 多少日新高
+  ma_periods: [5, 10, 20, 60]
+  # 选股综合打分权重（自动归一化；改这里不用改代码）
+  # 注意：v3 因子检验显示动量/换手/成交额类在 1~5 日为负 IC，
+  # 当前权重是"可配置的先验"，方向性重构（反向筛选）需单独回测。
+  weights:
+    technical: 0.5
+    leader: 0.3
+    sector: 0.2
+
+# ------------------------------------------------------------
+# 仓位管理：按情绪周期映射总仓位上限
+# ------------------------------------------------------------
+position:
+  total_capital: 1000000    # 初始资金
+  max_single_position: 0.30 # 单票上限
+  max_positions: 4          # 最大持仓数
+  stop_loss_pct: 0.05       # 单笔止损（相对成本）
+  max_loss_per_trade: 0.02  # 单笔最大亏损占总资金
+  # 单一参数源：5 档仓位（992 分位口径，实盘/回测共用）
+  bucket_cap:
+    1: 0.20
+    2: 0.30
+    3: 0.50
+    4: 0.70
+    5: 0.80
+  # 6 阶段（温度口径，仅作为无 THS 数据时的本地替代）
+  cycle_cap:
+    ice: 0.20          # 冰点
+    repair: 0.30       # 修复（实测次日溢价最低，下调）
+    fermentation: 0.70 # 发酵
+    climax: 0.80       # 高潮
+    divergence: 0.40   # 分歧
+    retreat: 0.00      # 退潮
+
+# ------------------------------------------------------------
+# 回测参数
+# ------------------------------------------------------------
+backtest:
+  commission_rate: 0.00025   # 佣金（双边万2.5）
+  stamp_duty: 0.0005         # 印花税（卖出千0.5）
+  slippage: 0.001            # 滑点
+  limit_up_pct:             # 各板块涨停幅度
+    sh_main: 0.10
+    sz_main: 0.10
+    chinext: 0.20
+    star: 0.20
+    bse: 0.30
