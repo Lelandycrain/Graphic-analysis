@@ -133,7 +133,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "us10y_bp_panic": 50.0,      # 20 日上行 >= 50bp 直接 risk_off
         "qvix_jump": 5.0,            # 5 日跳升 >= 5 且汇率/美元走弱 -> 至少 caution
         "weights": {"dxy": 0.30, "us10y": 0.30, "cny": 0.20, "qvix": 0.20},
-        "cap_mult": {"risk_on": 1.0, "neutral": 1.0, "caution": 0.7, "risk_off": 0.3},
+        # 实测校准（2026-11-21；200 只/1627 事件 与 600 只/5522 事件，2019–2023）：
+        #   risk_off 打板 T+1 期望 -2.19% ~ -3.50%，胜率 33%~38%（p=0.003）-> 强证据，压到 0.2
+        #   caution  打板 T+1 期望 +3.63%（600只样本，p=0.003）：**不降反升** -> 不缩减、不限模式
+        #   neutral  无稳定方向（T+1 略好、T+3/T+5 略差）-> 1.0
+        "cap_mult": {"risk_on": 1.0, "neutral": 1.0, "caution": 1.0, "risk_off": 0.2},
     },
     "sentiment": {
         "limit_up_down_ratio_strong": 3.0,

@@ -36,15 +36,17 @@ REGIMES = ("risk_on", "neutral", "caution", "risk_off")
 REGIME_TEXT: Dict[str, str] = {
     "risk_on": "全球流动性宽松/风险偏好上行：可正常执行，题材弹性可放大",
     "neutral": "中性：按情绪与板块阶段执行，不做额外的宏观加减仓",
-    "caution": "收紧预警（美元走强/美债上行/汇率贬值/波动抬升）：仓位打折，禁追高",
-    "risk_off": "风险偏好崩塌：只做超跌与防御，禁止打板/隔夜重仓",
+    "caution": "收紧预警（美元/美债/汇率走弱）：**仅作预警标签**——实测该档打板溢价不降反升，不缩减仓位、不限模式",
+    "risk_off": "风险偏好崩塌：只做超跌与防御，禁止打板/接力，禁止隔夜重仓",
 }
 
 # 每档允许的进场模式（与 docs 9.5 的六种模式对应）
+# 实测（2026-11-21）：只有 risk_off 档的止损证据充分（打板 T+1 期望 -3.50%，p=0.003）；
+# caution 档与 risk_on 无显著差异（p=0.59），故 caution 不限制模式，只保留隔夜提示。
 REGIME_MODES: Dict[str, Dict[str, bool]] = {
     "risk_on": {"打板": True, "半路": True, "低吸": True, "弱转强": True, "首板接力": True},
     "neutral": {"打板": True, "半路": True, "低吸": True, "弱转强": True, "首板接力": True},
-    "caution": {"打板": False, "半路": True, "低吸": True, "弱转强": True, "首板接力": False},
+    "caution": {"打板": True, "半路": True, "低吸": True, "弱转强": True, "首板接力": True},
     "risk_off": {"打板": False, "半路": False, "低吸": True, "弱转强": False, "首板接力": False},
 }
 
@@ -334,7 +336,7 @@ def macro_score(features: Dict[str, Any], config: Optional[Mapping[str, Any]] = 
 
     cap_map = dict(c.get("cap_mult") or {})
     cap_mult = float(cap_map.get(regime, {"risk_on": 1.0, "neutral": 1.0,
-                                          "caution": 0.7, "risk_off": 0.3}.get(regime, 1.0)))
+                                          "caution": 1.0, "risk_off": 0.2}.get(regime, 1.0)))
     return {"score": round(score, 1), "points": total, "regime": regime, "cap_mult": cap_mult,
             "reasons": reasons, "subs": subs, "overrides": overrides, "detail": pts}
 
@@ -378,10 +380,13 @@ def macro_playbook(regime: str) -> Dict[str, Any]:
     return {
         "regime": key,
         "cap_mult": float(cap_map.get(key, {"risk_on": 1.0, "neutral": 1.0,
-                                            "caution": 0.7, "risk_off": 0.3}.get(key, 1.0))),
+                                            "caution": 1.0, "risk_off": 0.2}.get(key, 1.0))),
         "modes": REGIME_MODES[key],
         "text": REGIME_TEXT[key],
-        "overnight": "允许隔夜" if key in ("risk_on", "neutral") else "尽量日内了结/减半隔夜",
+        "overnight": {"risk_on": "允许隔夜",
+                      "neutral": "允许隔夜",
+                      "caution": "允许隔夜（实测无隔夜惩罚证据）",
+                      "risk_off": "禁止隔夜（当日了结）"}.get(key, "按情绪规则"),
     }
 
 

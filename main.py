@@ -444,6 +444,58 @@ def cmd_factor_sign(args):
     return 0
 
 
+def cmd_macro_study(args):
+    """M1 分档验证：regime 是否解释「涨停次日溢价」与「市场次日收益」。"""
+    from src.factors.macro import fetch_macro_panel
+
+    loaded = _load_daily_map(args)
+    if loaded is None:
+        return 1
+    daily_map, _codes = loaded
+    horizons = tuple(int(h) for h in str(args.horizons).split(",") if str(h).strip())
+
+    print(f"加载 {len(daily_map)} 只 | 拉取 M1 面板 {args.start}~{args.end} ...")
+    panel = fetch_macro_panel(start_date=args.start, end_date=args.end)
+    if panel is None or panel.empty:
+        print("M1 面板为空（网络/限流）；可手工维护 data/macro/manual.csv 后再跑")
+        return 1
+    print(f"M1 面板: {panel.index.min():%Y-%m-%d} ~ {panel.index.max():%Y-%m-%d} | 列={list(panel.columns)}")
+
+    from src.research.macro_regime_study import run_study
+
+    res = run_study(daily_map, panel, horizons=horizons, shift_bars=args.shift,
+                    n_perm=max(200, int(args.perm)))
+    print("regime 天数:", res["regime_counts"])
+    print(f"涨停事件: {res['event_count']}")
+
+    frames = []
+    for h in horizons:
+        perf = res["performance"].get(h)
+        if perf is None or perf.empty:
+            continue
+        print(f"\n=== T+{h} 涨停次日（按 M1 分档；regime 已滞后 {args.shift} 日）===")
+        print(perf.to_string(index=False))
+        print("结论:", res["verdicts"][h])
+        frames.append(perf.assign(horizon=h))
+
+    if not res["market_stats"].empty:
+        print("\n=== 全样本等权日收益（按 M1 分档）===")
+        print(res["market_stats"].to_string(index=False))
+
+    out = args.out or "output/macro_study.csv"
+    import os
+    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+    if frames:
+        import pandas as pd
+        pd.concat(frames, ignore_index=True).to_csv(out, index=False, encoding="utf-8-sig")
+        print(f"\n明细: {out}")
+        print(f"市场分档: {out.replace('.csv', '_market.csv')}")
+        if not res["market_stats"].empty:
+            res["market_stats"].to_csv(out.replace(".csv", "_market.csv"),
+                                       index=False, encoding="utf-8-sig")
+    return 0
+
+
 def cmd_walk_forward(args):
     """F10 样本外：滚动训练/测试，训练段选出场参数、测试段评估。"""
     import json
@@ -805,6 +857,16 @@ def main(argv=None):
     p_fs.add_argument("--horizons", default="1,3,5", help="未来收益期，逗号分隔")
     p_fs.add_argument("--q", type=int, default=5, help="分层组数")
     p_fs.set_defaults(func=cmd_factor_sign)
+
+    p_ms = sub.add_parser("macro-study", help="M1 分档验证：regime 能否解释涨停次日溢价")
+    _add_universe_args(p_ms)
+    p_ms.add_argument("--horizons", default="1,3,5", help="未来收益期，逗号分隔")
+    p_ms.add_argument("--shift", type=int, default=1,
+                      help="regime 对齐滞后交易日（默认 1，防未来函数；0=不滞后）")
+    p_ms.add_argument("--out", default="output/macro_study.csv", help="明细输出 CSV")
+    p_ms.add_argument("--perm", type=int, default=1000, help="置换检验次数（默认 1000）")
+    p_ms.set_defaults(func=cmd_macro_study)
+
 
 
     p_wf = sub.add_parser("walk-forward", help="F10 滚动训练/测试（样本外检验）")

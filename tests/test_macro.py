@@ -61,7 +61,8 @@ def test_caution_from_mild_tightening():
     s = macro_score(macro_features(_panel(n=40, dxy_trend=0.001, qvix_level=22.0)))
     assert s["points"] == 3
     assert s["regime"] == "caution"
-    assert s["cap_mult"] == 0.7
+    # 实测（p=0.59）不支持该档缩减仓位 -> 乘数 1.0
+    assert s["cap_mult"] == 1.0
 
 
 def test_neutral_from_single_half_threshold():
@@ -75,7 +76,7 @@ def test_neutral_from_single_half_threshold():
 def test_risk_off_by_override():
     # QVIX 40 单独就足以 risk_off
     s1 = macro_score(macro_features(_panel(n=40, qvix_level=40.0)))
-    assert s1["regime"] == "risk_off" and s1["cap_mult"] == 0.3
+    assert s1["regime"] == "risk_off" and s1["cap_mult"] == 0.2
     assert any("QVIX" in x for x in s1["overrides"])
 
     # 人民币 20 日贬值 3%
@@ -113,15 +114,19 @@ def test_snapshot_and_cap():
     assert snap["regime"] == "risk_off"
     assert snap["modes"]["打板"] is False and snap["modes"]["低吸"] is True
     assert "禁止打板" in snap["text"]
-    assert abs(apply_macro_cap(0.8, snap) - 0.24) < 1e-9
+    assert abs(apply_macro_cap(0.8, snap) - 0.16) < 1e-9
     assert apply_macro_cap(0.8, None) == 0.8
 
 
 def test_playbook():
     pb = macro_playbook("caution")
-    assert pb["cap_mult"] == 0.7
-    assert pb["modes"]["打板"] is False and pb["modes"]["低吸"] is True
-    assert "日内" in pb["overnight"]
+    assert pb["cap_mult"] == 1.0                 # 实测不显著 -> 不缩减
+    assert pb["modes"]["打板"] is True
+    assert "隔夜" in pb["overnight"]
+    pb_off = macro_playbook("risk_off")
+    assert pb_off["cap_mult"] == 0.2
+    assert pb_off["modes"]["打板"] is False and pb_off["modes"]["低吸"] is True
+    assert "禁止隔夜" in pb_off["overnight"]
     assert macro_playbook("unknown")["regime"] == "neutral"
 
 

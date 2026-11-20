@@ -48,13 +48,27 @@ class BulkDownloader:
         code = normalize_code(code)
         return self.cache_dir / f"{code}_{self.start_date}_{self.end_date}.pkl"
 
+    def _candidate_paths(self, code: str) -> list[Path]:
+        """缓存文件名的容错顺序：精确 -> 无日期后缀 -> 任意日期后缀（新到旧）。
+
+        历史缓存里有大量 `{code}.pkl`（早期脚本未带日期），若只认精确名会全部漏读。
+        """
+        code = normalize_code(code)
+        cands = [self.cache_path(code), self.cache_dir / f"{code}.pkl"]
+        try:
+            dated = sorted(self.cache_dir.glob(f"{code}_*.pkl"), reverse=True)
+            cands.extend(dated)
+        except OSError:
+            pass
+        return cands
+
     def load_cached(self, code: str) -> Optional[pd.DataFrame]:
-        p = self.cache_path(code)
-        if p.exists():
-            try:
-                return pd.read_pickle(p)
-            except Exception:  # noqa: BLE001
-                return None
+        for p in self._candidate_paths(code):
+            if p.exists():
+                try:
+                    return pd.read_pickle(p)
+                except Exception:  # noqa: BLE001
+                    continue
         return None
 
     def _fetch_one(self, code: str) -> Optional[pd.DataFrame]:
