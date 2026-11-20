@@ -121,6 +121,20 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "debt_ratio_max": 0.60,
         "growth_min": 0.15,
     },
+    # M1 全球流动性与风险偏好（见 docs/因素专项_M1_全球流动性与风险偏好.md）
+    "macro": {
+        "lookback": 20,
+        "dxy_chg_strong": 0.02,      # 20 日美元升值 > 2% 视为收紧
+        "us10y_bp_strong": 30.0,     # 20 日美债10Y 上行 > 30bp
+        "cny_dep_strong": 0.015,     # 20 日人民币贬值 > 1.5%
+        "qvix_high": 25.0,           # QVIX 高于 25 开始扣分
+        "qvix_panic": 35.0,          # QVIX >= 35 直接 risk_off
+        "cny_dep_panic": 0.025,      # 20 日贬值 >= 2.5% 直接 risk_off
+        "us10y_bp_panic": 50.0,      # 20 日上行 >= 50bp 直接 risk_off
+        "qvix_jump": 5.0,            # 5 日跳升 >= 5 且汇率/美元走弱 -> 至少 caution
+        "weights": {"dxy": 0.30, "us10y": 0.30, "cny": 0.20, "qvix": 0.20},
+        "cap_mult": {"risk_on": 1.0, "neutral": 1.0, "caution": 0.7, "risk_off": 0.3},
+    },
     "sentiment": {
         "limit_up_down_ratio_strong": 3.0,
         "limit_up_down_ratio_weak": 0.5,

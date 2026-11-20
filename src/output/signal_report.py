@@ -8,6 +8,7 @@ import pandas as pd
 
 from src.config import CONFIG, DEVIATION_BENCHMARK
 from src.factors.leader import rank_leaders
+from src.factors.macro import apply_macro_cap, format_macro_line, macro_snapshot
 from src.factors.sentiment import get_market_sentiment
 from src.factors.technical import add_indicators
 from src.strategy import emotion_cycle as ec
@@ -84,6 +85,14 @@ class DailySignalGenerator:
         # 板块阶段（S1~S5）：涨停池必填；有候选池日线时用真实日收益算涨幅与广度
         sector_stage = sector_stage_table(zt, daily_map=daily_map, config=self.config)
 
+        # M1 全球流动性与风险偏好：只改仓位上限与允许模式，不进选股打分
+        macro = macro_snapshot(config=self.config)
+        if isinstance(sector_stage, pd.DataFrame) and not sector_stage.empty:
+            sector_stage = sector_stage.copy()
+            sector_stage["cap_after_macro"] = sector_stage["cap"].apply(
+                lambda c: round(apply_macro_cap(c, macro), 4)
+            )
+
         return {
             "date": date_str,
             "sentiment": sentiment,
@@ -93,6 +102,7 @@ class DailySignalGenerator:
             "modes": ec.allowed_modes(cycle),
             "market_pattern": market_pattern,
             "sector_stage": sector_stage,
+            "macro": macro,
             "leaders": leaders.head(20) if not leaders.empty else leaders,
             "candidates": candidates,
             "index_map_boards": list(index_map.keys()),
@@ -115,13 +125,21 @@ class DailySignalGenerator:
                 f"大盘形态: {mp.get('name')}({mp.get('pattern')}) "
                 f"确认={mp.get('confirmed')} 倾向={mp.get('action')}"
             )
+        macro = report.get("macro")
+        if macro:
+            lines.append(format_macro_line(macro))
+            if macro.get("text"):
+                lines.append(f"  → {macro['text']}")
         sectors = report.get("sector_stage")
         if isinstance(sectors, pd.DataFrame) and not sectors.empty:
             lines.append("--- 板块阶段 (Top5) ---")
             for _, r in sectors.head(5).iterrows():
+                cap_after = r.get("cap_after_macro")
+                cap_txt = f"{r['cap']:.0%}" if cap_after is None or pd.isna(cap_after) else \
+                    f"{r['cap']:.0%}→{cap_after:.0%}"
                 lines.append(
                     f"  {r['sector']} | {r['stage']} {r['stage_name']} | "
-                    f"涨停{r['limit_up_count']} 高度{r['board_max']} 仓位上限{r['cap']:.0%}"
+                    f"涨停{r['limit_up_count']} 高度{r['board_max']} 仓位上限{cap_txt}"
                 )
         leaders = report.get("leaders")
         if leaders is not None and not leaders.empty:

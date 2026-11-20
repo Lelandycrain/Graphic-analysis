@@ -7,6 +7,7 @@
 > **v2.1（2026-11-20）**：已合并历史备份 `2.md`（v1.3 规则库）的精华——第 0 章约定、10 维度映射、两套情绪口径、四类资金识别、开仓 AND 清单与硬否决、偏离值严格口径与预警区、强势股加权评分、仓位闭环与八条铁律、附录A~E；历史版本差异见[附录D 修订记录](#附录d-修订记录)。
 > **v2.2（2026-11-20）**：文档规则已落到代码——`risk_filter` 逐日累加偏离值 + 四级预警 + 3 日异动 INFO + 次日跌停风险分；新增 `strategy/pattern.py`（P1~P8）与 `strategy/sector_stage.py`（S1~S5）；配置新增 `pattern` / `sector_stage` / `risk.warning_levels` 段。
 > **v2.3（2026-11-20）**：补齐 C 层与风格因子（`chips.py` 套牢盘、`style.py` 大小盘、`fundamental.py` 财务门槛），日报输出大盘形态与板块阶段，新增 `main.py factor-sign` 做因子方向体检（A2/A5/A6 的负 IC 必须先用它验证再决定是否反向使用）。
+> **v2.5（2026-11-20）**：M1（全球流动性与风险偏好）已按"费曼式"逐项展开成独立专项文档，并落地为 `src/factors/macro.py`——4 个读数 → 0~9 离散触发分 → 4 档 regime → 仓位乘数（1.0/0.7/0.3）+ 模式白名单；日报直接输出 `M1: regime (points x/9) cap×…`。
 
 ## 0. 文档说明与约定
 
@@ -159,7 +160,7 @@
 
 | 编号 | 因素 | 层 | 核心指标口径 | 长线 | 中线 | 短线 | 代码落点 / 数据 |
 |---|---|---|---|---|---|---|---|
-| **M1** | 全球流动性与风险偏好 | 宏观 | 美元指数、美债 10Y、VIX、USDCNH | ● | ○ | — | ⏳ 未接入（宏观库） |
+| **M1** | 全球流动性与风险偏好 | 宏观 | 美元指数、美债 10Y、VIX/QVIX、USDCNH | ● | ○ | — | `src/factors/macro.py`（详见[M1 专项](因素专项_M1_全球流动性与风险偏好.md)） |
 | **M2** | 国内货币与信用条件 | 宏观 | 政策利率、DR007、社融/M1−M2、LPR | ●● | ● | ○ | ⏳ 未接入 |
 | **M3** | 政策与交易制度 | 宏观 | 产业政策级别、监管口径、T+1/涨跌停/减持规则 | ● | ● | ● | `src/utils.py:get_limit_pct`（制度硬编码） |
 | **M4** | 经济与盈利周期 | 宏观 | PMI、PPI、工业企业利润、全 A 盈利增速 | ●● | ● | — | ⏳ 未接入 |
@@ -186,6 +187,7 @@
 | **X0** | 研究过程（元因素） | 元 | Rank IC、分层收益、walk-forward、样本外 | ● | ● | ● | `research/factor_ic.py`、`data_audit.py` |
 
 > 标记说明：`⏳ 未接入` = 当前代码没有该数据通路，属于**能力缺口**；`部分` = 有替代代理但不是真口径。这张表同时是**开发路线图**：长线/中线之所以"做不了"，不是逻辑不清，而是 C/I/M 层数据没接。
+> **逐项专项**：M1 已展开为《[因素专项_M1_全球流动性与风险偏好](因素专项_M1_全球流动性与风险偏好.md)》（定义 → 本质 → 为什么短线必看 → 指标与数据实测 → 同花顺替代 → 打分定档 → 代码 → 落到每一笔交易 → 证伪检验）。其余 23 项按同一模板逐步补齐。
 
 #### 1.2.3 原"六维框架"与"补充维度"落到哪里（原判断全部保留，只换编号）
 
@@ -1507,6 +1509,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | **v2.2** | 2026-11-20 | **文档规则落到代码**：① `risk_filter` 偏离值改为**逐日差值累加**（保留 interval 对照）+ 四级预警 `classify_deviation_level` + 3 日异动 INFO（不否决）+ 次日跌停风险分；② 新增 `strategy/pattern.py`（P1~P8 形态 + 优先级 + 3 日确认）；③ 新增 `strategy/sector_stage.py`（S1~S5 阶段 + 仓位计划 + 阶段确认）；④ 配置新增 `risk.warning_levels/deviation_method/limit_down_score`、`pattern`、`sector_stage` 段；⑤ 新增测试 `test_pattern.py`(8)、`test_sector_stage.py`(8)、`test_risk_deviation.py`(7)，全量 123 项通过 |
 | **v2.3** | 2026-11-20 | **补 C 层/风格因子 + 接入日报 + 因子方向体检**：① `factors/chips.py`（套牢盘/获利盘/成本偏离）；② `factors/style.py`（大小盘风格比 + 联网快照）；③ `factors/fundamental.py`（财务解析 + L1/L2 质量门槛，含"比率列 %/倍数"自适应）；④ `strategy/sector_stage.sector_stage_table()` 从涨停池聚合板块阶段；⑤ `signal_report` 输出**大盘形态 + 板块阶段**（并落 `*_sectors.csv`）；⑥ `research/factor_sign.py` + `main.py factor-sign`（IC + 分层单调性 → 正向/反向/剔除，专治 A2/A5/A6 负 IC）；⑦ `factor_ic` 新增 `ma_bull`/`limit_up_20d`/`trapped_60` 因子；⑧ 配置新增 `fundamental` 段；新增测试 10 项，全量 **133 项通过** |
 | **v2.4** | 2026-11-20 | **实测因子方向并回写文档**：`main.py factor-sign`（25 只/688 交易日/15,254 行）显示 **A1/A2/A5/A6 全部反向**（ret_5d −0.054、limit_up_20d −0.069、turnover_5d −0.070 @5日），仅 `trapped_60` 稳定正向（+0.059，t=5.59）→ 新增 §13.2.1 记录该结论与"不能照抄权重"的处理方式；同时修复 `.gitignore` 把 `src/output` 源码包误忽略的问题（改为 `/output/`） |
+| **v2.5** | 2026-11-20 | **M1 逐项展开（费曼式）**：新增《因素专项_M1_全球流动性与风险偏好》（定义/本质/为什么必看/指标实测/同花顺替代/打分定档/代码/落到每笔交易/证伪）；新增 `src/factors/macro.py`（美债10Y + 人民币中间价 + QVIX 三路实测可用，DXY/VIX 走 `data/macro/manual.csv` 手工层）；`signal_report` 输出 M1 档位与 `cap×`；配置新增 `macro` 段；新增测试 12 项（全量 **145 项通过**）。M1 定档用**离散触发分 0~9**（可审计），连续分仅展示 |
 
 ---
 
@@ -1522,6 +1525,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 第 7 章（情绪） | `src/factors/sentiment.py`、`src/strategy/emotion_cycle.py`、`src/factors/ths_proxy.py` | 温度 T / 6 阶段 / 5 档 cap |
 | 1.2 节 C5 筹码 | `src/factors/chips.py` | `trapped_ratio` / `avg_cost_gap` / `chips_snapshot` |
 | 1.2 节 I6 风格 | `src/factors/style.py` | `style_ratio` / `style_snapshot` / `fetch_style_snapshot` |
+| 1.2 节 M1 宏观 | `src/factors/macro.py` | `fetch_macro_panel` / `macro_score` / `apply_macro_cap` / `regime_stats` |
 | 1.2 节 C1/C2 财务 | `src/factors/fundamental.py` | `parse_financials` / `fundamental_metrics` / `quality_gate` |
 | 日报输出 | `src/output/signal_report.py` | 情绪 + **大盘形态** + **板块阶段** + 龙头 + 候选 |
 | 因子方向体检 | `src/research/factor_sign.py`、`main.py factor-sign` | IC + 分层单调性 → 正向/反向/剔除 |
