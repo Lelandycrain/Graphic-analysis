@@ -1,0 +1,154 @@
+"""每日信号报告：市场情绪 + 龙头梯队 + 强势候选 + 操作建议。"""
+from __future__ import annotations
+
+import logging
+from typing import Dict, List, Optional
+
+import pandas as pd
+
+from src.config import CONFIG, DEVIATION_BENCHMARK
+from src.factors.leader import rank_leaders
+from src.factors.sentiment import get_market_sentiment
+from src.factors.technical import add_indicators
+from src.strategy import emotion_cycle as ec
+from src.strategy.pattern import classify_pattern
+from src.strategy.sector_stage import sector_stage_table
+from src.strategy.stock_selection import select_candidates
+from src.utils import get_board
+
+logger = logging.getLogger(__name__)
+
+
+class DailySignalGenerator:
+    def __init__(self, fetcher, config: Optional[Dict] = None):
+        self.fetcher = fetcher
+        self.config = config or CONFIG
+
+    def generate(self, date_str: str, universe: Optional[List[str]] = None,
+                 top_n: int = 20, max_universe: int = 40) -> Dict[str, object]:
+        """生成某一交易日的信号报告。"""
+        sentiment = get_market_sentiment(self.fetcher, date_str, self.config)
+        cycle = sentiment.get("cycle", "ice")
+
+        zt = self.fetcher.get_limit_up_pool(date_str)
+        leaders = rank_leaders(zt)
+
+        # 候选池：优先用传入 universe，否则取涨停池（按龙头评分取前 max_universe）
+        codes: List[str] = []
+        if universe:
+            codes = [str(c).zfill(6) for c in universe]
+        elif leaders is not None and not leaders.empty:
+            codes = leaders["code"].astype(str).str.zfill(6).tolist()
+        elif zt is not None and not zt.empty and "代码" in zt.columns:
+            codes = zt["代码"].astype(str).str.zfill(6).tolist()
+        codes = codes[:max_universe]
+
+        # 按板块分别取基准指数（约 150 自然日窗口，满足 10/30 日偏离值）
+        end_ts = pd.to_datetime(date_str, format="%Y%m%d", errors="coerce")
+        start_str = (end_ts - pd.Timedelta(days=150)).strftime("%Y%m%d")
+        index_map: Dict[str, pd.DataFrame] = {}
+        for board, idx_code in DEVIATION_BENCHMARK.items():
+            df = self.fetcher.get_index_daily(f"{'sh' if idx_code in ('000002','000688') else ('bj' if idx_code=='899050' else 'sz')}{idx_code}",
+                                             start_str, date_str)
+            if df is not None and not df.empty:
+                index_map[board] = df
+        fallback_index = next(iter(index_map.values()), pd.DataFrame())
+
+        daily_map: Dict[str, pd.DataFrame] = {}
+        for code in codes:
+            df = self.fetcher.get_stock_daily(code)
+            if df is not None and not df.empty:
+                daily_map[code] = df
+
+        candidates = pd.DataFrame()
+        if daily_map:
+            candidates = select_candidates(
+                daily_map=daily_map,
+                zt_pool_df=zt,
+                index_daily=fallback_index,
+                index_map=index_map,
+                top_n=top_n,
+                config=self.config,
+            )
+
+        # 大盘量价形态（P1~P8）：优先用沪市 A 股指数（000002）作大盘代理
+        market_index = index_map.get("sh_main")
+        if market_index is None or market_index.empty:
+            market_index = fallback_index
+        market_pattern = (
+            classify_pattern(market_index)
+            if market_index is not None and not market_index.empty
+            else {}
+        )
+
+        # 板块阶段（S1~S5）：涨停池必填；有候选池日线时用真实日收益算涨幅与广度
+        sector_stage = sector_stage_table(zt, daily_map=daily_map, config=self.config)
+
+        return {
+            "date": date_str,
+            "sentiment": sentiment,
+            "cycle": cycle,
+            "cycle_label": ec.label(cycle),
+            "advice": ec.advice(cycle),
+            "modes": ec.allowed_modes(cycle),
+            "market_pattern": market_pattern,
+            "sector_stage": sector_stage,
+            "leaders": leaders.head(20) if not leaders.empty else leaders,
+            "candidates": candidates,
+            "index_map_boards": list(index_map.keys()),
+        }
+
+    @staticmethod
+    def format_report(report: Dict[str, object]) -> str:
+        """把报告格式化为可读文本。"""
+        s = report.get("sentiment", {})
+        lines = [
+            f"===== {report.get('date')} 短线信号报告 =====",
+            f"情绪周期: {report.get('cycle_label')} ({report.get('cycle')})",
+            f"操作建议: {report.get('advice')}",
+            f"涨停 {s.get('zt_count')} / 跌停 {s.get('dt_count')} / 炸板率 {s.get('zhaban_rate')}",
+            f"最高连板 {s.get('max_board')} / 昨日涨停溢价 {s.get('prev_zt_premium')}",
+        ]
+        mp = report.get("market_pattern") or {}
+        if mp:
+            lines.append(
+                f"大盘形态: {mp.get('name')}({mp.get('pattern')}) "
+                f"确认={mp.get('confirmed')} 倾向={mp.get('action')}"
+            )
+        sectors = report.get("sector_stage")
+        if isinstance(sectors, pd.DataFrame) and not sectors.empty:
+            lines.append("--- 板块阶段 (Top5) ---")
+            for _, r in sectors.head(5).iterrows():
+                lines.append(
+                    f"  {r['sector']} | {r['stage']} {r['stage_name']} | "
+                    f"涨停{r['limit_up_count']} 高度{r['board_max']} 仓位上限{r['cap']:.0%}"
+                )
+        leaders = report.get("leaders")
+        if leaders is not None and not leaders.empty:
+            lines.append("--- 龙头梯队 (Top5) ---")
+            for _, r in leaders.head(5).iterrows():
+                lines.append(f"  {r['code']} {r.get('name','')} 连板{r['board_count']} 角色={r.get('role','')} 分={r.get('leader_score','')}")
+        cands = report.get("candidates")
+        if cands is not None and not cands.empty:
+            lines.append("--- 强势候选 (Top5) ---")
+            for _, r in cands.head(5).iterrows():
+                lines.append(f"  {r['code']} 分={r['score']} 风险={r.get('risk_level')}")
+        return "\n".join(lines)
+
+
+def save_report(report: Dict[str, object], path: str) -> None:
+    """保存报告为 CSV + 文本。"""
+    import os
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    base, _ = os.path.splitext(path)
+    leaders = report.get("leaders")
+    cands = report.get("candidates")
+    if isinstance(leaders, pd.DataFrame) and not leaders.empty:
+        leaders.to_csv(f"{base}_leaders.csv", index=False, encoding="utf-8-sig")
+    if isinstance(cands, pd.DataFrame) and not cands.empty:
+        cands.to_csv(f"{base}_candidates.csv", index=False, encoding="utf-8-sig")
+    sectors = report.get("sector_stage")
+    if isinstance(sectors, pd.DataFrame) and not sectors.empty:
+        sectors.to_csv(f"{base}_sectors.csv", index=False, encoding="utf-8-sig")
+    with open(f"{base}.txt", "w", encoding="utf-8") as f:
+        f.write(DailySignalGenerator.format_report(report))
