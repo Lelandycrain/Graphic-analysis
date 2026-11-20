@@ -10,7 +10,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
+
+import numpy as np
+import pandas as pd
 
 from src.config import CONFIG
 
@@ -158,3 +161,95 @@ def stage_from_metrics(
         breadth=breadth,
         config=config,
     )
+
+
+def sector_stage_table(
+    zt_pool: pd.DataFrame,
+    daily_map: Optional[Mapping[str, pd.DataFrame]] = None,
+    sector_map: Optional[Mapping[str, str]] = None,
+    broken_sectors: Optional[Sequence[str]] = None,
+    config: Optional[Mapping[str, Any]] = None,
+) -> pd.DataFrame:
+    """从涨停池（+ 可选个股日线）聚合出各板块的阶段表。
+
+    板块涨幅与广度优先用 `daily_map` 的真实日收益；缺失时退化为"涨停股平均涨幅"代理
+    （会偏高，仅用于排序，不作为交易依据）。
+
+    返回列：sector, limit_up_count, board_max, leader_pct, pct_chg, breadth,
+            leader_broken, stage, stage_name, cap, pick, buy, sell
+    """
+    from src.factors.leader import build_limit_up_ladder
+
+    ladder = build_limit_up_ladder(zt_pool) if zt_pool is not None else pd.DataFrame()
+    if ladder is None or ladder.empty:
+        return pd.DataFrame()
+
+    ladder = ladder.copy()
+    ladder["industry"] = ladder["industry"].fillna("").astype(str)
+    ladder = ladder[ladder["industry"] != ""]
+    if ladder.empty:
+        return pd.DataFrame()
+    ladder["pct_dec"] = pd.to_numeric(ladder["pct_chg"], errors="coerce") / 100.0
+
+    broken = set(broken_sectors or [])
+
+    def _last_ret(code: str) -> Optional[float]:
+        if not daily_map:
+            return None
+        df = daily_map.get(code)
+        if df is None or len(df) < 2:
+            return None
+        close = pd.to_numeric(df["close"], errors="coerce").dropna()
+        if len(close) < 2 or not close.iloc[-2]:
+            return None
+        return float(close.iloc[-1] / close.iloc[-2] - 1.0)
+
+    rows: List[Dict[str, Any]] = []
+    for sector, grp in ladder.groupby("industry"):
+        codes = grp["code"].astype(str).tolist()
+        rets = [r for r in (_last_ret(c) for c in codes) if r is not None]
+        if sector_map:
+            extra = [c for c, s in sector_map.items() if s == sector and c not in codes]
+            rets += [r for r in (_last_ret(c) for c in extra) if r is not None]
+
+        if rets:
+            pct = float(np.mean(rets))
+            breadth = float(np.mean([1.0 if r > 0 else 0.0 for r in rets]))
+        else:
+            pct = float(grp["pct_dec"].mean())
+            breadth = None
+
+        leader_pct = float(grp["pct_dec"].max())
+        zt_count = int(len(grp))
+        board_max = int(grp["board_count"].max())
+        stage = classify_sector_stage(
+            pct,
+            zt_count,
+            board_max,
+            leader_pct=leader_pct,
+            leader_broken=sector in broken,
+            breadth=breadth,
+            config=config,
+        )
+        plan = stage_plan(stage)
+        rows.append({
+            "sector": sector,
+            "limit_up_count": zt_count,
+            "board_max": board_max,
+            "leader_pct": round(leader_pct, 4),
+            "pct_chg": round(pct, 4),
+            "breadth": None if breadth is None else round(breadth, 4),
+            "leader_broken": sector in broken,
+            "stage": stage,
+            "stage_name": plan["name"],
+            "cap": plan["cap"],
+            "pick": plan["pick"],
+            "buy": plan["buy"],
+            "sell": plan["sell"],
+        })
+
+    out = pd.DataFrame(rows)
+    return out.sort_values(
+        ["cap", "limit_up_count", "board_max"], ascending=[False, False, False]
+    ).reset_index(drop=True)
+

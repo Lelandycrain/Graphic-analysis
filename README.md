@@ -8,7 +8,7 @@
 - **因子层**：技术面、情绪面（固定阈值 + 60 日分位温度）、龙头识别、板块相对强度 RS、排雷（严重异动偏离值）
 - **策略层**：情绪周期、选股打分、入场/出场信号、仓位管理
 - **回测层**：T+1、涨跌停、手续费/印花税/滑点、**可成交约束（封板买不进）**、**乐观/可成交双版本对比**、同池等权基准
-- **输出层**：每日信号报告、净值曲线可视化
+- **输出层**：每日信号报告（含**大盘形态 P1~P8** 与 **板块阶段 S1~S5**）、净值曲线可视化
 
 ## 文档
 
@@ -73,6 +73,10 @@ python main.py tune-exit --limit 300 --sample --min-board 2 --hold 3
 
 # F4/F5 因子检验：Rank IC + 分层收益（输出 output/factor_ic.csv / factor_layers.csv）
 python main.py factor-ic --limit 300 --sample
+
+# 因子方向体检：正向 / 反向 / 剔除（A2 动量、A5 涨停基因、A6 换手必须做）
+# 输出 output/factor_sign.csv / factor_sign_summary.csv
+python main.py factor-sign --limit 300 --sample --horizons 1,3,5
 
 # F10 样本外：滚动训练/测试，训练段选出场参数、测试段评估（输出 output/walkforward.csv）
 python main.py walk-forward --limit 300 --sample --min-board 2 --hold 3

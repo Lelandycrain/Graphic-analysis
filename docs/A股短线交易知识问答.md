@@ -6,6 +6,7 @@
 > **短线的逐因素深挖见《[短线收益率因素与分析框架](短线收益率因素与分析框架.md)》**：该文按优先级排列 F1~F10，给出每个因素的可计算指标、分档阈值、代码落点与验证方法（与本章 S1~S6 一一对应）。
 > **v2.1（2026-11-20）**：已合并历史备份 `2.md`（v1.3 规则库）的精华——第 0 章约定、10 维度映射、两套情绪口径、四类资金识别、开仓 AND 清单与硬否决、偏离值严格口径与预警区、强势股加权评分、仓位闭环与八条铁律、附录A~E；历史版本差异见[附录D 修订记录](#附录d-修订记录)。
 > **v2.2（2026-11-20）**：文档规则已落到代码——`risk_filter` 逐日累加偏离值 + 四级预警 + 3 日异动 INFO + 次日跌停风险分；新增 `strategy/pattern.py`（P1~P8）与 `strategy/sector_stage.py`（S1~S5）；配置新增 `pattern` / `sector_stage` / `risk.warning_levels` 段。
+> **v2.3（2026-11-20）**：补齐 C 层与风格因子（`chips.py` 套牢盘、`style.py` 大小盘、`fundamental.py` 财务门槛），日报输出大盘形态与板块阶段，新增 `main.py factor-sign` 做因子方向体检（A2/A5/A6 的负 IC 必须先用它验证再决定是否反向使用）。
 
 ## 0. 文档说明与约定
 
@@ -168,12 +169,12 @@
 | **I3** | 估值与拥挤度 | 中观 | 行业 PE/PB 分位、成交额占比分位、机构持仓分位 | ● | ●● | ● | ⏳ 未接入 |
 | **I4** | 相对强度与趋势 | 中观 | 板块 RS、板块指数均线、创新高家数 | ○ | ●● | ●● | `src/factors/sector_strength.py` |
 | **I5** | 板块宽度与梯队 | 中观 | 涨停家数、上涨家数占比、龙头高度、中军 | — | ● | ●● | `leader.build_limit_up_ladder`、`sentiment.py` |
-| **I6** | 增量资金 | 中观 | 偏股基金发行、ETF 净申购、北向、两融、产业资本 | ● | ●● | ● | 部分：`stock_sector_fund_flow_rank` |
-| **C1** | 盈利质量 / 护城河 | 个股 | ROE、经营现金流/净利润、毛利率、应收+存货 | ●● | ● | — | ⏳ 未接入（财务） |
-| **C2** | 成长性与加速度 | 个股 | 营收/利润 CAGR、增速环比变化、预测上调家数比 | ●● | ●● | ○ | ⏳ 未接入 |
-| **C3** | 估值与安全边际 | 个股 | PE/PB 分位、PEG、股息率、AH 溢价 | ●● | ● | ○ | ⏳ 未接入 |
+| **I6** | 增量资金 | 中观 | 偏股基金发行、ETF 净申购、北向、两融、产业资本 | ● | ●● | ● | 部分：`stock_sector_fund_flow_rank`；风格用 `src/factors/style.py` |
+| **C1** | 盈利质量 / 护城河 | 个股 | ROE、经营现金流/净利润、毛利率、应收+存货 | ●● | ● | — | `src/factors/fundamental.py`（解析+门槛，取数待接） |
+| **C2** | 成长性与加速度 | 个股 | 营收/利润 CAGR、增速环比变化、预测上调家数比 | ●● | ●● | ○ | `src/factors/fundamental.py`（增速解析） |
+| **C3** | 估值与安全边际 | 个股 | PE/PB 分位、PEG、股息率、AH 溢价 | ●● | ● | ○ | ⏳ 未接入（估值分位需历史 PE） |
 | **C4** | 治理与股东回报 | 个股 | 质押比例、减持计划、分红/回购、股权激励 | ● | ● | ● | 部分：`stock_hold_management_detail_em` |
-| **C5** | 筹码结构 | 个股 | 套牢/获利盘、股东户数、自由流通市值、换手 | ○ | ● | ●● | 部分：`technical.add_indicators`（换手/市值） |
+| **C5** | 筹码结构 | 个股 | 套牢/获利盘、股东户数、自由流通市值、换手 | ○ | ● | ●● | `src/factors/chips.py`（套牢盘/成本偏离） |
 | **C6** | 地位与辨识度 | 个股 | 龙头/中军/跟风、题材正宗度、卡位、封成比 | — | ● | ●● | `src/factors/leader.py:leader_score`、`strategy/leader_gate.py` |
 | **X1** | 市场状态与情绪周期 | 执行 | 温度 T（60 日分位）、ΔT（3 日）、6 阶段 | ○ | ● | ●● | `sentiment.attach_temperature`、`strategy/emotion_cycle.py` |
 | **X2** | 买点与节点 | 执行 | 四型买点（打板/半路/低吸/弱转强）× 阶段、盈亏比闸门 | — | ● | ●● | `strategy/entry_rules.py` |
@@ -1364,7 +1365,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 |---|---|---|---|---|
 | 市场 `mkt_` | `mkt_pct_chg` / `mkt_vol_ratio` / `mkt_pos_20/60` | 涨跌幅、量比、N 日位置 | ✅ | `src/factors/technical.py` |
 | 市场 `mkt_` | `mkt_pattern`（P1~P8） | 8 形态 + 优先级 P8>P7>P5>P1>P3>P2>P4>P6 + 3 日确认 | ✅ | `src/strategy/pattern.py` |
-| 市场 `mkt_` | `mkt_style_small_large` | 小盘 20 日收益 − 大盘 20 日收益（中证1000/国证2000 − 沪深300） | ⏳ | 未接入 |
+| 市场 `mkt_` | `mkt_style_small_large` | 小盘 20 日收益 − 大盘 20 日收益（中证1000 − 沪深300） | ✅ | `src/factors/style.py` |
 | 情绪 `emo_` | `emo_limit_up_count` / `emo_max_board` / `emo_break_rate` / `emo_premium` | 涨停数、最高连板、炸板率、昨涨停溢价 | ✅ | `src/factors/sentiment.py` |
 | 情绪 `emo_` | `emo_temperature` / `emo_stage` | 6 指标 60 日分位加权 → T；ΔT → 6 阶段 | ✅ | `sentiment.attach_temperature` |
 | 情绪 `emo_` | `emo_index`（0~100 绝对口径） | 6 指标 z → sigmoid | ⏳ | 参考用，未实现 |
@@ -1373,7 +1374,8 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 板块 `sec_` | `sec_strength_score` / `sec_counter_score` | 多因子排名加权 | 部分 | `rank_sectors` |
 | 个股 `stk_` | `stk_pct_5d` / `stk_ma_bull` / `stk_new_high_20d` / `stk_turnover` | 动量、均线、新高、换手 | ✅ | `technical.technical_score` |
 | 个股 `stk_` | `stk_strong_score` | 第 13.2 节 11 因子加权 | 部分 | `is_strong_stock`（粗版） |
-| 个股 `stk_` | `stk_trapped_ratio` | 上方套牢筹码占比（N=60，可用 CYQ 或近似） | ⏳ | 未接入 |
+| 个股 `stk_` | `stk_trapped_ratio` | 上方套牢筹码占比（N=60，典型价加权） | ✅ | `src/factors/chips.py` |
+| 个股 `stk_` | `fund_*`（ROE/现金流/负债/增速/质量门槛） | docs 1.3.2 L1/L2 阈值 | ✅ | `src/factors/fundamental.py`（取数由调用方提供） |
 | 龙头 `ldr_` | `ldr_board_count` / `ldr_seal_ratio` / `ldr_first_seal_time` | 连板、封单/流通市值、首封时间 | 部分 | `leader.leader_score`（缺首封时间/封成比） |
 | 龙头 `ldr_` | `ldr_score` / `ldr_role` | 6 类角色判定 + 排序分 | 部分 | `leader_gate.leader_score_v2` |
 | 排雷 `risk_` | `risk_is_st` / `dev_3d/10d/30d` / `risk_severe_abnormal` / `info_abnormal_3d` | 见第 12 章；偏离值**逐日累加**（默认） | ✅ | `risk_filter.py` / `tail_risk.py` |
@@ -1479,6 +1481,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | **v2.0** | 2026-11-20 | **本文第 1 章重写**：由"三档周期主导因素"扩为完整体系（1.1 收益落点 → 1.2 四层 24 项总谱 → 1.3/1.4/1.5 长线 L1~L5、中线 D1~D6、短线 S1~S6 → 1.6 五层漏斗统一模型 + 权重矩阵 + 冲突规则 + SOP → 1.7 一页总表 → 1.8 周期错配清单） |
 | **v2.1** | 2026-11-20 | **合并 2.md 精华**：新增第 0 章（三层结构/因子命名/阈值标注/单位频率）、1.2.4（10 维度 ↔ M/I/C/X 映射）、7.6/7.7（两套情绪口径对照、拐点信号）、8.2（四类资金量化识别）、9.3~9.5（开仓 AND 清单、硬否决、六种模式对比）、12.2.1（3 日 vs 10/30 日）、12.3（偏离值严格口径 + 预警区 + 次日跌停分）、13.1/13.2（A1~A11 评分）、14.1~14.4（仓位闭环 + 八条铁律）、15.1~15.3（亏损清单/不可能三角/复盘清单）、附录A~D |
 | **v2.2** | 2026-11-20 | **文档规则落到代码**：① `risk_filter` 偏离值改为**逐日差值累加**（保留 interval 对照）+ 四级预警 `classify_deviation_level` + 3 日异动 INFO（不否决）+ 次日跌停风险分；② 新增 `strategy/pattern.py`（P1~P8 形态 + 优先级 + 3 日确认）；③ 新增 `strategy/sector_stage.py`（S1~S5 阶段 + 仓位计划 + 阶段确认）；④ 配置新增 `risk.warning_levels/deviation_method/limit_down_score`、`pattern`、`sector_stage` 段；⑤ 新增测试 `test_pattern.py`(8)、`test_sector_stage.py`(8)、`test_risk_deviation.py`(7)，全量 123 项通过 |
+| **v2.3** | 2026-11-20 | **补 C 层/风格因子 + 接入日报 + 因子方向体检**：① `factors/chips.py`（套牢盘/获利盘/成本偏离）；② `factors/style.py`（大小盘风格比 + 联网快照）；③ `factors/fundamental.py`（财务解析 + L1/L2 质量门槛，含"比率列 %/倍数"自适应）；④ `strategy/sector_stage.sector_stage_table()` 从涨停池聚合板块阶段；⑤ `signal_report` 输出**大盘形态 + 板块阶段**（并落 `*_sectors.csv`）；⑥ `research/factor_sign.py` + `main.py factor-sign`（IC + 分层单调性 → 正向/反向/剔除，专治 A2/A5/A6 负 IC）；⑦ `factor_ic` 新增 `ma_bull`/`limit_up_20d`/`trapped_60` 因子；⑧ 配置新增 `fundamental` 段；新增测试 10 项，全量 **133 项通过** |
 
 ---
 
@@ -1492,6 +1495,11 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |
 | 第 6 章（龙头） | `src/factors/leader.py`、`src/strategy/leader_gate.py` | |
 | 第 7 章（情绪） | `src/factors/sentiment.py`、`src/strategy/emotion_cycle.py`、`src/factors/ths_proxy.py` | 温度 T / 6 阶段 / 5 档 cap |
+| 1.2 节 C5 筹码 | `src/factors/chips.py` | `trapped_ratio` / `avg_cost_gap` / `chips_snapshot` |
+| 1.2 节 I6 风格 | `src/factors/style.py` | `style_ratio` / `style_snapshot` / `fetch_style_snapshot` |
+| 1.2 节 C1/C2 财务 | `src/factors/fundamental.py` | `parse_financials` / `fundamental_metrics` / `quality_gate` |
+| 日报输出 | `src/output/signal_report.py` | 情绪 + **大盘形态** + **板块阶段** + 龙头 + 候选 |
+| 因子方向体检 | `src/research/factor_sign.py`、`main.py factor-sign` | IC + 分层单调性 → 正向/反向/剔除 |
 | 第 9 章（开仓） | `src/strategy/entry_rules.py`、`entry_scan.py` | 四型买点 + 盈亏比闸门 + 节点检查 |
 | 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值逐日累加 + 四级预警 + 次日跌停分 |
 | 第 13 章（强势股） | `src/factors/technical.py`、`selection` 配置 | |

@@ -15,21 +15,26 @@ import numpy as np
 import pandas as pd
 
 from src.data.cleaner import standardize_daily
+from src.factors.chips import trapped_ratio_series
+from src.utils import get_limit_pct
 
 # 因子定义：只依赖 T 日及之前的数据
 FACTORS: Dict[str, str] = {
-    "ret_5d": "近 5 日涨幅（动量）",
+    "ret_5d": "近 5 日涨幅（动量，A2）",
     "ret_20d": "近 20 日涨幅",
     "dist_high60": "距 60 日最高价的距离",
     "ma_spread": "MA5/MA20 − 1（均线发散度）",
+    "ma_bull": "均线多头排列（A1，0/1）",
     "vol_ratio": "当日量 / 过去 5 日均量",
-    "turnover_5d": "近 5 日平均换手",
+    "turnover_5d": "近 5 日平均换手（A6）",
     "amplitude_20d": "近 20 日平均振幅",
     "amount_log": "成交额对数（流动性）",
+    "limit_up_20d": "近 20 日涨停次数（A5 涨停基因）",
+    "trapped_60": "60 日套牢盘比例（C5 筹码）",
 }
 
 
-def factor_frame(d: pd.DataFrame) -> pd.DataFrame:
+def factor_frame(d: pd.DataFrame, code: str = "") -> pd.DataFrame:
     """单只股票：因子列 + 未来 1/3/5 日收益（标签）。"""
     close = d["close"]
     out = pd.DataFrame({"date": d["date"]})
@@ -37,10 +42,26 @@ def factor_frame(d: pd.DataFrame) -> pd.DataFrame:
     out["ret_20d"] = close / close.shift(20) - 1.0
     out["dist_high60"] = close / d["high"].rolling(60, min_periods=30).max() - 1.0
     out["ma_spread"] = close.rolling(5).mean() / close.rolling(20).mean() - 1.0
+    out["ma_bull"] = (
+        (close.rolling(5).mean() > close.rolling(10).mean())
+        & (close.rolling(10).mean() > close.rolling(20).mean())
+        & (close.rolling(20).mean() > close.rolling(60).mean())
+    ).astype(float)
     out["vol_ratio"] = d["volume"] / d["volume"].rolling(5).mean().shift(1)
     out["turnover_5d"] = d["turnover"].rolling(5).mean()
     out["amplitude_20d"] = (d["high"] - d["low"]).rolling(20).mean() / close
     out["amount_log"] = np.log1p(d["amount"])
+
+    # 涨停基因：近 20 日涨停次数（pct_chg 单位为百分数，按板块阈值判定）
+    limit_pct = get_limit_pct(code) if code else 0.10
+    threshold = limit_pct * 100.0 - 0.5
+    hit = (pd.to_numeric(d["pct_chg"], errors="coerce") >= threshold).astype(float)
+    out["limit_up_20d"] = hit.rolling(20, min_periods=5).sum()
+
+    # 筹码：60 日套牢盘比例
+    tr = trapped_ratio_series(d, window=60)
+    out["trapped_60"] = tr.reindex(out.index).to_numpy() if not tr.empty else np.nan
+
     for h in (1, 3, 5):
         out[f"fwd_{h}d"] = close.shift(-h) / close - 1.0
     return out
@@ -53,7 +74,7 @@ def build_factor_panel(daily_map: Dict[str, pd.DataFrame], min_rows: int = 120) 
         d = standardize_daily(raw)
         if d is None or len(d) < min_rows:
             continue
-        f = factor_frame(d)
+        f = factor_frame(d, code=code)
         f["code"] = code
         frames.append(f)
     if not frames:

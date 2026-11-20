@@ -115,6 +115,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "start_board_max": 2,
         "confirm_days": 3,
     },
+    "fundamental": {
+        "roe_min": 0.15,
+        "cash_to_profit_min": 0.80,
+        "debt_ratio_max": 0.60,
+        "growth_min": 0.15,
+    },
     "sentiment": {
         "limit_up_down_ratio_strong": 3.0,
         "limit_up_down_ratio_weak": 0.5,

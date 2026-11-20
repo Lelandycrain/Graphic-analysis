@@ -408,6 +408,42 @@ def cmd_factor_ic(args):
     return 0
 
 
+def cmd_factor_sign(args):
+    """因子方向体检：IC + 分层单调性 → 正向/反向/无效，并给出是否保留。"""
+    from src.research.factor_ic import add_excess_forward, build_factor_panel
+    from src.research.factor_sign import sign_study, summarize_by_factor
+
+    loaded = _load_daily_map(args)
+    if loaded is None:
+        return 1
+    daily_map, _codes = loaded
+    print(f"加载 {len(daily_map)} 只 | 构建因子面板 ...")
+    panel = build_factor_panel(daily_map, min_rows=args.min_rows)
+    if panel.empty:
+        print("因子面板为空（样本不足）")
+        return 1
+    horizons = tuple(int(h) for h in str(args.horizons).split(",") if str(h).strip())
+    panel = add_excess_forward(panel, horizons)
+    print(f"面板行数 {len(panel)} | 交易日 {panel['date'].nunique()}")
+
+    study = sign_study(panel, horizons=horizons, min_n=max(10, args.min_n), q=args.q)
+    if study.empty:
+        print("IC 无法计算（横截面样本不足）")
+        return 1
+    summary = summarize_by_factor(study)
+
+    study.to_csv("output/factor_sign.csv", index=False, encoding="utf-8-sig")
+    summary.to_csv("output/factor_sign_summary.csv", index=False, encoding="utf-8-sig")
+
+    print("\n=== 因子方向体检（逐周期）===")
+    print(study.to_string(index=False))
+    print("\n=== 跨周期汇总（一致性越高越可信）===")
+    print(summary.to_string(index=False))
+    print("\n明细: output/factor_sign.csv / output/factor_sign_summary.csv")
+    print("判读：|mean_ic|>0.02 且 |t|>2 才算有效；direction=反向 时打分必须取负号。")
+    return 0
+
+
 def cmd_walk_forward(args):
     """F10 样本外：滚动训练/测试，训练段选出场参数、测试段评估。"""
     import json
@@ -761,6 +797,15 @@ def main(argv=None):
     p_fi.add_argument("--min-n", type=int, default=20, help="每日横截面最少样本数")
     p_fi.add_argument("--horizon", type=int, default=3, choices=[1, 3, 5], help="分层使用的未来收益期")
     p_fi.set_defaults(func=cmd_factor_ic)
+
+    p_fs = sub.add_parser("factor-sign", help="因子方向体检：正向/反向/无效（A2/A5/A6 必做）")
+    _add_universe_args(p_fs)
+    p_fs.add_argument("--min-rows", type=int, default=120, help="单只股票最少交易日")
+    p_fs.add_argument("--min-n", type=int, default=20, help="每日横截面最少样本数")
+    p_fs.add_argument("--horizons", default="1,3,5", help="未来收益期，逗号分隔")
+    p_fs.add_argument("--q", type=int, default=5, help="分层组数")
+    p_fs.set_defaults(func=cmd_factor_sign)
+
 
     p_wf = sub.add_parser("walk-forward", help="F10 滚动训练/测试（样本外检验）")
     _add_universe_args(p_wf)
