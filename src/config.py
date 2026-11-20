@@ -139,6 +139,22 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         #   neutral  无稳定方向（T+1 略好、T+3/T+5 略差）-> 1.0
         "cap_mult": {"risk_on": 1.0, "neutral": 1.0, "caution": 1.0, "risk_off": 0.2},
     },
+    # E 层：事件与黑天鹅（覆盖层，见 docs/因素专项_M1_全球流动性与风险偏好.md §11）
+    "events": {
+        "calendar_path": "data/macro/events.csv",
+        "before_days": 1,             # 事件前 N 天进入提示（隔夜敞口）
+        "after_days": 0,
+        # 实测分位（2019–2023）：QVIX 1 日 p99=+4.21、5 日 p99=+10.05、人民币 1 日 p99=+0.66%
+        "qvix_1d_major": 4.0,
+        "qvix_5d_major": 10.0,
+        "qvix_5d_crisis": 15.0,
+        # 绝对水平（只用跳变抓不到危机：2020-02-03 单日 QVIX 就 32.5）
+        "qvix_level_major": 30.0,
+        "qvix_level_crisis": 38.0,
+        "cny_1d_major": 0.006,
+        "us10y_1d_relief_bp": -15.0,  # 避险买债（如 2023-03-10 硅谷银行 -23bp）
+        "cap_mult": {"none": 1.0, "euphoria": 1.0, "minor": 1.0, "major": 1.0, "crisis": 0.2},
+    },
     "sentiment": {
         "limit_up_down_ratio_strong": 3.0,
         "limit_up_down_ratio_weak": 0.5,

@@ -8,7 +8,7 @@ import pandas as pd
 
 from src.config import CONFIG, DEVIATION_BENCHMARK
 from src.factors.leader import rank_leaders
-from src.factors.macro import apply_macro_cap, format_macro_line, macro_snapshot
+from src.factors.macro import format_macro_line, macro_snapshot
 from src.factors.sentiment import get_market_sentiment
 from src.factors.technical import add_indicators
 from src.strategy import emotion_cycle as ec
@@ -85,12 +85,24 @@ class DailySignalGenerator:
         # 板块阶段（S1~S5）：涨停池必填；有候选池日线时用真实日收益算涨幅与广度
         sector_stage = sector_stage_table(zt, daily_map=daily_map, config=self.config)
 
-        # M1 全球流动性与风险偏好：只改仓位上限与允许模式，不进选股打分
-        macro = macro_snapshot(config=self.config)
+        # M1 全球流动性 / E 层事件：同一次取数，避免重复请求
+        from src.factors.events import event_snapshot, final_cap
+        from src.factors.macro import fetch_macro_panel
+
+        try:
+            panel = fetch_macro_panel()
+        except Exception:  # noqa: BLE001
+            panel = pd.DataFrame()
+        macro = macro_snapshot(panel=panel, config=self.config)
+        idx_ret = None
+        if market_index is not None and not market_index.empty and "close" in market_index:
+            idx_ret = pd.to_numeric(market_index["close"], errors="coerce").pct_change()
+        event = event_snapshot(panel=panel, index_ret=idx_ret, config=self.config)
+
         if isinstance(sector_stage, pd.DataFrame) and not sector_stage.empty:
             sector_stage = sector_stage.copy()
             sector_stage["cap_after_macro"] = sector_stage["cap"].apply(
-                lambda c: round(apply_macro_cap(c, macro), 4)
+                lambda c: round(final_cap(c, macro.get("cap_mult"), event.get("level")), 4)
             )
 
         return {
@@ -103,6 +115,7 @@ class DailySignalGenerator:
             "market_pattern": market_pattern,
             "sector_stage": sector_stage,
             "macro": macro,
+            "event": event,
             "leaders": leaders.head(20) if not leaders.empty else leaders,
             "candidates": candidates,
             "index_map_boards": list(index_map.keys()),
@@ -130,6 +143,15 @@ class DailySignalGenerator:
             lines.append(format_macro_line(macro))
             if macro.get("text"):
                 lines.append(f"  → {macro['text']}")
+        ev = report.get("event") or {}
+        if ev.get("level"):
+            d = ev.get("detail") or {}
+            lines.append(
+                f"事件层: {ev.get('level')} (cap×{ev.get('cap_mult')}) | "
+                f"QVIX {d.get('qvix_level')} 1d{d.get('qvix_1d')} 5d{d.get('qvix_5d')} | "
+                f"CNY1d {d.get('cny_1d')} | US10Y1d {d.get('us10y_1d_bp')}bp"
+            )
+            lines.append(f"  → {ev.get('text')}｜{ev.get('overnight')}")
         sectors = report.get("sector_stage")
         if isinstance(sectors, pd.DataFrame) and not sectors.empty:
             lines.append("--- 板块阶段 (Top5) ---")

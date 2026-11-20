@@ -22,7 +22,7 @@ from src.data.bulk import BulkDownloader  # noqa: E402
 from src.factors.macro import fetch_macro_panel  # noqa: E402
 from src.research.macro_regime_study import run_study  # noqa: E402
 
-START, END = "20190101", "20231231"
+START, END = os.environ.get("MS_START", "20240101"), os.environ.get("MS_END", "20261106")
 LIMIT = int(os.environ.get("MS_LIMIT", "200"))
 PERM = int(os.environ.get("MS_PERM", "300"))
 HORIZONS = (1, 3, 5)

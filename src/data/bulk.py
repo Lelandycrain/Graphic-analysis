@@ -63,12 +63,28 @@ class BulkDownloader:
         return cands
 
     def load_cached(self, code: str) -> Optional[pd.DataFrame]:
+        """读取缓存，并**按请求区间裁剪**（不同批次缓存区间不一致，不裁剪会静默串期）。"""
         for p in self._candidate_paths(code):
-            if p.exists():
-                try:
-                    return pd.read_pickle(p)
-                except Exception:  # noqa: BLE001
-                    continue
+            if not p.exists():
+                continue
+            try:
+                df = pd.read_pickle(p)
+            except Exception:  # noqa: BLE001
+                continue
+            if df is None or df.empty or "date" not in df.columns:
+                continue
+            d = df.copy()
+            d["date"] = pd.to_datetime(d["date"], errors="coerce")
+            d = d.dropna(subset=["date"])
+            lo = pd.to_datetime(self.start_date, errors="coerce") if self.start_date else None
+            hi = pd.to_datetime(self.end_date, errors="coerce") if self.end_date else None
+            if lo is not None:
+                d = d[d["date"] >= lo]
+            if hi is not None:
+                d = d[d["date"] <= hi]
+            if d.empty:
+                continue          # 该缓存与请求区间无交集 -> 试下一个文件
+            return d.sort_values("date").reset_index(drop=True)
         return None
 
     def _fetch_one(self, code: str) -> Optional[pd.DataFrame]:

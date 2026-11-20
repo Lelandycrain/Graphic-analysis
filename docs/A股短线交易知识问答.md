@@ -165,6 +165,7 @@
 | **M3** | 政策与交易制度 | 宏观 | 产业政策级别、监管口径、T+1/涨跌停/减持规则 | ● | ● | ● | `src/utils.py:get_limit_pct`（制度硬编码） |
 | **M4** | 经济与盈利周期 | 宏观 | PMI、PPI、工业企业利润、全 A 盈利增速 | ●● | ● | — | ⏳ 未接入 |
 | **M5** | 时间日历 | 宏观 | 财报窗口、解禁高峰、长假、会议、指数调仓 | ○ | ● | ● | 部分：`stock_restricted_release_queue_em` |
+| **M6** | 事件与黑天鹅 | 宏观 | QVIX/人民币/美债的 1·5 日跳变 + 事件日历（FOMC/CPI/大选/战争） | ● | ● | ● | `src/factors/events.py`（详见[M1 专项 §11](因素专项_M1_全球流动性与风险偏好.md)） |
 | **I1** | 产业景气与供需 | 中观 | 产品价格、销量、订单、产能利用率 | ● | ●● | ○ | ⏳ 未接入（行业量价） |
 | **I2** | 产业趋势阶段 | 中观 | 渗透率（0→1 / 1→10 / 10→N） | ● | ●● | ○ | ⏳ 未接入 |
 | **I3** | 估值与拥挤度 | 中观 | 行业 PE/PB 分位、成交额占比分位、机构持仓分位 | ● | ●● | ● | ⏳ 未接入 |
@@ -1407,6 +1408,8 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 排雷 `risk_` | `risk_is_st` / `dev_3d/10d/30d` / `risk_severe_abnormal` / `info_abnormal_3d` | 见第 12 章；偏离值**逐日累加**（默认） | ✅ | `risk_filter.py` / `tail_risk.py` |
 | 排雷 `risk_` | `risk_unlock_ratio_30d` / `risk_reduce_plan` / `risk_pledge_ratio` / `risk_goodwill_ratio` | 解禁/减持/质押/商誉 | 部分 | 仅解禁+减持通路 |
 | 排雷 `risk_` | `risk_deviation_level`（四级）/ `risk_limit_down_next_day_score` | 第 12.3.3 / 12.3.4 节 | ✅ | `risk_filter.py` |
+| 事件 `evt_` | `shock_level`（none/euphoria/minor/major/crisis） | QVIX/人民币/美债 1·5 日跳变 + 指数方向 | ✅ | `src/factors/events.py` |
+| 事件 `evt_` | `event_pressure` / `calendar_level` | 事件日历（FOMC/CPI/大选/战争）T−1 提示 | ✅ | `data/macro/events.csv` + `events.py` |
 | 系统 `sys_` | `sys_stop_loss_rate` / `sys_drawdown` / `sys_win_rate` / `sys_profit_loss_ratio` | 交易日志统计 | 部分 | `metrics.py` |
 | 成本/成交 | `roundtrip_cost` / `impact_bp` / `is_yizi` / `participation` | 第 1.5 节 S6 | ✅ | `cost_model.py` / `liquidity.py` |
 
@@ -1510,7 +1513,8 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | **v2.3** | 2026-11-20 | **补 C 层/风格因子 + 接入日报 + 因子方向体检**：① `factors/chips.py`（套牢盘/获利盘/成本偏离）；② `factors/style.py`（大小盘风格比 + 联网快照）；③ `factors/fundamental.py`（财务解析 + L1/L2 质量门槛，含"比率列 %/倍数"自适应）；④ `strategy/sector_stage.sector_stage_table()` 从涨停池聚合板块阶段；⑤ `signal_report` 输出**大盘形态 + 板块阶段**（并落 `*_sectors.csv`）；⑥ `research/factor_sign.py` + `main.py factor-sign`（IC + 分层单调性 → 正向/反向/剔除，专治 A2/A5/A6 负 IC）；⑦ `factor_ic` 新增 `ma_bull`/`limit_up_20d`/`trapped_60` 因子；⑧ 配置新增 `fundamental` 段；新增测试 10 项，全量 **133 项通过** |
 | **v2.4** | 2026-11-20 | **实测因子方向并回写文档**：`main.py factor-sign`（25 只/688 交易日/15,254 行）显示 **A1/A2/A5/A6 全部反向**（ret_5d −0.054、limit_up_20d −0.069、turnover_5d −0.070 @5日），仅 `trapped_60` 稳定正向（+0.059，t=5.59）→ 新增 §13.2.1 记录该结论与"不能照抄权重"的处理方式；同时修复 `.gitignore` 把 `src/output` 源码包误忽略的问题（改为 `/output/`） |
 | **v2.5** | 2026-11-20 | **M1 逐项展开（费曼式）**：新增《因素专项_M1_全球流动性与风险偏好》（定义/本质/为什么必看/指标实测/同花顺替代/打分定档/代码/落到每笔交易/证伪）；新增 `src/factors/macro.py`（美债10Y + 人民币中间价 + QVIX 三路实测可用，DXY/VIX 走 `data/macro/manual.csv` 手工层）；`signal_report` 输出 M1 档位与 `cap×`；配置新增 `macro` 段；新增测试 12 项（全量 **145 项通过**）。M1 定档用**离散触发分 0~9**（可审计），连续分仅展示 |
-| **v2.6** | 2026-11-21 | **M1 实测校准（可复现）**：新增 `src/research/macro_regime_study.py` + `main.py macro-study`（point-in-time + regime 滞后 1 日 + 涨停事件研究 + Welch t/置换检验）。两子样本（200 只/1627 事件；600 只/5522 事件，2019–2023）结论：**risk_off 涨停次日 −2.19%~−3.50%、胜率 33%~38%、p=0.003**（强证据）；**caution 反而 +3.63%（p=0.003）**（不得缩减仓位）；**risk_off 日市场等权收益 +0.77%** → M1 收缩的是"拥挤交易溢价"而非指数 β。据此把 `cap_mult` 校准为 1.0/1.0/1.0/**0.2**（原 1.0/1.0/0.7/0.3），caution 降为纯预警标签；专项文档新增 §10 实测章节（方法/结果/结论/局限/复现）。同时修复 `BulkDownloader.load_cached` 只认 `{code}_{start}_{end}.pkl` 导致历史缓存（`{code}.pkl`）全部漏读的问题 |
+| **v2.6** | 2026-11-21 | **M1 实测校准（可复现）**：新增 `src/research/macro_regime_study.py` + `main.py macro-study`（point-in-time + regime 滞后 1 日 + 涨停事件研究 + Welch t/置换检验）。子样本（200 只/1627 事件；600 只/5522 事件，**2024-01~2026-11**）：**risk_off 涨停次日 −2.19%~−3.50%、胜率 33%~38%、p=0.003**（强证据）；**caution 反而 +3.63%（p=0.003）**（不得缩减仓位）；**risk_off 日市场等权收益 +0.77%** → M1 收缩的是"拥挤交易溢价"而非指数 β。据此把 `cap_mult` 校准为 1.0/1.0/1.0/**0.2**，caution 降为纯预警标签；专项文档新增 §10。同时修复 `BulkDownloader.load_cached` 只认 `{code}_{start}_{end}.pkl` 的问题 |
+| **v2.7** | 2026-11-21 | **补 M6 事件层（黑天鹅）**：新增 `src/factors/events.py`（事件日历 `data/macro/events.csv` + 1/5 日跳变检测 + 五级分档 + `final_cap` 取 min 合成）与 `run_event_study_once.py`。实测（2024-01~2026-11，5522 事件）：**crisis 次日打板 −4.74%、胜率 25%（n=8，p=0.010）→ cap 0.2、只低吸、禁隔夜**；但 **major 反而 +5.28%（p=0.022，超跌反弹）**、**euphoria T+1 +3.43% 而 T+3 −1.25%（p=0.002）** → 故只有 crisis 才降档，major 仅提示、euphoria 提示"次日冲高止盈"。总谱表新增 **M6**，专项文档新增 §11（并修正 §10 样本期为 2024-01~2026-11，补记缓存混期事故） |
 
 ---
 
@@ -1527,6 +1531,8 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 1.2 节 C5 筹码 | `src/factors/chips.py` | `trapped_ratio` / `avg_cost_gap` / `chips_snapshot` |
 | 1.2 节 I6 风格 | `src/factors/style.py` | `style_ratio` / `style_snapshot` / `fetch_style_snapshot` |
 | 1.2 节 M1 宏观 | `src/factors/macro.py` | `fetch_macro_panel` / `macro_score` / `apply_macro_cap` / `regime_stats` |
+| 1.2 节 M6 事件 | `src/factors/events.py` | `shock_series` / `event_pressure` / `final_cap` / `shock_performance` |
+| 事件研究 | `src/research/macro_regime_study.py`、`run_event_study_once.py` | 涨停事件 + 分档统计 + Welch t / 置换检验 |
 | 1.2 节 C1/C2 财务 | `src/factors/fundamental.py` | `parse_financials` / `fundamental_metrics` / `quality_gate` |
 | 日报输出 | `src/output/signal_report.py` | 情绪 + **大盘形态** + **板块阶段** + 龙头 + 候选 |
 | 因子方向体检 | `src/research/factor_sign.py`、`main.py factor-sign` | IC + 分层单调性 → 正向/反向/剔除 |
