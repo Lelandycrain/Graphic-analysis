@@ -26,3 +26,6 @@ _*.err
 _*.txt
 *.log
 data/_*
+data/*_out.txt
+data/*_err.txt
+data/*_log.txt
