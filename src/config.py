@@ -155,6 +155,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "us10y_1d_relief_bp": -15.0,  # 避险买债（如 2023-03-10 硅谷银行 -23bp）
         "cap_mult": {"none": 1.0, "euphoria": 1.0, "minor": 1.0, "major": 1.0, "crisis": 0.2},
     },
+    # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
+    "credit": {
+        "lookback": 20,
+        "fr007_bp_2": 30.0,          # FR007 20 日 +30bp -> 2 分
+        "fr007_bp_1": 15.0,
+        "fr007_high": 2.5,           # 绝对水平 >= 2.5% 再加 1 分
+        "m1_m2_gap_2": -5.0,         # M1−M2 剪刀差 <= -5pct -> 2 分
+        "m1_m2_gap_1": -2.0,
+        "m2_yoy_2": 7.0,             # M2 同比 <= 7% -> 2 分（中枢已下移到 7~9%）
+        "m2_yoy_1": 9.0,
+        "tsf_yoy_2": -5.0,           # 社融 12M 滚动同比（3 期平滑）<= -5% -> 2 分
+        "tsf_yoy_1": 0.0,
+        # 先验（未验证）：只在 credit_crunch 做强约束，tight 轻微折让
+        "cap_mult": {"easy": 1.0, "neutral": 1.0, "tight": 0.8, "credit_crunch": 0.5},
+    },
     "sentiment": {
         "limit_up_down_ratio_strong": 3.0,
         "limit_up_down_ratio_weak": 0.5,

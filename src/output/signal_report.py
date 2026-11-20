@@ -85,7 +85,8 @@ class DailySignalGenerator:
         # 板块阶段（S1~S5）：涨停池必填；有候选池日线时用真实日收益算涨幅与广度
         sector_stage = sector_stage_table(zt, daily_map=daily_map, config=self.config)
 
-        # M1 全球流动性 / E 层事件：同一次取数，避免重复请求
+        # M1 全球流动性 / E 层事件 / M2 货币信用：同一份日报里合成（取更严一侧）
+        from src.factors.credit import credit_snapshot, format_credit_line
         from src.factors.events import event_snapshot, final_cap
         from src.factors.macro import fetch_macro_panel
 
@@ -98,11 +99,17 @@ class DailySignalGenerator:
         if market_index is not None and not market_index.empty and "close" in market_index:
             idx_ret = pd.to_numeric(market_index["close"], errors="coerce").pct_change()
         event = event_snapshot(panel=panel, index_ret=idx_ret, config=self.config)
+        try:
+            credit = credit_snapshot(config=self.config)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("M2 取数失败: %s", e)
+            credit = {}
 
+        mults = [m for m in (macro.get("cap_mult"), credit.get("cap_mult")) if m is not None]
         if isinstance(sector_stage, pd.DataFrame) and not sector_stage.empty:
             sector_stage = sector_stage.copy()
             sector_stage["cap_after_macro"] = sector_stage["cap"].apply(
-                lambda c: round(final_cap(c, macro.get("cap_mult"), event.get("level")), 4)
+                lambda c: round(final_cap(c, min(mults) if mults else None, event.get("level")), 4)
             )
 
         return {
@@ -116,6 +123,7 @@ class DailySignalGenerator:
             "sector_stage": sector_stage,
             "macro": macro,
             "event": event,
+            "credit": credit,
             "leaders": leaders.head(20) if not leaders.empty else leaders,
             "candidates": candidates,
             "index_map_boards": list(index_map.keys()),
@@ -152,6 +160,11 @@ class DailySignalGenerator:
                 f"CNY1d {d.get('cny_1d')} | US10Y1d {d.get('us10y_1d_bp')}bp"
             )
             lines.append(f"  → {ev.get('text')}｜{ev.get('overnight')}")
+        cr = report.get("credit")
+        if cr:
+            lines.append(format_credit_line(cr))
+            if cr.get("style"):
+                lines.append(f"  → 风格: {cr['style']}")
         sectors = report.get("sector_stage")
         if isinstance(sectors, pd.DataFrame) and not sectors.empty:
             lines.append("--- 板块阶段 (Top5) ---")
