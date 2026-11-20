@@ -65,8 +65,13 @@ def test_deviation_severe():
     assert r["dev10"] is not None
     # 在极端上涨下应达到 severe 或至少偏离为正
     assert r["dev10"] > 0
-    d = compute_window_deviation(stock, index, 10)
+    # 区间法（旧近似）保留对照：deviation 恰好等于 stock_ret - index_ret
+    d = compute_window_deviation(stock, index, 10, method="interval")
     assert d["deviation"] == d["stock_ret"] - d["index_ret"]
+    # 默认改为逐日差值累加（交易所口径），与区间法不再严格相等
+    d_daily = compute_window_deviation(stock, index, 10)
+    assert d_daily["method"] == "daily"
+    assert d_daily["deviation"] is not None
 
 
 def test_position_sizing():

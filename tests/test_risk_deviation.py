@@ -1,0 +1,140 @@
+"""偏离值口径（逐日累加 vs 区间相减）、四级预警、3 日异动与次日跌停风险分测试。
+
+用法: py tests/test_risk_deviation.py   （也兼容 pytest）
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.factors.risk_filter import (  # noqa: E402
+    abnormal_3d_threshold,
+    check_severe_deviation,
+    classify_deviation_level,
+    compute_daily_deviation,
+    compute_window_deviation,
+    next_day_limit_down_score,
+)
+
+
+def _bars(closes, start="2024-01-01"):
+    closes = np.asarray(closes, dtype=float)
+    n = len(closes)
+    return pd.DataFrame({
+        "date": pd.bdate_range(start, periods=n),
+        "open": closes, "high": closes * 1.005, "low": closes * 0.995,
+        "close": closes, "volume": np.full(n, 1e6), "amount": closes * 1e6,
+        "pct_chg": pd.Series(closes).pct_change().fillna(0).values * 100.0,
+        "turnover": np.full(n, 0.05),
+    })
+
+
+def _flat_index(n=40, level=3000.0):
+    return _bars(np.full(n, level))
+
+
+def _jump(n=20, k=10, rate=0.10, sign=1.0):
+    """前 n-k 天横盘，最后 k 天每日按 (1+rate*sign) 变动。"""
+    base = [10.0] * (n - k)
+    tail = [10.0 * (1 + rate * sign) ** i for i in range(1, k + 1)]
+    return _bars(np.array(base + tail))
+
+
+def test_daily_sum_vs_interval():
+    stock = _bars(10.0 * np.cumprod(np.full(20, 1.10)))
+    index = _flat_index(40)
+    daily = compute_daily_deviation(stock, index, 10)
+    interval = compute_window_deviation(stock, index, 10, method="interval")
+    assert daily is not None and interval is not None
+    # 10 天每日 +10%：逐日累加 = 100%，区间法 = 1.1^10 - 1 ≈ 159.4%
+    assert abs(daily["deviation"] - 1.0) < 1e-9
+    assert abs(interval["deviation"] - (1.1 ** 10 - 1)) < 1e-9
+    assert interval["deviation"] - daily["deviation"] > 0.5
+    # 默认口径必须是逐日累加
+    assert compute_window_deviation(stock, index, 10)["method"] == "daily"
+    assert daily["days"] == 10
+
+
+def test_interval_contract_kept():
+    stock = _jump(k=10)
+    index = _flat_index(40)
+    d = compute_window_deviation(stock, index, 10, method="interval")
+    assert abs(d["deviation"] - (d["stock_ret"] - d["index_ret"])) < 1e-12
+
+
+def test_deviation_levels():
+    assert classify_deviation_level(1.00, None) == "RED"
+    assert classify_deviation_level(0.85, None) == "ORANGE"
+    assert classify_deviation_level(0.70, None) == "YELLOW"
+    assert classify_deviation_level(0.50, None) == "GREEN"
+    # 30 日口径参与（1.8 / 2.0 = 0.9 -> RED）
+    assert classify_deviation_level(0.10, 1.80) == "RED"
+    assert classify_deviation_level(None, None) == "GREEN"
+
+
+def test_three_day_info_does_not_block():
+    """3 日异动只提示不否决（doc 12.2.1）。"""
+    closes = np.array([10.0] * 17 + [10.8, 11.664, 12.59712])
+    stock = _bars(closes)
+    index = _flat_index(40)
+    r = check_severe_deviation("600000", stock, index)
+    assert r["method"] == "daily"
+    assert abs(r["dev3"] - 0.24) < 1e-9
+    assert r["info_abnormal_3d"] is True
+    assert r["block_open"] is False
+    assert r["level"] in ("normal", "watch")
+    # 创业板阈值 0.30 -> 同样的 24% 不构成异动
+    assert abnormal_3d_threshold("300750") == 0.30
+    assert abnormal_3d_threshold("600000") == 0.20
+    assert abnormal_3d_threshold("600000", "*ST测试") == 0.15
+
+
+def test_warning_levels_and_severe():
+    index = _flat_index(40)
+    # 7 天 +10% -> dev10 = 70% -> YELLOW：提示但不否决
+    y = check_severe_deviation("600000", _jump(k=7), index)
+    assert y["deviation_level"] == "YELLOW"
+    assert y["level"] == "watch" and y["block_open"] is False
+    # 8 天 -> 80% -> ORANGE：禁止开仓
+    o = check_severe_deviation("600000", _jump(k=8), index)
+    assert o["deviation_level"] == "ORANGE"
+    assert o["level"] == "warning" and o["block_open"] is True
+    # 10 天 -> 100% -> 触发严重异动
+    s = check_severe_deviation("600000", _jump(k=10), index)
+    assert s["level"] == "severe" and s["triggered"] is True and s["block_open"] is True
+
+
+def test_downside_severe():
+    r = check_severe_deviation("600000", _jump(k=10, rate=0.06, sign=-1.0), _flat_index(40))
+    assert r["dev10"] <= -0.50
+    assert r["triggered"] is True and r["level"] == "severe"
+    assert any("严重异常下跌" in x for x in r["reasons"])
+
+
+def test_next_day_limit_down_score():
+    assert next_day_limit_down_score(0.50, 1.00) == 0.0
+    s1 = next_day_limit_down_score(0.90)
+    assert abs(s1 - 0.40) < 1e-9
+    s2 = next_day_limit_down_score(0.90, 1.80, severe_announcement=True)
+    assert abs(s2 - 0.80) < 1e-9
+    # 次日竞价属于未来数据，显式传入才计分
+    s3 = next_day_limit_down_score(0.90, 1.80, severe_announcement=True, next_auction_gap=-0.05)
+    assert s3 >= s2 and s3 <= 1.0
+
+
+def _run_all():
+    tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
+    for t in tests:
+        t()
+        print(f"[PASS] {t.__name__}")
+    print(f"\n{len(tests)}/{len(tests)} tests passed")
+
+
+if __name__ == "__main__":
+    _run_all()
+

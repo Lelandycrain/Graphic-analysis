@@ -5,6 +5,7 @@
 > **第 1 章已重写为"长/中/短三档周期"的统一因素体系**：先统一收益落点（1.1）→ 24 项因素四层总谱 + X0 元因素（1.2）→ 长线 L1~L5 / 中线 D1~D6 / 短线 S1~S6 逐项框架（1.3~1.5）→ 合并为一整套分析模型（1.6：五层漏斗 + 统一打分 + 权重矩阵 + 冲突规则 + SOP）。
 > **短线的逐因素深挖见《[短线收益率因素与分析框架](短线收益率因素与分析框架.md)》**：该文按优先级排列 F1~F10，给出每个因素的可计算指标、分档阈值、代码落点与验证方法（与本章 S1~S6 一一对应）。
 > **v2.1（2026-11-20）**：已合并历史备份 `2.md`（v1.3 规则库）的精华——第 0 章约定、10 维度映射、两套情绪口径、四类资金识别、开仓 AND 清单与硬否决、偏离值严格口径与预警区、强势股加权评分、仓位闭环与八条铁律、附录A~E；历史版本差异见[附录D 修订记录](#附录d-修订记录)。
+> **v2.2（2026-11-20）**：文档规则已落到代码——`risk_filter` 逐日累加偏离值 + 四级预警 + 3 日异动 INFO + 次日跌停风险分；新增 `strategy/pattern.py`（P1~P8）与 `strategy/sector_stage.py`（S1~S5）；配置新增 `pattern` / `sector_stage` / `risk.warning_levels` 段。
 
 ## 0. 文档说明与约定
 
@@ -539,6 +540,13 @@ E[R_h] ≈ β_h · E[R_基准] + Σ_l w_l · 超额_l        →  报 20 / 50 / 
 - **位置决定性质**：同样的放量，低位是建仓/启动，高位是出货/见顶。
 - 短线核心：看"量价配合是否健康"以及"位置是否安全"。
 
+> **代码落点**：`src/strategy/pattern.py`
+> - `classify_pattern(df)` → 最新一日形态（含 3 日确认，不一致返回 P0 混沌）
+> - `tag_patterns(df)` → 逐日 `mkt_pattern` 列（回测用）
+> - 阈值全部在 `config.yaml: pattern`（量比/位置/分位上分位，**[需回测校准]**）
+> - 优先级：P8 > P7 > P5 > P1 > P3 > P2 > P4 > P6
+
+
 ---
 
 ## 3. 量价形态 → 板块/题材选择与筛选
@@ -582,6 +590,13 @@ E[R_h] ≈ β_h · E[R_基准] + Σ_l w_l · 超额_l        →  报 20 / 50 / 
 | 冰点/修复 | 高度压到 2-3 板、无人接力 | 轻仓试错，找新周期龙头 |
 
 **为什么这样划分**：情绪的赚钱效应/亏钱效应形成正/负反馈，板块的启动→高潮→退潮本质是资金"进入→抱团→瓦解"的过程。划分的目的是**匹配仓位和参与方式**，而不是预测顶部。
+
+> **代码落点**：`src/strategy/sector_stage.py`
+> - `classify_sector_stage(pct_chg, limit_up_count, board_max, leader_pct, leader_broken, breadth)` → S0~S5
+> - `stage_plan(stage)` → 仓位上限 + 选股/买点/卖点（上表 4.2 的可执行版）
+> - `confirm_stage([...])` → 连续 3 日同阶段才算确认，否则 S0
+> - 阈值全部在 `config.yaml: sector_stage`
+
 
 ---
 
@@ -964,7 +979,11 @@ dev_30d = Σ dev_daily  （最近 30 个交易日）
 | 大盘同期涨跌 | 只有累加才能逐日对冲，区间相减在剧烈波动期误差可达数个百分点 |
 
 > ⚠️ **口径差异声明**：12.2 里写的 `偏离值 = 个股区间涨跌幅 − 基准指数区间涨跌幅` 是**便于理解的近似写法**；**严格口径以本节的逐日累加为准**。
-> 现状：`src/factors/risk_filter.py:compute_window_deviation` 目前实现的是**区间法**，与交易所口径存在偏差 → 待改为逐日累加（改造后用同一段历史数据对比两种算法，差异 > 5% 的样本要单独标注）。
+> ✅ **已落地（v2.2）**：`src/factors/risk_filter.py`
+> - `compute_daily_deviation()` 逐日差值累加（默认口径，`config.yaml: risk.deviation_method: daily`）
+> - `_interval_deviation()` 保留区间法作对照（`method="interval"`），仅用于偏差审查，不用于合规判断
+> - 实测差异：连续 10 个 +10% 的票，逐日累加 = 100%，区间法 = 159.4% —— 区间法会**系统性高估**偏离值、过度否决。
+
 
 #### 12.3.2 基准指数：必须是"该板块的 A 股综合指数"
 
@@ -1001,9 +1020,10 @@ risk_deviation_level =
     "GREEN"  otherwise             # 正常
 ```
 
-- 阈值 0.90 / 0.80 / 0.65 **[需回测校准]**（`config.yaml: risk.warning_ratio` 目前只配了 0.80 一档 → 建议扩成三档）。
+- 阈值 0.90 / 0.80 / 0.65 **[需回测校准]**（已在 `config.yaml: risk.warning_levels` 配为三档；`warning_ratio: 0.80` 保留为兼容旧口径）。
 - 为什么 10 日预警线设在 0.90：10 日偏离 90% ≈ 平均每天跑赢指数 9%，距触发只差 1~2 个涨停，**次日极可能触发严重异动 → 跌停**；30 日 0.90 同理（对应 180%）。
 - **只对 10/30 日做预警**，3 日不参与（3 日预警会天天误报）。
+- ✅ **已落地（v2.2）**：`risk_filter.classify_deviation_level()` 输出 GREEN/YELLOW/ORANGE/RED；`check_severe_deviation()` 同时给出 `level`（normal/watch/warning/severe）与 `block_open`（是否禁止开仓），直接供选股与开仓闸门使用。
 
 #### 12.3.4 次日跌停风险分（`risk_limit_down_next_day_score`，0~1）
 
@@ -1343,22 +1363,22 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 组 | 因子 | 公式要点 | 状态 | 代码位置 |
 |---|---|---|---|---|
 | 市场 `mkt_` | `mkt_pct_chg` / `mkt_vol_ratio` / `mkt_pos_20/60` | 涨跌幅、量比、N 日位置 | ✅ | `src/factors/technical.py` |
-| 市场 `mkt_` | `mkt_pattern`（P1~P8） | 8 形态 + 优先级 P8>P7>P5>P1>P3>P2>P4>P6 + 3 日确认 | ⏳ | 待新建 `strategy/pattern.py` |
+| 市场 `mkt_` | `mkt_pattern`（P1~P8） | 8 形态 + 优先级 P8>P7>P5>P1>P3>P2>P4>P6 + 3 日确认 | ✅ | `src/strategy/pattern.py` |
 | 市场 `mkt_` | `mkt_style_small_large` | 小盘 20 日收益 − 大盘 20 日收益（中证1000/国证2000 − 沪深300） | ⏳ | 未接入 |
 | 情绪 `emo_` | `emo_limit_up_count` / `emo_max_board` / `emo_break_rate` / `emo_premium` | 涨停数、最高连板、炸板率、昨涨停溢价 | ✅ | `src/factors/sentiment.py` |
 | 情绪 `emo_` | `emo_temperature` / `emo_stage` | 6 指标 60 日分位加权 → T；ΔT → 6 阶段 | ✅ | `sentiment.attach_temperature` |
 | 情绪 `emo_` | `emo_index`（0~100 绝对口径） | 6 指标 z → sigmoid | ⏳ | 参考用，未实现 |
 | 板块 `sec_` | `sec_rs_Nd` | 板块 N 日涨幅 − 大盘 N 日涨幅 | ✅ | `src/factors/sector_strength.py` |
-| 板块 `sec_` | `sec_stage`（S1~S5） | 龙头断板 + 涨停家数 + 广度 → 5 阶段 | ⏳ | 逻辑已在第 4 章，代码待补 |
+| 板块 `sec_` | `sec_stage`（S1~S5） | 龙头断板 + 涨停家数 + 广度 → 5 阶段 | ✅ | `src/strategy/sector_stage.py` |
 | 板块 `sec_` | `sec_strength_score` / `sec_counter_score` | 多因子排名加权 | 部分 | `rank_sectors` |
 | 个股 `stk_` | `stk_pct_5d` / `stk_ma_bull` / `stk_new_high_20d` / `stk_turnover` | 动量、均线、新高、换手 | ✅ | `technical.technical_score` |
 | 个股 `stk_` | `stk_strong_score` | 第 13.2 节 11 因子加权 | 部分 | `is_strong_stock`（粗版） |
 | 个股 `stk_` | `stk_trapped_ratio` | 上方套牢筹码占比（N=60，可用 CYQ 或近似） | ⏳ | 未接入 |
 | 龙头 `ldr_` | `ldr_board_count` / `ldr_seal_ratio` / `ldr_first_seal_time` | 连板、封单/流通市值、首封时间 | 部分 | `leader.leader_score`（缺首封时间/封成比） |
 | 龙头 `ldr_` | `ldr_score` / `ldr_role` | 6 类角色判定 + 排序分 | 部分 | `leader_gate.leader_score_v2` |
-| 排雷 `risk_` | `risk_is_st` / `dev_10d` / `dev_30d` / `risk_severe_abnormal` | 见第 12 章 | ✅ | `risk_filter.py` / `tail_risk.py` |
+| 排雷 `risk_` | `risk_is_st` / `dev_3d/10d/30d` / `risk_severe_abnormal` / `info_abnormal_3d` | 见第 12 章；偏离值**逐日累加**（默认） | ✅ | `risk_filter.py` / `tail_risk.py` |
 | 排雷 `risk_` | `risk_unlock_ratio_30d` / `risk_reduce_plan` / `risk_pledge_ratio` / `risk_goodwill_ratio` | 解禁/减持/质押/商誉 | 部分 | 仅解禁+减持通路 |
-| 排雷 `risk_` | `risk_deviation_level`（四级）/ `risk_limit_down_next_day_score` | 第 12.3.3 / 12.3.4 节 | ⏳ | 待实现 |
+| 排雷 `risk_` | `risk_deviation_level`（四级）/ `risk_limit_down_next_day_score` | 第 12.3.3 / 12.3.4 节 | ✅ | `risk_filter.py` |
 | 系统 `sys_` | `sys_stop_loss_rate` / `sys_drawdown` / `sys_win_rate` / `sys_profit_loss_ratio` | 交易日志统计 | 部分 | `metrics.py` |
 | 成本/成交 | `roundtrip_cost` / `impact_bp` / `is_yizi` / `participation` | 第 1.5 节 S6 | ✅ | `cost_model.py` / `liquidity.py` |
 
@@ -1458,6 +1478,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | **v1.3** | 2026-11-06 | 2.md 基准指数最终定为交易所实际口径：000002 / 399107 / 399102 / 000688 / 899050；明确"必须用板块 A 股综合指数" |
 | **v2.0** | 2026-11-20 | **本文第 1 章重写**：由"三档周期主导因素"扩为完整体系（1.1 收益落点 → 1.2 四层 24 项总谱 → 1.3/1.4/1.5 长线 L1~L5、中线 D1~D6、短线 S1~S6 → 1.6 五层漏斗统一模型 + 权重矩阵 + 冲突规则 + SOP → 1.7 一页总表 → 1.8 周期错配清单） |
 | **v2.1** | 2026-11-20 | **合并 2.md 精华**：新增第 0 章（三层结构/因子命名/阈值标注/单位频率）、1.2.4（10 维度 ↔ M/I/C/X 映射）、7.6/7.7（两套情绪口径对照、拐点信号）、8.2（四类资金量化识别）、9.3~9.5（开仓 AND 清单、硬否决、六种模式对比）、12.2.1（3 日 vs 10/30 日）、12.3（偏离值严格口径 + 预警区 + 次日跌停分）、13.1/13.2（A1~A11 评分）、14.1~14.4（仓位闭环 + 八条铁律）、15.1~15.3（亏损清单/不可能三角/复盘清单）、附录A~D |
+| **v2.2** | 2026-11-20 | **文档规则落到代码**：① `risk_filter` 偏离值改为**逐日差值累加**（保留 interval 对照）+ 四级预警 `classify_deviation_level` + 3 日异动 INFO（不否决）+ 次日跌停风险分；② 新增 `strategy/pattern.py`（P1~P8 形态 + 优先级 + 3 日确认）；③ 新增 `strategy/sector_stage.py`（S1~S5 阶段 + 仓位计划 + 阶段确认）；④ 配置新增 `risk.warning_levels/deviation_method/limit_down_score`、`pattern`、`sector_stage` 段；⑤ 新增测试 `test_pattern.py`(8)、`test_sector_stage.py`(8)、`test_risk_deviation.py`(7)，全量 123 项通过 |
 
 ---
 
@@ -1466,13 +1487,13 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 文档章节 | 代码模块 | 说明 |
 |---|---|---|
 | 1.2 / 1.5 | `src/factors/*`、`src/strategy/*` | 因子与规则的落点见 1.2.2 与附录A |
-| 第 2 章（量价形态） | `src/factors/technical.py` | 形态判定待独立成 `strategy/pattern.py` |
-| 第 4 章（板块阶段） | `src/factors/leader.py` + `sector_strength.py` | 阶段判定待补 |
+| 第 2 章（量价形态） | `src/strategy/pattern.py` | `classify_pattern` / `tag_patterns` / `pattern_series` |
+| 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |
 | 第 6 章（龙头） | `src/factors/leader.py`、`src/strategy/leader_gate.py` | |
 | 第 7 章（情绪） | `src/factors/sentiment.py`、`src/strategy/emotion_cycle.py`、`src/factors/ths_proxy.py` | 温度 T / 6 阶段 / 5 档 cap |
 | 第 9 章（开仓） | `src/strategy/entry_rules.py`、`entry_scan.py` | 四型买点 + 盈亏比闸门 + 节点检查 |
-| 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值（区间法，待改累加法） |
+| 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值逐日累加 + 四级预警 + 次日跌停分 |
 | 第 13 章（强势股） | `src/factors/technical.py`、`selection` 配置 | |
 | 第 14 章（仓位） | `src/strategy/portfolio.py`、`position.py` | |
 | 附录C（回测） | `src/backtest/engine.py`、`metrics.py`、`walkforward.py` | |

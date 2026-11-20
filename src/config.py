@@ -60,7 +60,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "risk": {
         "severe_deviation_10d": 1.00,
         "severe_deviation_30d": 2.00,
+        # 兼容旧口径：等效于 warning_levels.orange
         "warning_ratio": 0.80,
+        # 预警区四级（doc 12.3.3）：达到阈值的比例
+        "warning_levels": {"red": 0.90, "orange": 0.80, "yellow": 0.65},
+        # 偏离值计算方法：daily=逐日差值累加（交易所口径，推荐）/ interval=区间相减（旧近似）
+        "deviation_method": "daily",
+        # 下跌方向同样构成严重异动（doc 12.2：+100%/-50%、+200%/-70%）
+        "severe_drop_10d": -0.50,
+        "severe_drop_30d": -0.70,
+        # 3 日异动（异常波动）只提示不否决
         "abnormal_deviation_3d": {
             "sh_main": 0.20,
             "sz_main": 0.20,
@@ -68,6 +77,43 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "star": 0.30,
             "bse": 0.40,
         },
+        "st_abnormal_3d": 0.15,
+        # 次日跌停风险分（doc 12.3.4）
+        "limit_down_score": {"warn_10d": 0.85, "warn_30d": 0.85, "block": 0.60, "reduce": 0.40},
+    },
+    "pattern": {
+        "volume_window": 5,
+        "pos_short": 20,
+        "pos_long": 60,
+        "pct_threshold": 0.005,
+        "vol_high": 1.2,
+        "vol_low": 0.8,
+        "vol_spike": 1.5,
+        "upper_shadow_threshold": 0.01,
+        "pctile_window": 250,
+        "pctile_min_periods": 60,
+        "pctile_low": 0.10,
+        "pctile_high": 0.95,
+        "pos_high": 0.80,
+        "pos_low": 0.20,
+        "trend_pos_max": 0.70,
+        "confirm_window": 3,
+    },
+    "sector_stage": {
+        "retreat_pct": -0.02,
+        "retreat_zt_max": 1,
+        "rotation_pct_abs": 0.01,
+        "rotation_zt_max": 2,
+        "rotation_board_max": 1,
+        "oscillation_leader_pct": 0.02,
+        "oscillation_zt_min": 3,
+        "rise_board_min": 3,
+        "rise_zt_min": 5,
+        "rise_breadth_min": 0.60,
+        "start_zt_min": 1,
+        "start_zt_max": 3,
+        "start_board_max": 2,
+        "confirm_days": 3,
     },
     "sentiment": {
         "limit_up_down_ratio_strong": 3.0,

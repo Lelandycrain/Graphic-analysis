@@ -80,8 +80,11 @@ def score_stock(
     if bench is not None and not bench.empty:
         dev = check_severe_deviation(code, daily_df, bench)
         risk_level = dev["level"]
-        if dev["level"] == "severe":
+        if dev["level"] == "severe" or dev.get("block_open"):
             total = 0.0
+            reasons.extend(dev["reasons"])
+        elif dev.get("deviation_level") == "YELLOW":
+            total *= 0.5  # YELLOW：仓位减半（score 减半，等价于仓位减半）
             reasons.extend(dev["reasons"])
 
     return {

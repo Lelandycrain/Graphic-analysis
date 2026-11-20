@@ -1,13 +1,16 @@
 """排雷因子：ST、严重异常波动（涨跌幅偏离值）、解禁、减持。
 
-关键口径（固定写死）:
-    偏离值 = 个股区间涨跌幅 - 基准指数区间涨跌幅（同期）
-    基准指数（A股口径）:
-        沪市主板 000002 / 深市主板 399107 / 北交所 899050
-        创业板 399102 / 科创板 000688
-    严重异动:
-        10日偏离值 >= +100%  -> 停牌核查风险
-        30日偏离值 >= +200%  -> 停牌核查风险
+偏离值口径（doc 12.3.1，[硬约束]）:
+    dev_daily = 个股当日涨跌幅 − 基准指数当日涨跌幅
+    dev_Nd    = Σ dev_daily（最近 N 个交易日）        <- 默认 daily 方法（交易所口径）
+    兼容旧近似: interval 方法用"区间涨跌幅相减"，复权/停牌会失真，仅作对照
+
+基准指数（该板块 A 股综合指数，固定写死，见 config.DEVIATION_BENCHMARK）:
+    沪市主板 000002 / 深市主板 399107 / 创业板 399102 / 科创板 000688 / 北交所 899050
+
+严重异动（[硬约束]）:
+    10 日偏离 >= +100% 或 <= -50%；30 日偏离 >= +200% 或 <= -70%
+    3 日异动（异常波动）只作 INFO 提示，**不否决开仓**（doc 12.2.1）
 """
 from __future__ import annotations
 
@@ -22,9 +25,26 @@ from src.utils import get_benchmark_index, get_board, get_board_name, is_st
 
 logger = logging.getLogger(__name__)
 
+# 基准指数别名，便于对照 doc 12.3.2 审查
+BENCHMARK_INDEX: Dict[str, str] = dict(DEVIATION_BENCHMARK)
+
 SEVERE_10D = float(CONFIG["risk"]["severe_deviation_10d"])
 SEVERE_30D = float(CONFIG["risk"]["severe_deviation_30d"])
-WARNING_RATIO = float(CONFIG["risk"]["warning_ratio"])
+# 兼容旧口径（= orange 档）
+WARNING_RATIO = float(CONFIG["risk"].get("warning_ratio", 0.80))
+WARNING_LEVELS: Dict[str, float] = dict(
+    CONFIG["risk"].get("warning_levels") or {"red": 0.90, "orange": 0.80, "yellow": 0.65}
+)
+SEVERE_DROP_10D = float(CONFIG["risk"].get("severe_drop_10d", -0.50))
+SEVERE_DROP_30D = float(CONFIG["risk"].get("severe_drop_30d", -0.70))
+DEVIATION_METHOD = str(CONFIG["risk"].get("deviation_method", "daily")).lower()
+ABNORMAL_3D: Dict[str, float] = dict(CONFIG["risk"].get("abnormal_deviation_3d") or {})
+ST_ABNORMAL_3D = float(CONFIG["risk"].get("st_abnormal_3d", 0.15))
+LIMIT_DOWN_CFG: Dict[str, float] = dict(
+    CONFIG["risk"].get("limit_down_score") or {"warn_10d": 0.85, "warn_30d": 0.85, "block": 0.60, "reduce": 0.40}
+)
+LEVEL_BLOCK = ("RED", "ORANGE")  # 禁止开仓的等级
+
 
 
 def _close_on_or_before(indexed: pd.DataFrame, dt: pd.Timestamp) -> Optional[float]:
@@ -35,12 +55,79 @@ def _close_on_or_before(indexed: pd.DataFrame, dt: pd.Timestamp) -> Optional[flo
     return float(sub["close"].iloc[-1])
 
 
-def compute_window_deviation(
+def _aligned_returns(
+    stock_daily: pd.DataFrame,
+    index_daily: pd.DataFrame,
+) -> Optional[pd.DataFrame]:
+    """按交易日对齐个股与基准指数，返回逐日收益率与逐日偏离值。
+
+    列: date, close_stk, close_idx, ret_stk, ret_idx, dev_daily
+    """
+    s = standardize_daily(stock_daily)
+    idx = standardize_index_daily(index_daily)
+    if s.empty or idx.empty:
+        return None
+    s = s[["date", "close"]].rename(columns={"close": "close_stk"})
+    idx = idx[["date", "close"]].rename(columns={"close": "close_idx"})
+    df = s.merge(idx, on="date", how="inner").sort_values("date").reset_index(drop=True)
+    if len(df) < 2:
+        return None
+    df["ret_stk"] = df["close_stk"].pct_change()
+    df["ret_idx"] = df["close_idx"].pct_change()
+    df["dev_daily"] = df["ret_stk"] - df["ret_idx"]
+    return df.dropna(subset=["ret_stk", "ret_idx"]).reset_index(drop=True)
+
+
+def compute_daily_deviation(
     stock_daily: pd.DataFrame,
     index_daily: pd.DataFrame,
     window: int,
 ) -> Optional[Dict[str, Any]]:
-    """计算个股相对基准指数 window 个交易日的涨跌幅偏离值。"""
+    """逐日差值累加口径（交易所口径，doc 12.3.1）。
+
+    deviation = Σ(个股日涨幅 − 指数日涨幅)，最近 window 个交易日。
+
+    与区间法的差别：
+      - 复权（分红送转）不影响逐日累加，区间法会失真
+      - 中途停牌按实际交易日推进，不会"跳空"
+      - 波动剧烈时两者可相差数个百分点
+    """
+    df = _aligned_returns(stock_daily, index_daily)
+    if df is None or window < 1 or len(df) < window:
+        return None
+    tail = df.tail(window)
+    end_dt = tail["date"].iloc[-1]
+    n = len(df)
+    base_idx = n - window - 1
+    start_dt = df["date"].iloc[base_idx] if base_idx >= 0 else df["date"].iloc[0]
+    stock_ret = (
+        float(df["close_stk"].iloc[-1] / df["close_stk"].iloc[base_idx] - 1.0)
+        if base_idx >= 0 and df["close_stk"].iloc[base_idx]
+        else float("nan")
+    )
+    index_ret = (
+        float(df["close_idx"].iloc[-1] / df["close_idx"].iloc[base_idx] - 1.0)
+        if base_idx >= 0 and df["close_idx"].iloc[base_idx]
+        else float("nan")
+    )
+    return {
+        "window": window,
+        "method": "daily",
+        "days": int(len(tail)),
+        "start": start_dt,
+        "end": end_dt,
+        "stock_ret": stock_ret,
+        "index_ret": index_ret,
+        "deviation": float(tail["dev_daily"].sum()),
+    }
+
+
+def _interval_deviation(
+    stock_daily: pd.DataFrame,
+    index_daily: pd.DataFrame,
+    window: int,
+) -> Optional[Dict[str, Any]]:
+    """区间涨跌幅相减（旧近似口径，仅作对照，勿用于合规判断）。"""
     s = standardize_daily(stock_daily)
     idx = standardize_index_daily(index_daily)
     if s.empty or idx.empty or len(s) < window + 1:
@@ -56,6 +143,8 @@ def compute_window_deviation(
     index_ret = float(i_end / i_start - 1.0)
     return {
         "window": window,
+        "method": "interval",
+        "days": window,
         "start": start_dt,
         "end": end_dt,
         "stock_ret": stock_ret,
@@ -64,36 +153,134 @@ def compute_window_deviation(
     }
 
 
+def compute_window_deviation(
+    stock_daily: pd.DataFrame,
+    index_daily: pd.DataFrame,
+    window: int,
+    method: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """计算个股相对基准指数 window 个交易日的涨跌幅偏离值。
+
+    method:
+        "daily"    -> 逐日差值累加（默认，交易所口径）
+        "interval" -> 区间涨跌幅相减（旧近似，仅作对照）
+    """
+    m = (method or DEVIATION_METHOD).lower()
+    if m == "interval":
+        return _interval_deviation(stock_daily, index_daily, window)
+    return compute_daily_deviation(stock_daily, index_daily, window)
+
+
+def classify_deviation_level(
+    dev10: Optional[float],
+    dev30: Optional[float],
+    levels: Optional[Dict[str, float]] = None,
+) -> str:
+    """预警区四级（doc 12.3.3）：GREEN / YELLOW / ORANGE / RED。
+
+    只看 10 日 / 30 日（3 日不参与预警，否则天天误报）。
+    """
+    lv = levels or WARNING_LEVELS
+    r10 = float(dev10 or 0.0) / SEVERE_10D if SEVERE_10D else 0.0
+    r30 = float(dev30 or 0.0) / SEVERE_30D if SEVERE_30D else 0.0
+    max_warn = max(r10, r30)
+    if max_warn >= float(lv.get("red", 0.90)):
+        return "RED"
+    if max_warn >= float(lv.get("orange", 0.80)):
+        return "ORANGE"
+    if max_warn >= float(lv.get("yellow", 0.65)):
+        return "YELLOW"
+    return "GREEN"
+
+
+def abnormal_3d_threshold(stock_code: str, stock_name: str = "") -> float:
+    """3 日异动阈值（按板块；ST 股更低）。"""
+    if is_st(stock_name):
+        return ST_ABNORMAL_3D
+    return float(ABNORMAL_3D.get(get_board(stock_code), 0.20))
+
+
+def next_day_limit_down_score(
+    dev10: Optional[float] = None,
+    dev30: Optional[float] = None,
+    *,
+    severe_announcement: bool = False,
+    lhb_inst_sell: bool = False,
+    lhb_hot_money_sell: bool = False,
+    tail_drop: bool = False,
+    break_count: int = 0,
+    next_auction_gap: Optional[float] = None,
+    cfg: Optional[Dict[str, float]] = None,
+) -> float:
+    """次日跌停风险分（0~1，doc 12.3.4）。
+
+    权重：10 日 0.40 + 30 日 0.30 为主导项，其余为确认信号。
+
+    ⚠️ `next_auction_gap` 属于**次日数据**，只能用于盘前/盘中决策，回测严禁传入。
+    """
+    c = cfg or LIMIT_DOWN_CFG
+    w10 = float(c.get("warn_10d", 0.85))
+    w30 = float(c.get("warn_30d", 0.85))
+    score = 0.0
+    if dev10 is not None and dev10 >= SEVERE_10D * w10:
+        score += 0.40
+    if dev30 is not None and dev30 >= SEVERE_30D * w30:
+        score += 0.30
+    if severe_announcement:
+        score += 0.10
+    if lhb_inst_sell or lhb_hot_money_sell:
+        score += 0.10
+    if tail_drop or (break_count or 0) > 0:
+        score += 0.05
+    if next_auction_gap is not None and next_auction_gap < -0.03:
+        score += 0.05
+    return round(min(score, 1.0), 4)
+
+
+
 def check_severe_deviation(
     stock_code: str,
     stock_daily: pd.DataFrame,
     index_daily: pd.DataFrame,
+    stock_name: str = "",
+    method: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """检查严重异常波动（10日/30日偏离值）。
+    """检查异常波动 / 严重异常波动。
 
     返回:
-        level: normal / warning / severe
-        dev10/dev30: 偏离值
-        triggered: 是否触发严重异动
-        reasons: 说明
+        dev3 / dev10 / dev30      : 累计偏离值（默认逐日累加口径）
+        deviation_level           : GREEN / YELLOW / ORANGE / RED（只看 10/30 日）
+        level                     : normal / watch / warning / severe / no_data
+        triggered                 : 是否触发严重异动（含下跌方向）
+        block_open                : 是否禁止开仓（severe 或 RED/ORANGE）
+        info_abnormal_3d          : 3 日异动（仅提示，不否决）
+        risk_limit_down_next_day_score : 次日跌停风险分（T 日可算部分）
+        reasons                   : 说明
     """
     board = get_board(stock_code)
     result: Dict[str, Any] = {
         "board": board,
         "board_name": get_board_name(stock_code),
         "benchmark": get_benchmark_index(stock_code),
+        "method": (method or DEVIATION_METHOD).lower(),
+        "dev3": None,
         "dev10": None,
         "dev30": None,
+        "deviation_level": "GREEN",
         "level": "unknown",
         "triggered": False,
+        "block_open": False,
+        "info_abnormal_3d": False,
+        "abnormal_3d_threshold": abnormal_3d_threshold(stock_code, stock_name),
+        "risk_limit_down_next_day_score": 0.0,
         "reasons": [],
     }
-    d10 = compute_window_deviation(stock_daily, index_daily, 10)
-    d30 = compute_window_deviation(stock_daily, index_daily, 30)
-    if d10 is not None:
-        result["dev10"] = d10["deviation"]
-    if d30 is not None:
-        result["dev30"] = d30["deviation"]
+    d3 = compute_window_deviation(stock_daily, index_daily, 3, method=method)
+    d10 = compute_window_deviation(stock_daily, index_daily, 10, method=method)
+    d30 = compute_window_deviation(stock_daily, index_daily, 30, method=method)
+    for key, d in (("dev3", d3), ("dev10", d10), ("dev30", d30)):
+        if d is not None:
+            result[key] = d["deviation"]
 
     if d10 is None and d30 is None:
         result["level"] = "no_data"
@@ -102,22 +289,57 @@ def check_severe_deviation(
 
     dev10 = result["dev10"] or 0.0
     dev30 = result["dev30"] or 0.0
-    severe = (dev10 >= SEVERE_10D) or (dev30 >= SEVERE_30D)
-    warn = (dev10 >= SEVERE_10D * WARNING_RATIO) or (dev30 >= SEVERE_30D * WARNING_RATIO)
+    dev3 = result["dev3"] or 0.0
 
-    if severe:
+    severe_up = (dev10 >= SEVERE_10D) or (dev30 >= SEVERE_30D)
+    severe_down = (dev10 <= SEVERE_DROP_10D) or (dev30 <= SEVERE_DROP_30D)
+    result["triggered"] = bool(severe_up or severe_down)
+    result["deviation_level"] = classify_deviation_level(result["dev10"], result["dev30"])
+    result["info_abnormal_3d"] = bool(dev3 >= result["abnormal_3d_threshold"])
+    result["risk_limit_down_next_day_score"] = next_day_limit_down_score(
+        result["dev10"], result["dev30"]
+    )
+
+    if result["triggered"]:
         result["level"] = "severe"
-        result["triggered"] = True
+        result["block_open"] = True
         if dev10 >= SEVERE_10D:
-            result["reasons"].append(f"10日偏离值 {dev10:.1%} >= {SEVERE_10D:.0%}，严重异动，停牌核查风险")
+            result["reasons"].append(
+                f"10日偏离值 {dev10:.1%} >= {SEVERE_10D:.0%}，严重异动，停牌核查风险"
+            )
         if dev30 >= SEVERE_30D:
-            result["reasons"].append(f"30日偏离值 {dev30:.1%} >= {SEVERE_30D:.0%}，严重异动，停牌核查风险")
-    elif warn:
+            result["reasons"].append(
+                f"30日偏离值 {dev30:.1%} >= {SEVERE_30D:.0%}，严重异动，停牌核查风险"
+            )
+        if dev10 <= SEVERE_DROP_10D:
+            result["reasons"].append(
+                f"10日偏离值 {dev10:.1%} <= {SEVERE_DROP_10D:.0%}，严重异常下跌"
+            )
+        if dev30 <= SEVERE_DROP_30D:
+            result["reasons"].append(
+                f"30日偏离值 {dev30:.1%} <= {SEVERE_DROP_30D:.0%}，严重异常下跌"
+            )
+    elif result["deviation_level"] in LEVEL_BLOCK:
         result["level"] = "warning"
-        result["reasons"].append(f"偏离值接近阈值（10日 {dev10:.1%} / 30日 {dev30:.1%}），避免开仓")
+        result["block_open"] = True
+        result["reasons"].append(
+            f"偏离值进入 {result['deviation_level']} 预警区"
+            f"（10日 {dev10:.1%} / 30日 {dev30:.1%}），禁止开仓"
+        )
+    elif result["deviation_level"] == "YELLOW":
+        result["level"] = "watch"
+        result["reasons"].append(
+            f"偏离值进入 YELLOW 预警区（10日 {dev10:.1%} / 30日 {dev30:.1%}），仓位减半"
+        )
     else:
         result["level"] = "normal"
+
+    if result["info_abnormal_3d"]:
+        result["reasons"].append(
+            f"3日偏离值 {dev3:.1%} >= {result['abnormal_3d_threshold']:.0%}（异常波动，仅提示）"
+        )
     return result
+
 
 
 def evaluate_risk(
@@ -136,12 +358,11 @@ def evaluate_risk(
         passed = False
         reasons.append(f"{stock_name}: ST/退市风险")
 
-    dev = check_severe_deviation(stock_code, stock_daily, index_daily)
-    if dev["level"] == "severe":
+    dev = check_severe_deviation(stock_code, stock_daily, index_daily, stock_name=stock_name)
+    reasons.extend(dev["reasons"])  # severe/warning/watch/info 的说明都保留
+    if dev["level"] == "severe" or dev.get("block_open"):
         passed = False
-        reasons.extend(dev["reasons"])
-    elif dev["level"] == "warning":
-        reasons.extend(dev["reasons"])
+
 
     # 解禁：未来 30 日内有大额解禁
     if restricted_release is not None and not restricted_release.empty:
