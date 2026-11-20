@@ -42,7 +42,7 @@ def say(msg):
 
 
 # ---------- 1) 日线（直读缓存，兼容 {code}.pkl 与带日期后缀） ----------
-manifest = ROOT / "data" / "cache" / "universe_manifest.txt"
+manifest = Path(os.environ.get("MS_MANIFEST", str(ROOT / "data" / "cache" / "universe_manifest.txt")))
 codes = [c.strip() for c in manifest.read_text(encoding="utf-8").splitlines() if c.strip()]
 if LIMIT > 0 and len(codes) > LIMIT:
     step = len(codes) / float(LIMIT)

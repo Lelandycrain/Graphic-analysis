@@ -1515,6 +1515,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | **v2.5** | 2026-11-20 | **M1 逐项展开（费曼式）**：新增《因素专项_M1_全球流动性与风险偏好》（定义/本质/为什么必看/指标实测/同花顺替代/打分定档/代码/落到每笔交易/证伪）；新增 `src/factors/macro.py`（美债10Y + 人民币中间价 + QVIX 三路实测可用，DXY/VIX 走 `data/macro/manual.csv` 手工层）；`signal_report` 输出 M1 档位与 `cap×`；配置新增 `macro` 段；新增测试 12 项（全量 **145 项通过**）。M1 定档用**离散触发分 0~9**（可审计），连续分仅展示 |
 | **v2.6** | 2026-11-21 | **M1 实测校准（可复现）**：新增 `src/research/macro_regime_study.py` + `main.py macro-study`（point-in-time + regime 滞后 1 日 + 涨停事件研究 + Welch t/置换检验）。子样本（200 只/1627 事件；600 只/5522 事件，**2024-01~2026-11**）：**risk_off 涨停次日 −2.19%~−3.50%、胜率 33%~38%、p=0.003**（强证据）；**caution 反而 +3.63%（p=0.003）**（不得缩减仓位）；**risk_off 日市场等权收益 +0.77%** → M1 收缩的是"拥挤交易溢价"而非指数 β。据此把 `cap_mult` 校准为 1.0/1.0/1.0/**0.2**，caution 降为纯预警标签；专项文档新增 §10。同时修复 `BulkDownloader.load_cached` 只认 `{code}_{start}_{end}.pkl` 的问题 |
 | **v2.7** | 2026-11-21 | **补 M6 事件层（黑天鹅）**：新增 `src/factors/events.py`（事件日历 `data/macro/events.csv` + 1/5 日跳变检测 + 五级分档 + `final_cap` 取 min 合成）与 `run_event_study_once.py`。实测（2024-01~2026-11，5522 事件）：**crisis 次日打板 −4.74%、胜率 25%（n=8，p=0.010）→ cap 0.2、只低吸、禁隔夜**；但 **major 反而 +5.28%（p=0.022，超跌反弹）**、**euphoria T+1 +3.43% 而 T+3 −1.25%（p=0.002）** → 故只有 crisis 才降档，major 仅提示、euphoria 提示"次日冲高止盈"。总谱表新增 **M6**，专项文档新增 §11（并修正 §10 样本期为 2024-01~2026-11，补记缓存混期事故） |
+| **v2.8** | 2026-11-21 | **把 2019–2023（含 2020 疫情、2022 俄乌）放进样本**：① 新增 `run_index_study_once.py` 做**指数级**两段验证（Sina 指数 1990–2026 可用）；② 新增 `download_hist_2019_2023.py`（baostock 前复权，个股级补数通道，本机 Sina 个股接口被限流）；③ 修方法论陷阱：事件→收益必须用 **T+1**（第一版误用当日收益，crisis −3.6% 是同义反复，改用 T+1 后不显著）。实测结论：**M1 与 E 层都不预测指数次日**（risk_off 次日 +0.03%/+0.23%；crisis 次日 **+0.38%/+1.56%**），但 `caution` 在 2019–2023 是唯一指数为负的档（**−0.202%、胜率 41%**）→ 作为"底仓不加仓"信号；危机后常"指数修复 + 题材流血"并存 → crisis 只关题材仓、不清仓。专项文档新增 §10.7、§11.4 补指数对照 |
 
 ---
 
@@ -1533,6 +1534,8 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 1.2 节 M1 宏观 | `src/factors/macro.py` | `fetch_macro_panel` / `macro_score` / `apply_macro_cap` / `regime_stats` |
 | 1.2 节 M6 事件 | `src/factors/events.py` | `shock_series` / `event_pressure` / `final_cap` / `shock_performance` |
 | 事件研究 | `src/research/macro_regime_study.py`、`run_event_study_once.py` | 涨停事件 + 分档统计 + Welch t / 置换检验 |
+| 指数级验证 | `run_index_study_once.py` | 分 2019–2023 / 2024–2026 两段，检验 M1 与 E 层对**次日指数**的预测力 |
+| 历史补数 | `download_hist_2019_2023.py` | baostock 取 2019–2023 前复权日线（Sina 个股接口被限流时的替代通道） |
 | 1.2 节 C1/C2 财务 | `src/factors/fundamental.py` | `parse_financials` / `fundamental_metrics` / `quality_gate` |
 | 日报输出 | `src/output/signal_report.py` | 情绪 + **大盘形态** + **板块阶段** + 龙头 + 候选 |
 | 因子方向体检 | `src/research/factor_sign.py`、`main.py factor-sign` | IC + 分层单调性 → 正向/反向/剔除 |

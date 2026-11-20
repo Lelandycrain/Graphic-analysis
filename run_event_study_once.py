@@ -31,7 +31,7 @@ def say(m):
     print(m, flush=True)
 
 
-manifest = ROOT / "data" / "cache" / "universe_manifest.txt"
+manifest = Path(os.environ.get("EV_MANIFEST", str(ROOT / "data" / "cache" / "universe_manifest.txt")))
 codes = [c.strip() for c in manifest.read_text(encoding="utf-8").splitlines() if c.strip()]
 if len(codes) > LIMIT:
     step = len(codes) / float(LIMIT)
