@@ -236,6 +236,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "fund_pct_low": 0.30,
         "stale_days": 45,          # ETF/北向 采样点超过 45 天 -> 判为过期，不参与投票
     },
+    # C3 个股估值与安全边际（见 docs/因素专项_C3_估值与安全边际.md）
+    #   I3 做市场级（无效），C3 做个股自身历史分位（均值回归，机制不同）
+    "stock_valuation": {
+        "cache_dir": "data/cache/valuation",
+        "window": 750,             # 3 年滚动分位（日频）
+        "very_cheap": 0.10, "cheap": 0.30, "high": 0.70, "very_high": 0.90,
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,
