@@ -243,6 +243,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "window": 750,             # 3 年滚动分位（日频）
         "very_cheap": 0.10, "cheap": 0.30, "high": 0.70, "very_high": 0.90,
     },
+    # C4 治理与股东回报（见 docs/因素专项_C4_治理与股东回报.md）
+    #   口径为[规则]，未经回测；事件数据（减持/回购）本机接口不可用
+    "governance": {
+        "cache_dir": "data/cache/governance",
+        "pledge_watch": 0.50,      # 质押占总股本 >=50% -> watch
+        "pledge_block": 0.70,      # >=70% -> block
+        "reduction_big": 0.02,     # 减持 >=2% -> block
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,
