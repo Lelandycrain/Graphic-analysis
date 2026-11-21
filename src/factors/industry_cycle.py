@@ -174,7 +174,9 @@ def fetch_industry_index(ths_name: str, start: str = "20200101", end: str = "209
         d = pd.DataFrame({
             "date": pd.to_datetime(raw["日期"], errors="coerce"),
             "close": pd.to_numeric(raw["收盘价"], errors="coerce"),
-        }).dropna().set_index("date").sort_index()
+            # 同时保存成交额：拥挤度（成交额/250 日均值）依赖它
+            "amount": pd.to_numeric(raw.get("成交额"), errors="coerce"),
+        }).dropna(subset=["date", "close"]).set_index("date").sort_index()
         d = d[~d.index.duplicated(keep="last")]
         try:
             p.parent.mkdir(parents=True, exist_ok=True)

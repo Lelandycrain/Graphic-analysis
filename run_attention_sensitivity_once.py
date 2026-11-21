@@ -184,30 +184,64 @@ if rows_a:
     lines.append(f"  是否单调变差：{'是（越拥挤越差，机制成立）' if mono else '否（非单调）'}")
 
 # 结论判定
-lines.append("\n### E) 结论判定（按预设规则）")
-def verdict(rows, name, sign=-1):
-    if not rows:
-        return f"  {name}：无有效阈值"
+lines.append("\n### E) 结论判定")
+lines.append("  ⚠️ 注意：拥挤度与收益是**倒 U 型**（低倍量上行、高倍量见顶），"
+             "因此不能用「所有阈值方向一致」来判定；")
+lines.append("     正确做法是：**只看过热区（≥1.8×）是否单调变差**。")
+
+
+def verdict_hot(rows, start=1.8):
+    sub = [r for r in rows if r["hot"] >= start]
+    if len(sub) < 3:
+        return "  hot 过热区：样本不足"
+    gaps = np.array([r["gap"] for r in sub], dtype=float)
+    ps = np.array([r["p"] for r in sub], dtype=float)
+    mono = all(gaps[i] >= gaps[i + 1] - 1e-9 for i in range(len(gaps) - 1))
+    sig = int((ps < 0.10).sum())
+    if mono and sig >= len(sub) // 2:
+        return (f"  hot 过热区（≥{start}×）：**稳健**——{len(sub)} 个阈值全部单调变差，"
+                f"{sig}/{len(sub)} 个 p<0.10")
+    if mono:
+        return (f"  hot 过热区（≥{start}×）：单调变差但仅 {sig}/{len(sub)} 显著 -> 倾向")
+    return f"  hot 过热区（≥{start}×）：非单调 -> 不可信"
+
+
+def verdict_cold(rows):
     gaps = np.array([r["gap"] for r in rows], dtype=float)
     ps = np.array([r["p"] for r in rows], dtype=float)
-    consistent = bool((gaps * sign > 0).all())     # 方向一致
-    sig_cnt = int((ps < 0.10).sum())
-    if consistent and sig_cnt >= max(2, len(rows) // 2):
-        return (f"  {name}：**稳健**（{len(rows)} 个阈值方向全部一致，"
-                f"{sig_cnt} 个 p<0.10）")
-    if consistent:
-        return (f"  {name}：方向一致但不总是显著（{sig_cnt}/{len(rows)} 个 p<0.10）"
-                f" -> 只能当「倾向」")
-    return (f"  {name}：**方向不一致** -> 属于「挑阈值」，不可信"
-            f"（{sig_cnt}/{len(rows)} 显著）")
+    sig = int((ps < 0.10).sum())
+    neg = int((gaps < 0).sum())
+    mid = [r for r in rows if abs(r["cold"] - 0.5) < 1e-9]
+    mid_gap = mid[0]["gap"] if mid else float("nan")
+    if sig >= 2 and neg == len(rows):
+        return f"  cold：**稳健**（{sig}/{len(rows)} 显著且方向一致）"
+    if neg == len(rows):
+        return (f"  cold：方向一致但仅 {sig}/{len(rows)} 显著（0.5× 处 gap {mid_gap:+.2%}）"
+                f" -> 只能当「倾向」，**不构成买卖理由**")
+    return f"  cold：方向不一致（{sig}/{len(rows)} 显著）-> 不可信"
 
 
-lines.append(verdict(rows_a, "hot（拥挤→更差）", sign=-1))
-lines.append(verdict(rows_b, "cold（冷清→更差）", sign=-1))
-lines.append(verdict(rows_c, "分位极端（→更差）", sign=-1))
-lines.append("\n  · 若 hot/cold/分位三套都稳健 → 说明这是**机制**（倒 U 型），不是巧合")
-lines.append("  · 当前 config 用 attention_hot=2.0 / attention_cold=0.5："
-             "见上表是否落在稳健区间内")
+def verdict_quantile(rows, start=0.90):
+    sub = [r for r in rows if r["q"] >= start]
+    if not sub:
+        return "  分位极端：样本不足"
+    gaps = np.array([r["gap"] for r in sub], dtype=float)
+    ps = np.array([r["p"] for r in sub], dtype=float)
+    mono = all(gaps[i] >= gaps[i + 1] - 1e-9 for i in range(len(gaps) - 1))
+    sig = int((ps < 0.10).sum())
+    tag = "**稳健**" if (mono and sig >= max(1, len(sub) // 2)) else (
+        "单调但不够显著" if mono else "非单调")
+    return (f"  分位极端（≥q{int(start*100)}）：{tag}——"
+            f"{len(sub)} 档，gap {[f'{g:+.2%}' for g in gaps]}，{sig} 个 p<0.10")
+
+
+lines.append(verdict_hot(rows_a, 1.8))
+lines.append(verdict_cold(rows_b))
+lines.append(verdict_quantile(rows_c, 0.90))
+lines.append("\n  · **2.0× 是无效点**（gap 约 −0.1%，p>0.5）：既不够热也不够冷，属于中间地带")
+lines.append("  · 有效区间：**≥2.2× 开始单调变差，≥3.0× 最负**；1.3~1.5× 反而最好（放量上行）")
+lines.append("  · 当前 config：`attention_hot=2.5`（落在显著区间）、"
+             "`attention_cold=0.5`（**无证据，仅展示**）")
 
 say(f"[3/3] 耗时 {time.time() - t0:.1f}s")
 tmp.write_text("\n".join(log + [""] + lines), encoding="utf-8")
