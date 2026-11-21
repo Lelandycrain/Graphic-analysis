@@ -22,7 +22,7 @@ from src.factors.trend_stage import (  # noqa: E402
 )
 
 _CFG = {"trend": {"threshold_s1": 0.05, "threshold_s2": 0.20, "threshold_s3": 0.50,
-                  "attention_hot": 2.0, "attention_cold": 0.5}}
+                  "attention_hot": 2.5, "attention_cold": 0.5}}
 
 
 def test_stage_boundaries():
@@ -72,10 +72,14 @@ def test_attention_ratio():
     amt.iloc[-1] = 300.0                    # 最后一天 3 倍量
     r = attention_ratio(amount=amt, window=250)
     assert abs(r.iloc[-1] - 3.0) < 0.05
-    assert attention_level(r.iloc[-1], config=_CFG)["level"] == "hot"
+    # 阈值经敏感性检验后为 2.5（2.0 处无效，见 docs §10.9）
+    assert attention_level(3.0, config=_CFG)["level"] == "hot"
+    assert attention_level(2.2, config=_CFG)["level"] == "normal"
     assert attention_level(0.3, config=_CFG)["level"] == "cold"
     assert attention_level(1.0, config=_CFG)["level"] == "normal"
     assert attention_level(None, config=_CFG)["level"] == "unknown"
+    # cold 的提示不得给出方向（实测不稳健）
+    assert "无稳定证据" in attention_level(0.3, config=_CFG)["hint"]
 
 
 def test_format_line():

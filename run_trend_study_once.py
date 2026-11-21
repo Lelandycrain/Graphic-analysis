@@ -154,7 +154,7 @@ for name in INDUSTRIES:
     df = pd.DataFrame({"att": att, "fwd5": fwd5, "fwd20": fwd20}).dropna(subset=["att"])
     if df.empty:
         continue
-    df["bucket"] = np.where(df["att"] >= 2.0, "hot",
+    df["bucket"] = np.where(df["att"] >= 2.5, "hot",
                             np.where(df["att"] <= 0.5, "cold", "normal"))
     row = {"industry": name, "n": len(df),
            "IC_att_fwd5": round(rank_ic(df["att"], df["fwd5"]), 3),

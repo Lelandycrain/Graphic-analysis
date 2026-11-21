@@ -205,8 +205,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "threshold_s1": 0.05,      # 导入期 <5%
         "threshold_s2": 0.20,      # 加速期 5%~20%
         "threshold_s3": 0.50,      # 渗透中 20%~50%；>50% 成熟
-        "attention_hot": 2.0,      # 成交额 / 250 日均值 >= 2 视为拥挤
-        "attention_cold": 0.5,     # <= 0.5 视为无人问津
+        "attention_hot": 2.5,      # 拥挤阈值（敏感性：2.0 处无效，2.2~3.0 单调变差）
+        "attention_cold": 0.5,     # 冷清阈值（**无稳定证据**，仅作展示）
     },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {

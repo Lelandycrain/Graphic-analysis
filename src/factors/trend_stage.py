@@ -265,20 +265,30 @@ def attention_ratio(index_df: Optional[pd.DataFrame] = None,
 
 def attention_level(ratio: Optional[float],
                     config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """拥挤度阈值分档（只做提示，不改仓位）。提示文字**与实测一致**。"""
+    """拥挤度阈值分档（只做提示，不改仓位）。**文案与阈值敏感性实测一致**。
+
+    实测（4 行业 × 1887 日，2019-01~2026-11，见 docs §10.9）：
+        hot 阈值 1.3/1.5/1.8/2.0/2.2/2.5/3.0 的 gap =
+        +0.55% / +0.54% / +0.20% / **−0.04%** / −0.46% / −0.53% / −1.55%
+        -> **2.0× 恰为无效点**；2.2~3.0 单调变差；1.3~1.5 反而"放量上涨"
+        cold 侧不稳健（0.4/0.5/0.6 均不显著）-> 不给方向
+    """
     c = _cfg(config)
-    hot = float(c.get("attention_hot", 2.0))
+    hot = float(c.get("attention_hot", 2.5))
     cold = float(c.get("attention_cold", 0.5))
     if ratio is None or (isinstance(ratio, float) and np.isnan(ratio)):
         return {"attention": None, "level": "unknown", "hint": "缺成交额数据"}
     r = float(ratio)
     if r >= hot:
         return {"attention": r, "level": "hot",
-                "hint": f"拥挤（{r:.1f}×）：5 日显著跑输（−0.60%，p=0.012）→ **禁止追高**"}
+                "hint": f"拥挤（{r:.1f}×）：2.2~3.0× 区间 5 日收益单调变差"
+                        f"（3.0× 时 −1.55%，p=0.002）→ **禁止追高**"}
     if r <= cold:
         return {"attention": r, "level": "cold",
-                "hint": f"冷清（{r:.1f}×）：实测**不是买点**（−0.28%，p=0.32）"}
-    return {"attention": r, "level": "normal", "hint": f"正常（{r:.1f}×）：区间内最优"}
+                "hint": f"冷清（{r:.1f}×）：**无稳定证据**（不同样本期方向不一致），"
+                        f"不构成买卖理由"}
+    return {"attention": r, "level": "normal",
+            "hint": f"正常（{r:.1f}×）：1.3~1.5× 为「放量上行」区间，可正常参与"}
 
 
 def format_trend_line(result: Mapping[str, Any]) -> str:
