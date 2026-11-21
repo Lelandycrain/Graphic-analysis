@@ -393,11 +393,13 @@ def macro_playbook(regime: str) -> Dict[str, Any]:
 def regime_stats(
     returns_by_date: pd.Series,
     regime_by_date: pd.Series,
+    order: Optional[Sequence[str]] = None,
 ) -> pd.DataFrame:
-    """证伪检验：按 M1 分档统计策略日收益（若 M1 无用，各档均值应无差异）。
+    """证伪检验：按 regime 分档统计日收益（若该层无用，各档均值应无差异）。
 
     returns_by_date: index=date, values=策略日收益
-    regime_by_date : index=date, values=risk_on/neutral/caution/risk_off
+    regime_by_date : index=date, values=档位标签（M1/M2/M4…）
+    order          : 期望的档位顺序（缺省用 M1 的四档）
     """
     if returns_by_date is None or returns_by_date.empty:
         return pd.DataFrame()
@@ -412,8 +414,8 @@ def regime_stats(
         "win_rate": g.apply(lambda s: float((s > 0).mean())).round(4),
         "std": g.std().round(6),
     }).reset_index()
-    order = {r: i for i, r in enumerate(REGIMES)}
-    out["order"] = out["regime"].map(order).fillna(9)
+    order_map = {r: i for i, r in enumerate(order or REGIMES)}
+    out["order"] = out["regime"].map(order_map).fillna(9)
     return out.sort_values("order").drop(columns=["order"]).reset_index(drop=True)
 
 

@@ -171,6 +171,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "half_life_days": 20,              # 政策效应半衰期（自然日）[可调参数]
         "lookback_days": 30,               # 日报展示的"近期事件"窗口
     },
+    # M4 经济与盈利周期（见 docs/因素专项_M4_经济与盈利周期.md）
+    "econ": {
+        "pmi_mid": 50.0,                   # PMI 荣枯线
+        "trend_window": 3,                 # 趋势窗口（月）
+        # 公布滞后（自然日）：统计期末 + lag = 可用日（消除未来函数）
+        "release_lag_days": {"pmi": 1, "ppi": 12, "ind": 12, "gdp": 20},
+        # 持有期提示（交易日）：仅"提示"，不强制；由 cluster 检验稳健的差异驱动
+        "hold_hint_days": {"recovery": 5, "expansion": 3, "slowdown": 2, "contraction": 3},
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,

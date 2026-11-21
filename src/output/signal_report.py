@@ -7,6 +7,8 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from src.config import CONFIG, DEVIATION_BENCHMARK
+from src.factors.credit import format_credit_line
+from src.factors.cycle_econ import format_econ_line
 from src.factors.leader import rank_leaders
 from src.factors.macro import format_macro_line, macro_snapshot
 from src.factors.sentiment import get_market_sentiment
@@ -85,8 +87,8 @@ class DailySignalGenerator:
         # 板块阶段（S1~S5）：涨停池必填；有候选池日线时用真实日收益算涨幅与广度
         sector_stage = sector_stage_table(zt, daily_map=daily_map, config=self.config)
 
-        # M1 全球流动性 / E 层事件 / M2 货币信用：同一份日报里合成（取更严一侧）
-        from src.factors.credit import credit_snapshot, format_credit_line
+        # M2 货币信用 / M1 全球流动性 / E 层事件：同一份日报里合成（取更严一侧）
+        from src.factors.credit import credit_snapshot
         from src.factors.events import event_snapshot, final_cap
         from src.factors.macro import fetch_macro_panel
 
@@ -104,6 +106,14 @@ class DailySignalGenerator:
         except Exception as e:  # noqa: BLE001
             logger.warning("M2 取数失败: %s", e)
             credit = {}
+        # M4：经济与盈利周期（只做风格提示，不改仓位/持有期）
+        from src.factors.cycle_econ import econ_snapshot
+
+        try:
+            econ = econ_snapshot(config=self.config)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("M4 取数失败: %s", e)
+            econ = {}
         # M3：制度硬约束（参数/否决）+ 政策事件（催化，不改仓位）
         from src.factors.policy import policy_snapshot
         from src.strategy.trading_rules import rule_summary
@@ -135,6 +145,7 @@ class DailySignalGenerator:
             "macro": macro,
             "event": event,
             "credit": credit,
+            "econ": econ,
             "policy": policy,
             "rule_example": rule_example,
             "leaders": leaders.head(20) if not leaders.empty else leaders,
@@ -178,6 +189,11 @@ class DailySignalGenerator:
             lines.append(format_credit_line(cr))
             if cr.get("style"):
                 lines.append(f"  → 风格: {cr['style']}")
+        ec = report.get("econ")
+        if ec:
+            lines.append(format_econ_line(ec))
+            if ec.get("text"):
+                lines.append(f"  → {ec['text']}（不改仓位，只影响风格排序）")
         lines.append(
             "M3 制度: 主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30% / 沪深主板 ST ±5% / "
             "新股前 5 日无涨跌幅限制 / T+1 / 印花税 0.05%（卖出）"
