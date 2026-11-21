@@ -85,6 +85,49 @@ def test_format_line():
     assert "I2:" in line and "S1" in line and "隔夜 允许" in line
 
 
+def test_manual_history_merge():
+    """手工层 + 接口层合并：接口优先、月度插值、来源标注（**不联网**）。"""
+    import tempfile
+
+    from src.factors.trend_stage import load_nev_history, merged_penetration
+
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "nev.csv"
+        p.write_text(
+            "month,nev_pct,source,note\n"
+            "2020-12,5.8,manual,a\n"
+            "2021-12,14.8,manual,b\n",
+            encoding="utf-8")
+        h = load_nev_history(p)
+        assert len(h) == 2 and h["nev"].iloc[0] == 5.8
+        assert h["month"].iloc[0] == pd.Timestamp("2020-12-01")
+        # 预置"接口缓存"，避免联网；并验证同月接口值覆盖手工值
+        api_seed = pd.DataFrame({
+            "month": pd.to_datetime(["2021-12-01"]),
+            "nev": [99.0],
+            "ice": [1.0],
+        })
+        api_seed.to_pickle(Path(d) / "nev_penetration.pkl")
+        cfg = {"trend": {"nev_history_path": str(p), "cache_dir": d}}
+        m = merged_penetration(config=cfg)
+        assert len(m) >= 12
+        row = m.loc[m["month"] == pd.Timestamp("2021-12-01")].iloc[0]
+        assert row["nev"] == 99.0 and row["source"] == "api"      # 接口优先
+        assert set(m["source"]).issubset({"manual", "api", "interp"})
+        assert (m["source"] == "interp").any()                    # 中间月份插值
+
+
+def test_share_growth():
+    from src.factors.trend_stage import share_growth
+
+    idx = pd.date_range("2024-01-31", periods=4, freq="ME")
+    s = pd.Series([100.0, 110.0, 99.0, 108.9], index=idx)
+    g = share_growth(s, window=1)
+    assert abs(g.iloc[1] - 0.10) < 1e-9
+    assert abs(g.iloc[2] + 0.10) < 1e-9
+    assert pd.isna(g.iloc[0])
+
+
 def _run_all():
     tests = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
     for t in tests:

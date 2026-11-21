@@ -23,8 +23,12 @@ import pandas as pd  # noqa: E402
 from src.factors.trend_stage import (  # noqa: E402
     attention_level,
     attention_ratio,
+    fetch_etf_share_history,
     fetch_nev_penetration,
+    merged_penetration,
     nev_stage,
+    penetration_stage,
+    share_growth,
 )
 from src.research.macro_regime_study import permutation_p, welch_t  # noqa: E402
 
@@ -69,6 +73,62 @@ if pen is not None and not pen.empty:
                  f"隔夜 {'允许' if st.get('overnight') else '禁止'}")
 else:
     lines.append("（渗透率数据缺失）")
+
+# A2) 合并历史后：S 阶段 → 电池/汽车整车指数收益（**真检验 1→10 是否超额**）
+lines.append("\n### A2) 补全历史后的阶段检验（新能源车渗透率 → 电池/汽车整车）")
+merged = merged_penetration()
+if merged is not None and not merged.empty:
+    lines.append(f"  合并样本 {len(merged)} 个月（{merged['month'].min():%Y-%m}~"
+                 f"{merged['month'].max():%Y-%m}），来源分布 "
+                 f"{merged['source'].value_counts().to_dict()}")
+    # 月度渗透率 -> 判定阶段（滞后 1 个月，避免未来函数：当月只能用上月已公布值）
+    lag = merged.assign(nev_lag=merged["nev"].shift(1)).dropna(subset=["nev_lag"])
+    stages = []
+    for _, r in lag.iterrows():
+        st = penetration_stage(float(r["nev_lag"]), config=None)["stage"]
+        stages.append({"month": r["month"], "nev_lag": float(r["nev_lag"]), "stage": st})
+    stag = pd.DataFrame(stages).set_index("month")
+    lines.append("  阶段分布（按滞后 1 月渗透率判定）：" +
+                 str(stag["stage"].value_counts().to_dict()))
+
+    import akshare as ak2  # noqa: E402
+
+    for name in ("电池", "汽车整车"):
+        try:
+            raw = ak2.stock_board_industry_index_ths(symbol=name, start_date="20190101",
+                                                     end_date=END)
+        except Exception as e:  # noqa: BLE001
+            lines.append(f"  !! {name}: {type(e).__name__}")
+            continue
+        if raw is None or raw.empty:
+            continue
+        d = pd.DataFrame({
+            "date": pd.to_datetime(raw["日期"], errors="coerce"),
+            "close": pd.to_numeric(raw["收盘价"], errors="coerce"),
+        }).dropna().set_index("date").sort_index()["close"]
+        fwd20 = d.shift(-21) / d.shift(-1) - 1
+        # 把月度阶段映射到日频（用月末最后一个交易日，之后 ffill）
+        st_map = stag["stage"].copy()
+        st_map.index = st_map.index + pd.offsets.MonthEnd(0)
+        st_daily = st_map.reindex(st_map.index.union(fwd20.index)).sort_index().ffill()
+        st_daily = st_daily.reindex(fwd20.index)
+        df = pd.DataFrame({"fwd20": fwd20, "stage": st_daily}).dropna()
+        if df.empty:
+            continue
+        lines.append(f"\n  【{name}】各阶段未来 20 日收益（日频，n={len(df)}）：")
+        g = df.groupby("stage")["fwd20"].agg(["mean", "count"])
+        lines.append(g.round(4).to_string())
+        s1 = df.loc[df["stage"] == "S1", "fwd20"].to_numpy()
+        s3 = df.loc[df["stage"] == "S3", "fwd20"].to_numpy()
+        if len(s1) > 10 and len(s3) > 10:
+            lines.append(f"    S1 vs S3：{s1.mean():+.2%}（n={len(s1)}） vs "
+                         f"{s3.mean():+.2%}（n={len(s3)}）| 差 {s1.mean()-s3.mean():+.2%} "
+                         f"t={welch_t(s1, s3):.2f} p={permutation_p(s1, s3, n_perm=PERM):.4f}")
+        else:
+            lines.append(f"    S1 vs S3：样本不足（{len(s1)}/{len(s3)}）")
+else:
+    lines.append("  （合并渗透率失败）")
+
 
 # B) 拥挤度代理（可回测）
 lines.append("\n### B) 拥挤度代理 = 成交额 / 250 日均值（**不是产业渗透率**）")
@@ -147,6 +207,76 @@ if pooled:
         lv = attention_level(a)
         lines.append(f"  {name:8s} {str(sub.index[-1])[:10]} 拥挤度 {a:.2f}× -> "
                      f"{lv['level']:7s} {lv['hint']}")
+
+# E) ETF 份额：拥挤度的正交代理（份额=持有量；成交额=换手热度）
+lines.append("\n### E) ETF 份额（**正交代理**）：份额增速 → 未来收益")
+ETF_MAP = {
+    "512400": "有色金属ETF", "515220": "煤炭ETF", "512800": "银行ETF",
+    "515790": "光伏ETF", "159915": "创业板ETF(深/不支持)", "512480": "半导体ETF",
+}
+codes = [c for c in ETF_MAP if not c.startswith("159")]
+try:
+    share = fetch_etf_share_history(codes, months=30)
+except Exception as e:  # noqa: BLE001
+    share = pd.DataFrame()
+    lines.append(f"  !! ETF 份额获取失败: {type(e).__name__}: {e}")
+if share is not None and not share.empty:
+    lines.append(f"  份额快照 {share.shape}：{share.index.min():%Y-%m-%d}~"
+                 f"{share.index.max():%Y-%m-%d}（月频）")
+    import akshare as ak3  # noqa: E402
+
+    rows2 = []
+    for code in share.columns:
+        g = share_growth(share[code], window=1).dropna()
+        if len(g) < 6:
+            continue
+        # ETF 自身行情（东财，可能限流 -> 失败则跳过）
+        try:
+            px = ak3.fund_etf_hist_em(symbol=code, period="daily",
+                                      start_date=share.index.min().strftime("%Y%m%d"),
+                                      end_date=END, adjust="")
+        except Exception:  # noqa: BLE001
+            continue
+        if px is None or px.empty:
+            continue
+        p = pd.DataFrame({
+            "date": pd.to_datetime(px["日期"], errors="coerce"),
+            "close": pd.to_numeric(px["收盘价"], errors="coerce"),
+        }).dropna().set_index("date").sort_index()["close"]
+        fwd20 = p.shift(-21) / p.shift(-1) - 1
+        gg = g.copy()
+        gg.index = gg.index + pd.offsets.MonthEnd(0)
+        # 份额增速（月）对齐到下一交易日起的未来 20 日收益
+        aligned = []
+        for d, v in gg.items():
+            nxt = p.index[p.index > d]
+            if len(nxt) == 0:
+                continue
+            d0 = nxt[0]
+            r = fwd20.get(d0, np.nan)
+            if pd.notna(r):
+                aligned.append({"growth": v, "fwd20": r})
+        a = pd.DataFrame(aligned)
+        if len(a) < 8:
+            continue
+        ic = a["growth"].corr(a["fwd20"], method="spearman")
+        hi = a.loc[a["growth"] >= a["growth"].quantile(0.7), "fwd20"].to_numpy()
+        lo = a.loc[a["growth"] <= a["growth"].quantile(0.3), "fwd20"].to_numpy()
+        rows2.append({
+            "code": code, "name": ETF_MAP.get(code, ""), "n": len(a),
+            "IC_share_growth": round(float(ic), 3),
+            "top30_mean": round(float(np.mean(hi)), 4),
+            "bot30_mean": round(float(np.mean(lo)), 4),
+        })
+    if rows2:
+        lines.append(pd.DataFrame(rows2).to_string(index=False))
+        lines.append("\n  注：份额增速为月频（月末快照），与其后 20 日 ETF 收益对齐；"
+                     "样本仅 ~30 个月，**结论只作方向参考**")
+    else:
+        lines.append("  （ETF 行情取数失败，仅保留份额快照）")
+else:
+    lines.append("  （ETF 份额为空）")
+
 
 say(f"耗时 {time.time() - t0:.1f}s")
 tmp.write_text("\n".join(log + [""] + lines), encoding="utf-8")

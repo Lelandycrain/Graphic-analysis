@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 import numpy as np
 import pandas as pd
@@ -152,10 +152,78 @@ def fetch_nev_penetration(refresh: bool = False,
     return df
 
 
+def load_nev_history(path: Optional[str | Path] = None,
+                     config: Optional[Mapping[str, Any]] = None) -> pd.DataFrame:
+    """手工层：年度渗透率（乘联会/中汽协公开年报，**手工录入，±2pct 误差**）。"""
+    p = Path(path) if path else (_cfg(config).get("nev_history_path")
+                                 or "data/macro/nev_penetration_history.csv")
+    p = Path(p) if Path(p).is_absolute() else PROJECT_ROOT / p
+    if not Path(p).exists():
+        return pd.DataFrame(columns=["month", "nev", "source"])
+    try:
+        d = pd.read_csv(p)
+        d.columns = [str(c).strip().lower() for c in d.columns]
+        if "month" not in d.columns:
+            return pd.DataFrame(columns=["month", "nev", "source"])
+        m = d["month"].astype(str).str.slice(0, 7)
+        d["month"] = pd.to_datetime(m, format="%Y-%m", errors="coerce")
+        col = "nev_pct" if "nev_pct" in d.columns else ("nev" if "nev" in d.columns else None)
+        if col is None:
+            return pd.DataFrame(columns=["month", "nev", "source"])
+        d["nev"] = pd.to_numeric(d[col], errors="coerce")
+        if "source" not in d.columns:
+            d["source"] = "manual"
+        return (d.dropna(subset=["month", "nev"])[["month", "nev", "source"]]
+                 .sort_values("month").reset_index(drop=True))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("渗透率历史读取失败 %s: %s", p, e)
+        return pd.DataFrame(columns=["month", "nev", "source"])
+
+
+def merged_penetration(config: Optional[Mapping[str, Any]] = None,
+                       refresh: bool = False) -> pd.DataFrame:
+    """接口月度值（最近 12 个月）∪ 手工年度值，月度插值补全。
+
+    返回列：month / nev / source(api|manual|interp)
+    规则：**接口值永远优先**（覆盖同月的年度估算），手工值仅用于补历史。
+    """
+    api = fetch_nev_penetration(refresh=refresh, config=config)
+    man = load_nev_history(config=config)
+    frames = []
+    if man is not None and not man.empty:
+        frames.append(man[["month", "nev"]].assign(source="manual"))
+    if api is not None and not api.empty:
+        frames.append(api[["month", "nev"]].assign(source="api"))
+    if not frames:
+        return pd.DataFrame(columns=["month", "nev", "source"])
+    allv = pd.concat(frames, ignore_index=True)
+    allv["prio"] = (allv["source"] == "api").astype(int)
+    allv = (allv.sort_values(["month", "prio"])
+                .drop_duplicates(subset=["month"], keep="last")
+                .drop(columns=["prio"])
+                .sort_values("month"))
+    base = allv.set_index("month")[["nev", "source"]]
+    full = pd.date_range(base.index.min(), base.index.max(), freq="MS")
+    base = base.reindex(full)
+    vals = pd.to_numeric(base["nev"], errors="coerce").interpolate(
+        method="time", limit_area="inside")
+    src = base["source"].astype(object).fillna("interp")
+    out = pd.DataFrame({"month": full, "nev": vals, "source": src})
+    return out.dropna(subset=["nev"]).reset_index(drop=True)
+
+
+
 def nev_stage(config: Optional[Mapping[str, Any]] = None,
-              refresh: bool = False) -> Dict[str, Any]:
-    """新能源车当前阶段（用 12 个月真渗透率算水平 + 斜率 + 加速度）。"""
-    df = fetch_nev_penetration(refresh=refresh, config=config)
+              refresh: bool = False, use_history: bool = True) -> Dict[str, Any]:
+    """新能源车当前阶段（真渗透率 + 斜率 + 加速度）。"""
+    if use_history:
+        df = merged_penetration(config=config, refresh=refresh)
+        if df.empty:
+            df = fetch_nev_penetration(refresh=refresh, config=config)
+        if not df.empty and "source" not in df.columns:
+            df["source"] = "api"
+    else:
+        df = fetch_nev_penetration(refresh=refresh, config=config)
     if df is None or df.empty:
         return {**penetration_stage(None, config=config), "name": "新能源车",
                 "as_of": None}
@@ -163,14 +231,16 @@ def nev_stage(config: Optional[Mapping[str, Any]] = None,
     slope = None
     accel = None
     if len(df) >= 2:
-        slope = float(df["nev"].iloc[-1] - df["nev"].shift(1).iloc[-1]) / 100.0
+        slope = float(df["nev"].iloc[-1] - df["nev"].iloc[-2]) / 100.0
     if len(df) >= 3:
         d1 = df["nev"].diff().iloc[-1]
         d0 = df["nev"].diff().iloc[-2]
         accel = float(d1 - d0) / 100.0
     out = penetration_stage(lv, slope, accel, config=config)
-    out.update({"name": "新能源车", "as_of": str(df["month"].iloc[-1])[:7]})
+    out.update({"name": "新能源车", "as_of": str(df["month"].iloc[-1])[:7],
+                "source": str(df["source"].iloc[-1]) if "source" in df.columns else "api"})
     return out
+
 
 
 def attention_ratio(index_df: Optional[pd.DataFrame] = None,
@@ -195,7 +265,7 @@ def attention_ratio(index_df: Optional[pd.DataFrame] = None,
 
 def attention_level(ratio: Optional[float],
                     config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """拥挤度阈值分档（只做提示，不改仓位）。"""
+    """拥挤度阈值分档（只做提示，不改仓位）。提示文字**与实测一致**。"""
     c = _cfg(config)
     hot = float(c.get("attention_hot", 2.0))
     cold = float(c.get("attention_cold", 0.5))
@@ -203,10 +273,12 @@ def attention_level(ratio: Optional[float],
         return {"attention": None, "level": "unknown", "hint": "缺成交额数据"}
     r = float(ratio)
     if r >= hot:
-        return {"attention": r, "level": "hot", "hint": f"拥挤（{r:.1f}×）：短线风险高，见顶概率升"}
+        return {"attention": r, "level": "hot",
+                "hint": f"拥挤（{r:.1f}×）：5 日显著跑输（−0.60%，p=0.012）→ **禁止追高**"}
     if r <= cold:
-        return {"attention": r, "level": "cold", "hint": f"无人问津（{r:.1f}×）：可能有潜伏机会"}
-    return {"attention": r, "level": "normal", "hint": f"正常（{r:.1f}×）"}
+        return {"attention": r, "level": "cold",
+                "hint": f"冷清（{r:.1f}×）：实测**不是买点**（−0.28%，p=0.32）"}
+    return {"attention": r, "level": "normal", "hint": f"正常（{r:.1f}×）：区间内最优"}
 
 
 def format_trend_line(result: Mapping[str, Any]) -> str:
@@ -215,7 +287,87 @@ def format_trend_line(result: Mapping[str, Any]) -> str:
     st = result.get("stage")
     lv = result.get("level")
     lv_txt = "n/a" if lv is None else f"{lv:.1%}"
-    return (f"I2: {result.get('name', '')} {st}（渗透 {lv_txt}）| "
+    src = result.get("source")
+    src_txt = "" if not src else f"·{src}"
+    return (f"I2: {result.get('name', '')} {st}（渗透 {lv_txt}{src_txt}）| "
             f"最多持 {result.get('max_hold_days')} 日 | "
             f"隔夜 {'允许' if result.get('overnight') else '禁止'}")
+
+
+# ---------------------------------------------------------------------------
+# ETF 份额（拥挤度的**正交代理**：份额=持有量/长期配置，成交额=换手热度）
+# ---------------------------------------------------------------------------
+def fetch_etf_share_history(codes: Sequence[str], months: int = 24,
+                            config: Optional[Mapping[str, Any]] = None,
+                            refresh: bool = False) -> pd.DataFrame:
+    """上交所 ETF 份额历史（`fund_etf_scale_sse`，按日期可取历史）。
+
+    codes: 6 位代码（510/511/512/513/515/516/517/588 开头，**深市 159xxx 不支持**）
+    返回：index=日期, columns=code（单位：份）
+    采样：每月**最后一个交易日**（用交易日历），避免非交易日报错。
+    """
+    from src.factors.calendar_m5 import load_trade_dates
+
+    p = _cache_dir(config) / "etf_share_sse.pkl"
+    if not refresh and p.exists():
+        try:
+            cached = pd.read_pickle(p)
+            if isinstance(cached, pd.DataFrame) and not cached.empty:
+                cols = [c for c in codes if c in cached.columns]
+                if cols:
+                    return cached[cols]
+        except Exception as e:  # noqa: BLE001
+            logger.debug("ETF 份额缓存读取失败: %s", e)
+
+    import akshare as ak
+
+    try:
+        cal = load_trade_dates(config=config)
+    except Exception:  # noqa: BLE001
+        cal = pd.DatetimeIndex([])
+    end = pd.Timestamp.today().normalize()
+    if len(cal):
+        end = min(end, pd.Timestamp(cal.max()))
+    start = end - pd.DateOffset(months=months)
+    # 每月最后一个交易日
+    if len(cal):
+        sub = cal[(cal >= start) & (cal <= end)]
+        if len(sub) == 0:
+            return pd.DataFrame()
+        s = pd.Series(sub, index=sub)
+        days = s.groupby([sub.year, sub.month]).max().tolist()
+    else:
+        days = [d for d in pd.date_range(start, end, freq="B")]
+
+    frames = {}
+    for d in days:
+        ds = d.strftime("%Y%m%d")
+        try:
+            df = ak.fund_etf_scale_sse(date=ds)
+        except Exception as e:  # noqa: BLE001
+            logger.debug("ETF 份额 %s 获取失败: %s", ds, e)
+            continue
+        if df is None or df.empty or "基金代码" not in df.columns:
+            continue
+        df = df.copy()
+        df["基金代码"] = df["基金代码"].astype(str).str.zfill(6)
+        share = pd.to_numeric(df["基金份额"], errors="coerce")
+        frames[d] = pd.Series(share.to_numpy(), index=df["基金代码"].to_numpy())
+    if not frames:
+        return pd.DataFrame()
+    out = pd.DataFrame(frames).T.sort_index()
+    out = out.loc[:, [c for c in codes if c in out.columns]]
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        out.to_pickle(p)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("ETF 份额缓存写入失败: %s", e)
+    return out
+
+
+def share_growth(share: pd.Series, window: int = 1) -> pd.Series:
+    """份额增长率（window 期为间隔）。份额上升 = 真资金申购（长期配置）。"""
+    s = pd.to_numeric(share, errors="coerce")
+    return s.pct_change(window)
+
 
