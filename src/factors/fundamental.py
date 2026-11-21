@@ -395,3 +395,115 @@ def format_quality_line(res: Mapping[str, Any]) -> str:
             f"ROE {p(m.get('roe_mean'))}（变异 {f2(m.get('roe_cv'))}）/ "
             f"毛利率 {p(m.get('gm_mean'))}（变异 {f2(m.get('gm_cv'))}）/ "
             f"现金流/利润 {f2(m.get('cash_mean'))}")
+
+
+# ---------------------------------------------------------------------------
+# C2 成长性与加速度
+#   与 C1 的分工：C1 问"利润真不真"，C2 问"增长快不快、在加速还是减速"。
+#   数据现实：接口只给**同比增速(%)**，不给营收/利润绝对值 -> **CAGR 不可直接算**，
+#            本模块用"近 4 期均值增速"替代，并在文档里标注。
+# ---------------------------------------------------------------------------
+GROWTH_LEVELS = ("high_growth", "steady", "slowing", "declining", "turnaround", "unknown")
+
+GROWTH_TEXT: Dict[str, str] = {
+    "high_growth": "高增长（≥30% 且在加速）：中线核心，短线只作背景",
+    "steady": "稳健增长（15%~30%）：可跟踪",
+    "slowing": "增速放缓（<15% 或环比下滑）：中线降级，短线不追",
+    "declining": "负增长：**不进中线池**，短线只做事件",
+    "turnaround": "**增速拐点（由负转正）**：预期差最大的一类",
+    "unknown": "无数据：不做成长判断",
+}
+
+
+def growth_metrics(fin_df: Optional[pd.DataFrame], periods: int = 4) -> Dict[str, Any]:
+    """从财务指标表算成长读数（默认最近 4 期）。
+
+    返回：`g_profit_latest` / `g_profit_prev` / `accel`（百分点）/
+          `g_profit_avg` / `g_rev_latest` / `persist`（近 periods 期增速>15% 的占比）
+    """
+    f = parse_financials(fin_df)
+    if f.empty:
+        return {"available": False, "reason": "无财务数据"}
+
+    def _series(col: str) -> pd.Series:
+        if col not in f.columns:
+            return pd.Series(dtype=float)
+        return pd.to_numeric(f[col], errors="coerce").dropna()
+
+    prof = _series("profit_yoy")
+    rev = _series("revenue_yoy")
+    if prof.empty and rev.empty:
+        return {"available": False, "reason": "无增速数据"}
+
+    src = prof if not prof.empty else rev
+    g_latest = float(src.iloc[0])
+    g_prev = float(src.iloc[1]) if len(src) > 1 else None
+    accel = (g_latest - g_prev) if g_prev is not None else None
+    head = src.head(periods)
+    persist = float((head >= 0.15).mean()) if len(head) else None
+    return {"available": True, "latest_date": str(f["date"].iloc[0])[:10],
+            "g_profit_latest": g_latest,
+            "g_profit_prev": g_prev,
+            "accel": (None if accel is None else round(accel, 4)),
+            "g_profit_avg": round(float(head.mean()), 4),
+            "g_rev_latest": (float(rev.iloc[0]) if not rev.empty else None),
+            "persist": (None if persist is None else round(persist, 2)),
+            "source": "profit_yoy" if not prof.empty else "revenue_yoy"}
+
+
+def growth_level(metrics: Optional[Dict[str, Any]],
+                 config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """成长五档 + 拐点标记。
+
+    **短线唯一用法是 `turnaround`（由负转正）**：它对应最大的预期差；
+    `high_growth` 对短线只是背景（高增速通常已被定价）。
+    """
+    if not metrics or not metrics.get("available"):
+        return {"level": "unknown", "score": 0.0, "text": GROWTH_TEXT["unknown"],
+                "turnaround": False, "accel": None, "cap_mult": 1.0}
+
+    g = metrics.get("g_profit_latest")
+    gp = metrics.get("g_profit_prev")
+    accel = metrics.get("accel")
+    if g is None:
+        return {"level": "unknown", "score": 0.0, "text": GROWTH_TEXT["unknown"],
+                "turnaround": False, "accel": None, "cap_mult": 1.0}
+
+    turnaround = bool(g > 0 and gp is not None and gp < 0)
+    if turnaround:
+        lv = "turnaround"
+    elif g >= 0.30 and (accel is None or accel >= 0):
+        lv = "high_growth"
+    elif g >= 0.15:
+        lv = "steady"
+    elif g >= 0:
+        lv = "slowing"
+    else:
+        lv = "declining"
+
+    # 排序分（只用于"同类里谁更好"的排序，不进总仓位）
+    score = {"turnaround": 2.0, "high_growth": 1.0, "steady": 0.5,
+             "slowing": -0.5, "declining": -1.0, "unknown": 0.0}[lv]
+    if accel is not None:
+        score += 0.5 if accel >= 0.10 else (-0.5 if accel <= -0.10 else 0.0)
+    return {"level": lv, "score": round(score, 2), "text": GROWTH_TEXT[lv],
+            "turnaround": turnaround, "accel": accel, "cap_mult": 1.0,
+            "actions": (["可做事件（拐点预期差）", "可提高排序权重"] if turnaround
+                        else ["按情绪与板块执行"])}
+
+
+def format_growth_line(res: Mapping[str, Any]) -> str:
+    """一行日报：C2 成长档位 + 增速/加速度。"""
+    if not res:
+        return "C2: 数据缺失"
+    if res.get("level") == "unknown":
+        return "C2: unknown（无增速数据）"
+
+    def p(v):
+        return "n/a" if v is None else f"{v:+.1%}"
+
+    a = res.get("accel")
+    a_txt = "n/a" if a is None else f"{a * 100:+.1f}pct"
+    flag = " ⚡拐点" if res.get("turnaround") else ""
+    return (f"C2: {res.get('level')}{flag}（{res.get('score')}）| "
+            f"利润增速 {p(res.get('g_profit_latest'))}（环比 {a_txt}）")
