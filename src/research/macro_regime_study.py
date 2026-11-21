@@ -172,8 +172,14 @@ def regime_performance(
     regimes: pd.Series,
     horizon: int = 1,
     n_perm: int = 2000,
+    labels: Optional[Sequence[str]] = None,
+    baseline: str = "risk_on",
 ) -> pd.DataFrame:
-    """按 M1 档位统计事件收益，并与 risk_on 做显著性比较。"""
+    """按档位统计事件收益，并与 baseline 档做显著性比较。
+
+    labels: 档位名列表（默认 M1 的 risk_on/neutral/caution/risk_off；
+            M2 用 ("easy","neutral","tight","credit_crunch")）
+    """
     ev = _align(events, regimes)
     col = f"ret_{horizon}d"
     if ev.empty or col not in ev.columns:
@@ -182,9 +188,10 @@ def regime_performance(
     if ev.empty:
         return pd.DataFrame()
 
-    base = ev.loc[ev["regime"] == "risk_on", col].to_numpy(dtype=float)
+    names = list(labels) if labels is not None else list(REGIMES)
+    base = ev.loc[ev["regime"] == baseline, col].to_numpy(dtype=float)
     rows = []
-    for reg in REGIMES + ("unknown",):
+    for reg in names + ["unknown"]:
         sub = ev.loc[ev["regime"] == reg, col]
         if sub.empty:
             continue
@@ -197,17 +204,17 @@ def regime_performance(
             "win_rate": round(float((arr > 0).mean()), 4),
             "std": round(float(arr.std(ddof=1)), 5) if len(arr) > 1 else None,
         }
-        if reg != "risk_on" and len(base) > 1:
-            row["gap_vs_risk_on"] = round(float(arr.mean() - base.mean()), 5)
-            row["t_vs_risk_on"] = round(welch_t(arr, base), 2)
-            row["p_vs_risk_on"] = round(permutation_p(arr, base, n_perm=n_perm), 4)
+        if reg != baseline and len(base) > 1:
+            row["gap_vs_baseline"] = round(float(arr.mean() - base.mean()), 5)
+            row["t"] = round(welch_t(arr, base), 2)
+            row["p"] = round(permutation_p(arr, base, n_perm=n_perm), 4)
         else:
-            row["gap_vs_risk_on"] = 0.0
-            row["t_vs_risk_on"] = None
-            row["p_vs_risk_on"] = None
+            row["gap_vs_baseline"] = 0.0
+            row["t"] = None
+            row["p"] = None
         rows.append(row)
     out = pd.DataFrame(rows)
-    order = {r: i for i, r in enumerate(REGIMES + ("unknown",))}
+    order = {r: i for i, r in enumerate(names + ["unknown"])}
     out["_o"] = out["regime"].map(order).fillna(9)
     return out.sort_values("_o").drop(columns=["_o"]).reset_index(drop=True)
 
@@ -219,8 +226,8 @@ def verdict(perf: pd.DataFrame, horizon: int = 1) -> str:
     t = perf.set_index("regime")
     if "risk_off" not in t.index or "risk_on" not in t.index:
         return "缺少 risk_on / risk_off 任一档的样本，无法比较"
-    gap = float(t.loc["risk_off", "gap_vs_risk_on"])
-    p = t.loc["risk_off", "p_vs_risk_on"]
+    gap = float(t.loc["risk_off", "gap_vs_baseline"])
+    p = t.loc["risk_off", "p"]
     n_off = int(t.loc["risk_off", "n_events"])
     n_on = int(t.loc["risk_on", "n_events"])
     head = (f"T+{horizon} 涨停次日：risk_on 均值 {t.loc['risk_on','mean_ret']:.2%}（n={n_on}） vs "

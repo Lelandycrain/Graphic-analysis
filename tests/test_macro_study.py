@@ -121,7 +121,7 @@ def test_regime_performance_and_verdict():
     on = perf.set_index("regime").loc["risk_on"]
     off = perf.set_index("regime").loc["risk_off"]
     assert on["mean_ret"] == 0.01 and off["mean_ret"] == -0.015
-    assert off["gap_vs_risk_on"] < 0
+    assert off["gap_vs_baseline"] < 0
     text = verdict(perf, 1)
     assert "M1 有效" in text
     assert verdict(pd.DataFrame(), 1) == "样本不足，无法判定"

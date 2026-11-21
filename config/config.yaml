@@ -283,11 +283,13 @@ credit:
   m2_yoy_1: 9.0
   tsf_yoy_2: -5.0             # 社融 12M 滚动同比（3 期平滑）<= -5% -> 2 分
   tsf_yoy_1: 0.0
-  cap_mult:                   # 先验（未验证）
+  cap_mult:                   # 实测后：四档都不砍仓位（见 M2 专项 §10）
     easy: 1.0
     neutral: 1.0
-    tight: 0.8
-    credit_crunch: 0.5
+    tight: 1.0
+    credit_crunch: 1.0
+  max_hold_days:              # 用"缩短持有期"代替"减仓"
+    credit_crunch: 2          # crunch 档次日冲高止盈，不做 3 日以上持有
 
 
 

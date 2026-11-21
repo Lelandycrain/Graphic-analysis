@@ -167,8 +167,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "m2_yoy_1": 9.0,
         "tsf_yoy_2": -5.0,           # 社融 12M 滚动同比（3 期平滑）<= -5% -> 2 分
         "tsf_yoy_1": 0.0,
-        # 先验（未验证）：只在 credit_crunch 做强约束，tight 轻微折让
-        "cap_mult": {"easy": 1.0, "neutral": 1.0, "tight": 0.8, "credit_crunch": 0.5},
+        # 实测校准（2026-11-21，见 M2 专项 §10）：
+        #   tight 对涨停次日 T+1 不显著（p=0.118）、T+3 反而显著更好（p=0.006）
+        #   credit_crunch T+1 显著更好（+0.50%，p=0.016）但 T+3 显著更差（−0.98%，p=0.010）
+        #   -> 两者都**不该砍仓位**：改"缩短持有期"（credit_crunch 最多 2 日）
+        "cap_mult": {"easy": 1.0, "neutral": 1.0, "tight": 1.0, "credit_crunch": 1.0},
+        "max_hold_days": {"credit_crunch": 2},
     },
     "sentiment": {
         "limit_up_down_ratio_strong": 3.0,

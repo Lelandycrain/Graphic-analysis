@@ -263,22 +263,88 @@ def credit_score(features: Dict[str, Any], config: Optional[Mapping[str, Any]] =
 
     cap_map = dict(c.get("cap_mult") or {})
     cap_mult = float(cap_map.get(regime, {"easy": 1.0, "neutral": 1.0,
-                                          "tight": 0.8, "credit_crunch": 0.5}.get(regime, 1.0)))
+                                          "tight": 1.0, "credit_crunch": 1.0}.get(regime, 1.0)))
+    hold_map = dict(c.get("max_hold_days") or {})
+    max_hold = hold_map.get(regime)
     return {"points": total, "regime": regime, "cap_mult": cap_mult,
+            "max_hold_days": None if max_hold is None else int(max_hold),
             "detail": pts, "reasons": reasons}
 
 
 def credit_playbook(regime: str) -> Dict[str, Any]:
-    """档位 -> 风格偏向（用于选股/仓位，不改评分）。"""
+    """档位 -> 风格偏向 + 持有期（用于选股/执行，不改评分）。"""
     key = regime if regime in REGIMES else "neutral"
     style = {"easy": "题材/小盘优先（可放宽市值上限）",
              "neutral": "按情绪与板块阶段决定",
              "tight": "偏大市值与低杠杆题材；不做高换手接力",
              "credit_crunch": "防御（红利/低估值），不参与题材炒作"}[key]
-    cap_map = dict(_cfg().get("cap_mult") or {})
+    c = _cfg()
+    cap_map = dict(c.get("cap_mult") or {})
     cap_mult = float(cap_map.get(key, {"easy": 1.0, "neutral": 1.0,
-                                       "tight": 0.8, "credit_crunch": 0.5}.get(key, 1.0)))
-    return {"regime": key, "cap_mult": cap_mult, "style": style, "text": REGIME_TEXT[key]}
+                                       "tight": 1.0, "credit_crunch": 1.0}.get(key, 1.0)))
+    hold_map = dict(c.get("max_hold_days") or {})
+    max_hold = hold_map.get(key)
+    return {"regime": key, "cap_mult": cap_mult,
+            "max_hold_days": None if max_hold is None else int(max_hold),
+            "style": style, "text": REGIME_TEXT[key]}
+
+
+def credit_feature_series(panel: pd.DataFrame, config: Optional[Mapping[str, Any]] = None) -> pd.DataFrame:
+    """逐日读数（每行只用 ≤ 当日的数据），用于历史分档验证。"""
+    c = _cfg(config)
+    lb = int(c.get("lookback", 20))
+    cols = ["lpr1y", "fr007_level", "fr007_chg_bp_20d", "m2_yoy", "m1_yoy",
+            "m1_minus_m2", "tsf_yoy", "lpr_cut_90d"]
+    if panel is None or panel.empty:
+        return pd.DataFrame(columns=cols)
+    df = panel.sort_index()
+    out = pd.DataFrame(index=df.index)
+
+    lpr = pd.to_numeric(df.get("lpr1y"), errors="coerce")
+    fr = pd.to_numeric(df.get("fr007"), errors="coerce")
+    if fr is None or fr.notna().sum() == 0:
+        fr = pd.to_numeric(df.get("shibor_on"), errors="coerce")
+    m2 = pd.to_numeric(df.get("m2_yoy"), errors="coerce")
+    m1 = pd.to_numeric(df.get("m1_yoy"), errors="coerce")
+    tsf = pd.to_numeric(df.get("tsf_yoy"), errors="coerce")
+
+    out["lpr1y"] = lpr if lpr is not None else float("nan")
+    out["fr007_level"] = fr if fr is not None else float("nan")
+    out["fr007_chg_bp_20d"] = ((fr - fr.shift(lb)) * 100.0) if fr is not None else float("nan")
+    out["m2_yoy"] = m2 if m2 is not None else float("nan")
+    out["m1_yoy"] = m1 if m1 is not None else float("nan")
+    out["m1_minus_m2"] = (m1 - m2) if (m1 is not None and m2 is not None) else float("nan")
+    out["tsf_yoy"] = tsf if tsf is not None else float("nan")
+    # 近 90 天是否下调（日频索引下 shift 60 ≈ 90 个自然日）
+    if lpr is not None:
+        out["lpr_cut_90d"] = (lpr < (lpr.shift(60) - 1e-9)).fillna(False)
+    else:
+        out["lpr_cut_90d"] = False
+    return out[cols]
+
+
+def credit_regime_series(
+    panel: pd.DataFrame,
+    config: Optional[Mapping[str, Any]] = None,
+    shift_bars: int = 1,
+) -> pd.Series:
+    """逐日 regime（index=date）。shift_bars=1 -> T 日只可用 T−1 的宏观数据。"""
+    feats = credit_feature_series(panel, config)
+    if feats.empty:
+        return pd.Series(dtype=object)
+    vals = []
+    for _, row in feats.iterrows():
+        f = {}
+        for k, v in row.items():
+            if k == "lpr_cut_90d":
+                f[k] = bool(v) if pd.notna(v) else False
+            else:
+                f[k] = None if pd.isna(v) else float(v)
+        vals.append(credit_score(f, config).get("regime", "neutral"))
+    s = pd.Series(vals, index=feats.index, dtype=object)
+    if shift_bars > 0:
+        s = s.shift(shift_bars)
+    return s.dropna()
 
 
 def credit_snapshot(
