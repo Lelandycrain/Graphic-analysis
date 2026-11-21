@@ -216,6 +216,13 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "margin_window": 250,      # 杠杆分位窗口（日频 = 1 年）
         "margin_growth_win": 20,
     },
+    # I5 板块宽度与梯队（见 docs/因素专项_I5_板块宽度与梯队.md）
+    "breadth": {
+        "narrow": 0.40,            # 上涨占比 <40% 宽度窄
+        "wide": 0.60,              # >=60% 普涨
+        "euphoric": 0.75,          # >=75% 极好
+        "zt_euphoric": 80,         # 或涨停家数 >=80 也算极好
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,
