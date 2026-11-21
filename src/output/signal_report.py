@@ -104,6 +104,17 @@ class DailySignalGenerator:
         except Exception as e:  # noqa: BLE001
             logger.warning("M2 取数失败: %s", e)
             credit = {}
+        # M3：制度硬约束（参数/否决）+ 政策事件（催化，不改仓位）
+        from src.factors.policy import policy_snapshot
+        from src.strategy.trading_rules import rule_summary
+
+        policy = policy_snapshot(date=pd.to_datetime(date_str, errors="coerce"), config=self.config)
+        rule_example = None
+        if isinstance(candidates, pd.DataFrame) and not candidates.empty:
+            try:
+                rule_example = rule_summary(str(candidates.iloc[0]["code"]), config=self.config)
+            except Exception as e:  # noqa: BLE001
+                logger.debug("规则摘要失败: %s", e)
 
         mults = [m for m in (macro.get("cap_mult"), credit.get("cap_mult")) if m is not None]
         if isinstance(sector_stage, pd.DataFrame) and not sector_stage.empty:
@@ -124,6 +135,8 @@ class DailySignalGenerator:
             "macro": macro,
             "event": event,
             "credit": credit,
+            "policy": policy,
+            "rule_example": rule_example,
             "leaders": leaders.head(20) if not leaders.empty else leaders,
             "candidates": candidates,
             "index_map_boards": list(index_map.keys()),
@@ -165,6 +178,16 @@ class DailySignalGenerator:
             lines.append(format_credit_line(cr))
             if cr.get("style"):
                 lines.append(f"  → 风格: {cr['style']}")
+        lines.append(
+            "M3 制度: 主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30% / 沪深主板 ST ±5% / "
+            "新股前 5 日无涨跌幅限制 / T+1 / 印花税 0.05%（卖出）"
+        )
+        ex = report.get("rule_example")
+        if ex:
+            lines.append(f"  候选首票规则: {ex.get('text')}")
+        pol = report.get("policy")
+        if pol:
+            lines.append(f"M3 政策: {pol.get('text')}")
         sectors = report.get("sector_stage")
         if isinstance(sectors, pd.DataFrame) and not sectors.empty:
             lines.append("--- 板块阶段 (Top5) ---")

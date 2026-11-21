@@ -81,9 +81,21 @@ def to_sina_symbol(code: str) -> str:
     return f"sz{c}"
 
 
-def get_limit_pct(code: str) -> float:
-    """返回涨跌停幅度（不含 ST 特殊处理）。"""
+def get_limit_pct(code: str, *, is_st: bool = False, listed_days: Optional[int] = None) -> float:
+    """返回涨跌停幅度。
+
+    默认行为与旧版一致（不含 ST、不考虑新股）。
+    可选口径（[硬约束]，以交易所最新规则为准）：
+        is_st=True            : 沪深主板 ST/*ST -> 5%（创业板/科创板 ST 仍为 20%）
+        listed_days=<int>     : 新股上市前 N 个交易日**无涨跌幅限制** -> 返回 nan
+    """
     board = get_board(code)
+    if listed_days is not None:
+        free_days = {"star": 5, "chinext": 5, "sh_main": 5, "sz_main": 5, "bse": 1}.get(board, 0)
+        if 0 <= listed_days < free_days:
+            return float("nan")
+    if is_st and board in ("sh_main", "sz_main"):
+        return 0.05
     return {
         "sh_main": 0.10,
         "sz_main": 0.10,

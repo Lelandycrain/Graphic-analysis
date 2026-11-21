@@ -155,6 +155,22 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "us10y_1d_relief_bp": -15.0,  # 避险买债（如 2023-03-10 硅谷银行 -23bp）
         "cap_mult": {"none": 1.0, "euphoria": 1.0, "minor": 1.0, "major": 1.0, "crisis": 0.2},
     },
+    # M3 交易制度硬约束（见 docs/因素专项_M3_政策与交易制度.md）
+    "rules": {
+        "t_plus": 1,                       # 股票 T+1（ETF/可转债在代码里按品种放开）
+        "lot_size": 100,                   # 买入最小 100 股整数倍
+        "stamp_duty": 0.0005,              # 2023-08-28 起卖出单边 0.05%
+        "st_buy_daily_limit": 500000,      # ST 单日单只买入上限
+        "new_listing_free_days": {         # 新股上市前 N 个交易日无涨跌幅限制
+            "sh_main": 5, "sz_main": 5, "chinext": 5, "star": 5, "bse": 1,
+        },
+        "permissions": [],                 # 已开通板块：chinext / star / bse
+    },
+    "policy": {
+        "policy_path": "data/macro/policy.csv",
+        "half_life_days": 20,              # 政策效应半衰期（自然日）[可调参数]
+        "lookback_days": 30,               # 日报展示的"近期事件"窗口
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,

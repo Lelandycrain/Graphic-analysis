@@ -162,7 +162,7 @@
 |---|---|---|---|---|---|---|---|
 | **M1** | 全球流动性与风险偏好 | 宏观 | 美元指数、美债 10Y、VIX/QVIX、USDCNH | ● | ○ | — | `src/factors/macro.py`（详见[M1 专项](因素专项_M1_全球流动性与风险偏好.md)） |
 | **M2** | 国内货币与信用条件 | 宏观 | 政策利率、DR007/FR007、社融/M1−M2、LPR | ●● | ● | ○ | `src/factors/credit.py`（详见[M2 专项](因素专项_M2_国内货币与信用.md)） |
-| **M3** | 政策与交易制度 | 宏观 | 产业政策级别、监管口径、T+1/涨跌停/减持规则 | ● | ● | ● | `src/utils.py:get_limit_pct`（制度硬编码） |
+| **M3** | 政策与交易制度 | 宏观 | 产业政策级别、监管口径、T+1/涨跌停/减持规则 | ● | ● | ● | `src/strategy/trading_rules.py` + `src/factors/policy.py`（详见[M3 专项](因素专项_M3_政策与交易制度.md)） |
 | **M4** | 经济与盈利周期 | 宏观 | PMI、PPI、工业企业利润、全 A 盈利增速 | ●● | ● | — | ⏳ 未接入 |
 | **M5** | 时间日历 | 宏观 | 财报窗口、解禁高峰、长假、会议、指数调仓 | ○ | ● | ● | 部分：`stock_restricted_release_queue_em` |
 | **M6** | 事件与黑天鹅 | 宏观 | QVIX/人民币/美债的 1·5 日跳变 + 事件日历（FOMC/CPI/大选/战争） | ● | ● | ● | `src/factors/events.py`（详见[M1 专项 §11](因素专项_M1_全球流动性与风险偏好.md)） |
@@ -1518,6 +1518,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | **v2.8** | 2026-11-21 | **把 2019–2023（含 2020 疫情、2022 俄乌）放进样本**：① 新增 `run_index_study_once.py` 做**指数级**两段验证（Sina 指数 1990–2026 可用）；② 新增 `download_hist_2019_2023.py`（baostock 前复权，个股级补数通道，本机 Sina 个股接口被限流）；③ 修方法论陷阱：事件→收益必须用 **T+1**（第一版误用当日收益，crisis −3.6% 是同义反复，改用 T+1 后不显著）。实测结论：**M1 与 E 层都不预测指数次日**（risk_off 次日 +0.03%/+0.23%；crisis 次日 **+0.38%/+1.56%**），但 `caution` 在 2019–2023 是唯一指数为负的档（**−0.202%、胜率 41%**）→ 作为"底仓不加仓"信号；危机后常"指数修复 + 题材流血"并存 → crisis 只关题材仓、不清仓。专项文档新增 §10.7、§11.4 补指数对照 |
 | **v2.9** | 2026-11-21 | **M2 逐项展开（费曼式）**：新增《[因素专项_M2_国内货币与信用](因素专项_M2_国内货币与信用.md)》与 `src/factors/credit.py`（LPR + FR007 + Shibor + M1/M2 + 社融 12M 滚动，6 路接口全部实测可用）；0~9 触发分 → easy/neutral/**tight(0.8)**/**credit_crunch(0.5)**，只改仓位乘数与风格偏向；`signal_report` 输出 `M2:` 行，cap 合成改为 `min(M1, M2, M6)`；配置新增 `credit` 段；新增测试 7 项。**当前实测（2026-11-21）：宽货币（LPR 3.00%、FR007 1.40%）+ 紧信用（M2 7.1%、剪刀差 −2.7pct、社融 12M −3.2%）→ tight，存量博弈** |
 | **v3.0** | 2026-11-21 | **M2 实测校准（证伪后改参数）**：新增 `run_credit_study_once.py`（point-in-time、regime 滞后 1 日、T+1 标签；指数级 2019–2023/2024–2026 两段 + 涨停事件级 5522 事件）。结论：① **`tight` 减仓被否证**（T+1 差 +0.39%，p=0.118；T+3 反而 +1.38%，p=0.006）；② **`credit_crunch` 减仓方向不稳**（T+1 +0.50%，p=0.016；T+3 −0.98%，p=0.010）→ 典型"次日冲高、三日回落"；③ `easy` 是唯一稳定有利档（指数 +0.129%、胜率 54.8%）。据此把 `cap_mult` 全部改为 **1.0**，新增 **`max_hold_days: {credit_crunch: 2}`**（用缩短持有期替代减仓）；同步修 `regime_performance` 支持自定义档位/baseline（原先写死 M1 四档，导致 M2 档位被丢弃） |
+| **v3.1** | 2026-11-21 | **M3 逐项展开（费曼式）**：把 M3 拆成 **① 交易制度（硬约束）** 与 **② 政策面（催化）**。① 新增 `src/strategy/trading_rules.py`：`board_rules` / `price_limits` / `is_tradable` / `validate_order` / `rule_summary`，补齐 **沪深主板 ST ±5%（创业板/科创板 ST 仍 ±20%）、新股前 5 日无涨跌幅限制（北交所首日）、T+1（ETF/可转债 T+0）、100 股整手、ST 单日买入 ≤50 万股、权限门槛、印花税 0.05%**；`utils.get_limit_pct` 增加 `is_st` / `listed_days` 可选口径（默认行为不变）。② 新增 `src/factors/policy.py` + `data/macro/policy.csv`：L1/L2/L3 分级 × 方向 × **20 天半衰期衰减** → `policy_pressure` / `policy_snapshot` / `sector_policy_bias`，**明确不产生仓位乘数**（避免与 M6/I2 重复计权）。`signal_report` 输出 `M3 制度`/`候选首票规则`/`M3 政策` 三行。专项文档新增《因素专项_M3_政策与交易制度》；测试新增 `test_trading_rules.py`(7)、`test_policy.py`(4) |
 
 ---
 
@@ -1537,6 +1538,8 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | 1.2 节 M6 事件 | `src/factors/events.py` | `shock_series` / `event_pressure` / `final_cap` / `shock_performance` |
 | 1.2 节 M2 货币信用 | `src/factors/credit.py` | `fetch_credit_panel` / `credit_features` / `credit_score` / `credit_playbook` |
 | M2 分档验证 | `run_credit_study_once.py` | 指数级两段 + 涨停事件级，point-in-time（面板缓存 `data/cache/credit_panel_20150101.pkl`） |
+| 1.2 节 M3 制度 | `src/strategy/trading_rules.py`、`src/utils.py:get_limit_pct` | 涨跌停/ST±5%/新股无限制/整手/权限/T+1/印花税 + `validate_order` |
+| 1.2 节 M3 政策 | `src/factors/policy.py` + `data/macro/policy.csv` | 事件分级 L1/L2/L3 + 半衰期衰减 + `sector_policy_bias`（**不含仓位乘数**） |
 | 事件研究 | `src/research/macro_regime_study.py`、`run_event_study_once.py` | 涨停事件 + 分档统计 + Welch t / 置换检验 |
 | 指数级验证 | `run_index_study_once.py` | 分 2019–2023 / 2024–2026 两段，检验 M1 与 E 层对**次日指数**的预测力 |
 | 历史补数 | `download_hist_2019_2023.py` | baostock 取 2019–2023 前复权日线（Sina 个股接口被限流时的替代通道） |
