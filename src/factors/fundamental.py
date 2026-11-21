@@ -13,11 +13,11 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import pandas as pd
 
-from src.config import CONFIG
+from src.config import CONFIG, PROJECT_ROOT
 
 logger = logging.getLogger(__name__)
 
@@ -189,3 +189,209 @@ def quality_gate(
         "thresholds": {"roe_min": roe_min, "cash_to_profit_min": cash_min,
                        "debt_ratio_max": debt_max, "growth_min": growth_min},
     }
+
+
+# ---------------------------------------------------------------------------
+# C1-① 取数（单股财务指标，Sina，按报告期）
+# ---------------------------------------------------------------------------
+def fetch_financials(symbol: str, start_year: Optional[str] = None,
+                     refresh: bool = False,
+                     config: Optional[Dict[str, Any]] = None) -> pd.DataFrame:
+    """单股财务指标（`stock_financial_analysis_indicator`），按股票缓存。
+
+    实测（2026-11-21）：600519 返回 19 行 × 86 列，耗时 ~1.7s。
+    关键列：`净资产收益率(%)` / `销售毛利率(%)` / `资产负债率(%)` /
+    `经营现金净流量与净利润的比率(%)` / `主营业务收入增长率(%)` / `净利润增长率(%)`。
+    """
+    import akshare as ak
+
+    c = dict(((config or CONFIG).get("fundamental") or {}))
+    cache_dir = PROJECT_ROOT / c.get("cache_dir", "data/cache/fin")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    p = cache_dir / f"{symbol}.pkl"
+    if not refresh and p.exists():
+        try:
+            d = pd.read_pickle(p)
+            if isinstance(d, pd.DataFrame) and not d.empty:
+                return d
+        except Exception as e:  # noqa: BLE001
+            logger.debug("财务缓存读取失败 %s: %s", p, e)
+    sy = str(start_year or c.get("start_year", "2021"))
+    try:
+        d = ak.stock_financial_analysis_indicator(symbol=symbol, start_year=sy)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("财务指标获取失败 %s: %s", symbol, e)
+        return pd.DataFrame()
+    if d is None or d.empty:
+        return pd.DataFrame()
+    try:
+        d.to_pickle(p)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("财务缓存写入失败 %s: %s", p, e)
+    return d
+
+
+# ---------------------------------------------------------------------------
+# C1-② 业绩预告（事件层：暴雷 vs 超预期）
+# ---------------------------------------------------------------------------
+FORECAST_BAD = ("预减", "略减", "首亏", "增亏", "续亏")
+FORECAST_GOOD = ("预增", "略增", "扭亏", "续盈")
+
+
+def forecast_type_group(t: Any) -> str:
+    """预告类型 → bad / good / neutral（事件研究分组用）。"""
+    if not isinstance(t, str) or not t.strip():
+        return "unknown"
+    s = t.strip()
+    if s in FORECAST_BAD:
+        return "bad"
+    if s in FORECAST_GOOD:
+        return "good"
+    if "减" in s or "亏" in s:
+        return "bad"
+    if "增" in s or "盈" in s:
+        return "good"
+    return "neutral"
+
+
+def parse_forecasts(df: Optional[pd.DataFrame]) -> pd.DataFrame:
+    """标准化业绩预告表 → code/name/date(公告日)/ftype/group/chg_pct。
+
+    每个 (股票, 公告日) 只保留**一条**（优先"归属于上市公司股东的净利润"，
+    否则扣非）：否则同一事件被算两次，样本量与显著性都会被放大。
+    """
+    cols = ["code", "name", "date", "ftype", "group", "chg_pct"]
+    if df is None or df.empty:
+        return pd.DataFrame(columns=cols)
+    need = ["股票代码", "公告日期", "预告类型"]
+    if any(c not in df.columns for c in need):
+        return pd.DataFrame(columns=cols)
+    d = df.copy()
+    d["code"] = d["股票代码"].astype(str).str.zfill(6)
+    d["name"] = d.get("股票简称", "")
+    d["date"] = pd.to_datetime(d["公告日期"], errors="coerce")
+    d["ftype"] = d["预告类型"].astype(str)
+    d["group"] = d["ftype"].map(forecast_type_group)
+    d["chg_pct"] = pd.to_numeric(d.get("业绩变动幅度"), errors="coerce")
+    metric = d.get("预测指标", pd.Series([""] * len(d))).astype(str)
+    d["_pref"] = metric.str.contains("归属于上市公司股东", na=False).astype(int)
+    d = d.dropna(subset=["date"])
+    d = d.sort_values(["code", "date", "_pref"], ascending=[True, True, False])
+    d = d.drop_duplicates(subset=["code", "date"], keep="first")
+    return d[cols].reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# C1-③ 护城河评分（ROE 水平 + 稳定性 + 毛利率 + 现金流匹配）
+# ---------------------------------------------------------------------------
+def moat_metrics(fin_df: Optional[pd.DataFrame], periods: int = 12) -> Dict[str, Any]:
+    """从财务指标表算"护城河"读数（默认最近 12 期 ≈ 3 年）。
+
+    **稳定性用变异系数（std/|mean|）而不是标准差**：否则
+    "ROE 均值 25%、波动 3%" 与 "均值 5%、波动 3%" 会被判成一样稳。
+    """
+    f = parse_financials(fin_df)
+    if f.empty:
+        return {"available": False, "reason": "无财务数据"}
+    head = f.head(periods)
+
+    def _stat(col: str):
+        if col not in head.columns:
+            return None, None
+        s = pd.to_numeric(head[col], errors="coerce").dropna()
+        if s.empty:
+            return None, None
+        m = float(s.mean())
+        cv = float(s.std(ddof=1) / abs(m)) if len(s) > 1 and m != 0 else None
+        return round(m, 4), (None if cv is None else round(cv, 4))
+
+    roe_m, roe_cv = _stat("roe")
+    gm_m, gm_cv = _stat("gross_margin")
+    cash_m, _ = _stat("cash_to_profit")
+    return {"available": True, "n_periods": int(len(head)),
+            "latest_date": str(head["date"].iloc[0])[:10],
+            "roe_mean": roe_m, "roe_cv": roe_cv,
+            "gm_mean": gm_m, "gm_cv": gm_cv,
+            "cash_mean": cash_m}
+
+
+def moat_score(metrics: Optional[Dict[str, Any]],
+               config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """护城河 0~100 → A/B/C/D（**不产生仓位乘数**，只决定"能不能做底仓"）。"""
+    if not metrics or not metrics.get("available"):
+        return {"level": "unknown", "score": 0.0, "text": "无财务数据：不做底仓",
+                "reasons": ["无财务数据"], "cap_mult": 1.0,
+                "hold_as_core": False, "overnight_ok": True}
+
+    s = 0.0
+    reasons: List[str] = []
+    roe, roe_cv = metrics.get("roe_mean"), metrics.get("roe_cv")
+    gm, gm_cv = metrics.get("gm_mean"), metrics.get("gm_cv")
+    cash = metrics.get("cash_mean")
+
+    if roe is not None:
+        s += 30 if roe >= 0.20 else 24 if roe >= 0.15 else 12 if roe >= 0.10 else 0
+        if roe < 0.10:
+            reasons.append(f"ROE 均值 {roe:.1%} < 10%（无护城河迹象）")
+    if roe_cv is not None:
+        s += 20 if roe_cv <= 0.25 else 12 if roe_cv <= 0.50 else 4
+        if roe_cv > 0.50:
+            reasons.append(f"ROE 变异系数 {roe_cv:.2f} > 0.5（盈利不稳）")
+    if gm is not None:
+        s += 20 if gm >= 0.40 else 12 if gm >= 0.25 else 6 if gm >= 0.15 else 0
+    if gm_cv is not None:
+        s += 15 if gm_cv <= 0.15 else 8 if gm_cv <= 0.30 else 2
+        if gm_cv > 0.30:
+            reasons.append(f"毛利率变异系数 {gm_cv:.2f} > 0.3（定价权不稳）")
+    if cash is not None:
+        s += 15 if cash >= 1.0 else 10 if cash >= 0.8 else 4 if cash >= 0.5 else 0
+        if cash < 0.5:
+            reasons.append(f"现金流/净利润 {cash:.2f} < 0.5（利润含金量低）")
+
+    lv = "A" if s >= 75 else "B" if s >= 60 else "C" if s >= 40 else "D"
+    text = {"A": "宽护城河（可做中线底仓，回撤敢加）",
+            "B": "较优质（可小仓位做中线）",
+            "C": "一般（只做短线，不做底仓）",
+            "D": "无护城河（**只做事件/情绪，禁做底仓**）"}[lv]
+    return {"level": lv, "score": round(s, 1), "text": text, "reasons": reasons,
+            "cap_mult": 1.0, "hold_as_core": lv in ("A", "B"),
+            "overnight_ok": lv != "D", "metrics": metrics}
+
+
+def blowup_window(forecast_group: Optional[str], days_to_deadline: Optional[int] = None,
+                  config: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """业绩暴雷开关：**预告为负** 或 **财报截止日前 N 日且无预告** → 禁隔夜/禁接力。
+
+    days_to_deadline: 距下一个法定披露截止日的交易日数（M5 `disclosure_flags` 提供）。
+    """
+    c = dict(((config or CONFIG).get("fundamental") or {}))
+    win = int(c.get("blowup_window_days", 5))
+    g = (forecast_group or "unknown").lower()
+    if g == "bad":
+        return {"block_overnight": True, "block_relay": True, "window": win,
+                "text": "预告为负（预减/首亏/增亏）：**禁隔夜、禁接力**，持有不超过 2 日"}
+    if days_to_deadline is not None and 0 <= days_to_deadline <= win and g == "unknown":
+        return {"block_overnight": True, "block_relay": False, "window": win,
+                "text": f"距财报截止 {days_to_deadline} 个交易日且无预告：**不留隔夜**（信息不对称峰值）"}
+    return {"block_overnight": False, "block_relay": False, "window": win,
+            "text": "无暴雷窗口约束"}
+
+
+def format_quality_line(res: Mapping[str, Any]) -> str:
+    """一行日报：C1 护城河档位 + 关键读数。"""
+    if not res:
+        return "C1: 数据缺失"
+    m = res.get("metrics") or {}
+
+    def p(v):
+        return "n/a" if v is None else f"{v:.1%}"
+
+    def f2(v):
+        return "n/a" if v is None else f"{v:.2f}"
+
+    if res.get("level") == "unknown":
+        return "C1: unknown（无财务数据 → 不做底仓）"
+    return (f"C1: {res.get('level')}（{res.get('score')} 分）| "
+            f"ROE {p(m.get('roe_mean'))}（变异 {f2(m.get('roe_cv'))}）/ "
+            f"毛利率 {p(m.get('gm_mean'))}（变异 {f2(m.get('gm_cv'))}）/ "
+            f"现金流/利润 {f2(m.get('cash_mean'))}")

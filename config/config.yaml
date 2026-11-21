@@ -214,6 +214,9 @@ fundamental:
   cash_to_profit_min: 0.80    # 经营现金流 / 净利润 下限
   debt_ratio_max: 0.60        # 资产负债率上限
   growth_min: 0.15            # 营收/利润增速均值下限
+  cache_dir: data/cache/fin   # 单股财务指标缓存（C1）
+  start_year: "2021"          # 财报起始年份（3 年窗口够算稳定性）
+  blowup_window_days: 5       # 财报截止日前 N 个交易日无预告 -> 禁隔夜
 
 # ------------------------------------------------------------
 # M1 全球流动性与风险偏好（见 docs/因素专项_M1_全球流动性与风险偏好.md）

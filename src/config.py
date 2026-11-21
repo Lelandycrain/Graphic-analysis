@@ -120,6 +120,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "cash_to_profit_min": 0.80,
         "debt_ratio_max": 0.60,
         "growth_min": 0.15,
+        "cache_dir": "data/cache/fin",
+        "start_year": "2021",
+        "blowup_window_days": 5,
     },
     # M1 全球流动性与风险偏好（见 docs/因素专项_M1_全球流动性与风险偏好.md）
     "macro": {
