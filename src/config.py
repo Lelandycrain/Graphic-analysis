@@ -208,6 +208,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "attention_hot": 2.5,      # 拥挤阈值（敏感性：2.0 处无效，2.2~3.0 单调变差）
         "attention_cold": 0.5,     # 冷清阈值（**无稳定证据**，仅作展示）
     },
+    # I3 估值与拥挤度（见 docs/因素专项_I3_估值与拥挤度.md）
+    "valuation": {
+        "cache_dir": "data/cache",
+        "window": 60,              # 分位窗口（月频 = 5 年）
+        "very_low": 0.10, "low": 0.30, "high": 0.70, "very_high": 0.90,
+        "margin_window": 250,      # 杠杆分位窗口（日频 = 1 年）
+        "margin_growth_win": 20,
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,
