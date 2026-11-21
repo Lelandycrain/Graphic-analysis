@@ -100,10 +100,12 @@ def test_combine_and_caps():
     assert list(c) == ["minor", "major", "crisis"]
     for lv in LEVELS:
         assert 0.0 < event_cap_mult(lv) <= 1.0
-    assert event_cap_mult("crisis") == 0.2
+    # 实测（按天 cluster）不支持 crisis 减仓 -> 全部 1.0
+    assert event_cap_mult("crisis") == 1.0
+    assert event_cap_mult("major") == 1.0
     # final_cap 取 min（避免双重打折）
     assert abs(final_cap(0.7, macro_mult=0.2, event_level="major") - 0.14) < 1e-9
-    assert abs(final_cap(0.7, macro_mult=1.0, event_level="crisis") - 0.14) < 1e-9
+    assert abs(final_cap(0.7, macro_mult=1.0, event_level="crisis") - 0.7) < 1e-9
     assert abs(final_cap(0.7) - 0.7) < 1e-9
 
 
@@ -111,11 +113,14 @@ def test_playbook():
     assert event_playbook("major")["cap_mult"] == 1.0      # 实测超跌反弹 -> 不打折
     assert event_playbook("major")["modes"]["打板"] is True
     assert "隔夜" in event_playbook("major")["overnight"]
-    assert event_playbook("crisis")["cap_mult"] == 0.2
+    # crisis：不缩总仓（cap 1.0），但禁追高 + 单票上限
+    assert event_playbook("crisis")["cap_mult"] == 1.0
     assert event_playbook("crisis")["modes"]["打板"] is False
-    assert event_playbook("crisis")["modes"]["弱转强"] is False
-    assert "禁止隔夜" in event_playbook("crisis")["overnight"]
+    assert event_playbook("crisis")["modes"]["半路"] is False
+    assert event_playbook("crisis")["modes"]["低吸"] is True
+    assert "10%" in event_playbook("crisis")["overnight"]
     assert event_playbook("euphoria")["cap_mult"] == 1.0
+    assert "T+3" in event_playbook("euphoria")["overnight"]
     assert event_playbook("unknown")["level"] == "none"
 
 

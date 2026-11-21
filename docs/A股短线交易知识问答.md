@@ -165,7 +165,7 @@
 | **M3** | 政策与交易制度 | 宏观 | 产业政策级别、监管口径、T+1/涨跌停/减持规则 | ● | ● | ● | `src/strategy/trading_rules.py` + `src/factors/policy.py`（详见[M3 专项](因素专项_M3_政策与交易制度.md)） |
 | **M4** | 经济与盈利周期 | 宏观 | PMI、PPI、工业增加值、GDP（公布日滞后对齐） | ●● | ● | ○ | `src/factors/cycle_econ.py`（详见[M4 专项](因素专项_M4_经济与盈利周期.md)） |
 | **M5** | 时间日历 | 宏观 | 交易日历/长假（自动推导）、财报窗口、交割日、指数调仓、解禁 | ○ | ● | ● | `src/factors/calendar_m5.py`（详见[M5 专项](因素专项_M5_时间日历.md)） |
-| **M6** | 事件与黑天鹅 | 宏观 | QVIX/人民币/美债的 1·5 日跳变 + 事件日历（FOMC/CPI/大选/战争） | ● | ● | ● | `src/factors/events.py`（详见[M1 专项 §11](因素专项_M1_全球流动性与风险偏好.md)） |
+| **M6** | 事件与黑天鹅 | 宏观 | QVIX/人民币/美债的 1·5 日跳变 + 事件日历（FOMC/CPI/大选/战争） | ● | ● | ● | `src/factors/events.py`（详见[M6 专项](因素专项_M6_事件与黑天鹅.md)） |
 | **I1** | 产业景气与供需 | 中观 | 产品价格、销量、订单、产能利用率 | ● | ●● | ○ | ⏳ 未接入（行业量价） |
 | **I2** | 产业趋势阶段 | 中观 | 渗透率（0→1 / 1→10 / 10→N） | ● | ●● | ○ | ⏳ 未接入 |
 | **I3** | 估值与拥挤度 | 中观 | 行业 PE/PB 分位、成交额占比分位、机构持仓分位 | ● | ●● | ● | ⏳ 未接入 |
@@ -1521,6 +1521,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | **v3.1** | 2026-11-21 | **M3 逐项展开（费曼式）**：把 M3 拆成 **① 交易制度（硬约束）** 与 **② 政策面（催化）**。① 新增 `src/strategy/trading_rules.py`：`board_rules` / `price_limits` / `is_tradable` / `validate_order` / `rule_summary`，补齐 **沪深主板 ST ±5%（创业板/科创板 ST 仍 ±20%）、新股前 5 日无涨跌幅限制（北交所首日）、T+1（ETF/可转债 T+0）、100 股整手、ST 单日买入 ≤50 万股、权限门槛、印花税 0.05%**；`utils.get_limit_pct` 增加 `is_st` / `listed_days` 可选口径（默认行为不变）。② 新增 `src/factors/policy.py` + `data/macro/policy.csv`：L1/L2/L3 分级 × 方向 × **20 天半衰期衰减** → `policy_pressure` / `policy_snapshot` / `sector_policy_bias`，**明确不产生仓位乘数**（避免与 M6/I2 重复计权）。`signal_report` 输出 `M3 制度`/`候选首票规则`/`M3 政策` 三行。专项文档新增《因素专项_M3_政策与交易制度》；测试新增 `test_trading_rules.py`(7)、`test_policy.py`(4) |
 | **v3.2** | 2026-11-21 | **M4 逐项展开（费曼式）+ 实测证伪**：新增《[因素专项_M4_经济与盈利周期](因素专项_M4_经济与盈利周期.md)》与 `src/factors/cycle_econ.py`（PMI/PPI/工业增加值/GDP 四路实测可用；**统计期 + 公布滞后 → 可用日**，消除月频数据的未来函数）。四象限 `recovery/expansion/slowdown/contraction` **只输出 style + hold_hint，`cap_mult` 恒等 1.0**。实测（`run_econ_study_once.py`，334 期面板 / 1214+688 日 / 5522 涨停事件）：次日指数差异 p>0.13 且 <0.23%/日；逐事件看 `contraction` 涨停次日 +0.93%（p=0.002）看似显著，**但按天 cluster 聚合后归零（+0.07%，p=0.80）**→ 聚集伪显著；**唯一 cluster 稳健结论是 `recovery` T+5 +3.41%（p=0.002）** → 据此只加"持有期提示"（复苏 5 / 放缓 2 / 其余 3 日）。`signal_report` 输出 `M4:` 行；配置新增 `econ` 段；新增测试 6 项 |
 | **v3.3** | 2026-11-21 | **M5 逐项展开（费曼式）+ 实测**：新增《[因素专项_M5_时间日历](因素专项_M5_时间日历.md)》与 `src/factors/calendar_m5.py`。核心创新：**长假从交易日历的"工作日缺口"自动推导**（126 个停市段，零手工维护）；另含财报窗口（4/30、8/31、10/31）、股指期货交割（第三个周五）、ETF 期权到期（第四个周三）、指数调仓（6/12 月第二个周五公布、次交易日生效）、解禁明细。档位 `none/notice/blackout`，**`cap_mult` 恒 1.0**（只限制打板/隔夜，不缩仓位）。实测（`run_calendar_study_once.py`，8768 日指数 + 5817 条解禁）：**唯一显著效应是"节前最后 1 日" +0.49%、胜率 67.5%（t=3.26）**，且**春节/元旦强（节前 +1.52%、节后 +1.88%）、国庆几乎为 0（−0.02%）** → 新增 `holiday_bias`；**交割日与财报窗口在指数上全无证据**（p=0.23~0.90）；**"解禁=砸盘"不成立**（≥10% 组后 20 日反而 +0.93%，p=0.054）→ 不作排除条件。据此把 `blackout` 从"不留隔夜/不新开仓"修正为"**限仓 ≤30% + 禁打板**"。`signal_report` 输出 `M5:` 行；配置新增 `calendar` 段；新增测试 9 项 |
+| **v3.4** | 2026-11-21 | **M6 独立成篇 + 实测加固（推翻 crisis 减仓）**：从 M1 专项 §11 拆出《[因素专项_M6_事件与黑天鹅](因素专项_M6_事件与黑天鹅.md)》（11 章，含定义/本质/为什么/怎么看/数据/同花顺替代/框架/代码/每笔交易/实测/局限）。重写 `run_event_study_once.py`：自取宏观面板（不再依赖失效缓存）、**裁剪到交易日**、**指数与涨停接力都用 T+1**、并新增**按天 cluster 检验**。实测（600 只 / 687 交易日 / 5522 事件）：`crisis` 逐事件 −4.74%（p=0.004）**在 cluster 后变为 −0.74%（p=0.144，仅 3 天）**，且 **T+3 +9.69%（p=0.044）**；`major` cluster T+1 **+6.08%（p=0.032）**、T+5 **+14.16%（p=0.020）**；`euphoria` T+3 −1.25%、T+5 −0.96%（p=0.002）→ 结论：**`cap_mult` 全部改为 1.0**（唯一保留 0.2 的宏观层只剩 M1 risk_off），crisis 风险改由"**禁打板/半路/弱转强 + 单票 ≤10%**"承担，euphoria 纪律升级为"**T+3 前必须离场**"。同时修掉三个方法论坑：当日收益同义反复、**自然日频面板混入假期（2024 国庆凭空多 4 个事件日）**、`datetime64[s]` vs `[ns]` 的 `.isin()` 静默失效 |
 
 ---
 
@@ -1544,6 +1545,8 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | M4 分档验证 | `run_econ_study_once.py` | 指数两段 + 涨停事件 + **按天 cluster 检验** + 公布日效应（面板缓存 `data/cache/econ_panel_20150101.pkl`） |
 | 1.2 节 M5 时间日历 | `src/factors/calendar_m5.py` | `load_trade_dates` / `find_long_holidays`（**缺口自动推导**）/ `holiday_context` / `disclosure_flags` / `expiry_flags` / `rebalance_flags` / `calendar_flags` / `calendar_playbook` |
 | M5 日历验证 | `run_calendar_study_once.py` | 长假/交割/财报/解禁四段；滚动窗口基准 + Welch t + 置换检验 |
+| 1.2 节 M6 事件层 | `src/factors/events.py` | `event_pressure` / `shock_series` / `combine_levels` / `event_playbook` / `final_cap`（**cap 全 1.0，风险靠模式白名单**） |
+| M6 事件验证 | `run_event_study_once.py` | 定级分布 + 已知事件识别 + 指数 T+1 + **逐事件 vs 按天 cluster** |
 | 1.2 节 M3 制度 | `src/strategy/trading_rules.py`、`src/utils.py:get_limit_pct` | 涨跌停/ST±5%/新股无限制/整手/权限/T+1/印花税 + `validate_order` |
 | 1.2 节 M3 政策 | `src/factors/policy.py` + `data/macro/policy.csv` | 事件分级 L1/L2/L3 + 半衰期衰减 + `sector_policy_bias`（**不含仓位乘数**） |
 | 事件研究 | `src/research/macro_regime_study.py`、`run_event_study_once.py` | 涨停事件 + 分档统计 + Welch t / 置换检验 |

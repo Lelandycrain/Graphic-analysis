@@ -40,10 +40,10 @@ EVENT_SEVERITY: Dict[str, int] = {
 
 LEVEL_TEXT: Dict[str, str] = {
     "none": "无异常冲击：按 M1 与情绪执行",
-    "euphoria": "波动放大且方向向上（亢奋）：不降档；实测 T+1 +3.4% 但 T+3 −1.3% -> 次日冲高止盈",
+    "euphoria": "波动放大且方向向上（亢奋）：不降档；实测 T+1 +3.4% 但 T+3 −1.3%（p=0.002）-> **T+3 前必须离场**",
     "minor": "局部冲击：只提示，不缩减仓位、不限模式",
-    "major": "重大冲击（跌 + 波动/汇率异动）：实测次日 +5.3%（超跌反弹），**仅提示**、不缩减",
-    "crisis": "危机级冲击（QVIX 5日+15 或水平≥38）：实测次日 −4.7%、胜率 25% -> 只低吸、禁打板、禁隔夜",
+    "major": "重大冲击（跌 + 波动/汇率异动）：实测按天 cluster T+1 +6.1%(p=0.032)/T+5 +14.2%(p=0.020) -> **跌透即机会，不缩仓、不回避打板**",
+    "crisis": "危机级冲击（QVIX 5日+15 或水平≥38）：均值无显著负（3 天，p=0.14），但打板 T+1 中位 −5.2%/胜率 25% -> **不缩总仓，只禁追高、单票≤10%**",
 }
 
 CALENDAR_CSV = PROJECT_ROOT / "data" / "macro" / "events.csv"
@@ -184,9 +184,11 @@ def combine_levels(*levels) -> pd.Series:
 
 def event_cap_mult(level: str, config: Optional[Mapping[str, Any]] = None) -> float:
     c = _cfg(config)
-    # 实测（2024-01~2026-11，600 只/5522 事件）：只有 crisis 档显著为负（-4.7%，p=0.010）；
-    # major 反而 +5.3%（p=0.022）-> 不给 major 打折（超跌反弹）。
-    default = {"none": 1.0, "euphoria": 1.0, "minor": 1.0, "major": 1.0, "crisis": 0.2}
+    # 实测（2024-01~2026-11，600 只/5522 事件，**按天 cluster 检验**）：
+    #   major  T+1 +6.08%(p=0.032) / T+5 +14.16%(p=0.020)  -> 显著为正，绝不打折
+    #   crisis T+1 −0.74%(p=0.144, 仅 3 天) / T+3 +9.69%(p=0.044) -> 无"减仓"证据
+    # 因此**所有档位 cap 均为 1.0**；风险控制改由"模式白名单 + 单票上限"承担（见 event_playbook）。
+    default = {"none": 1.0, "euphoria": 1.0, "minor": 1.0, "major": 1.0, "crisis": 1.0}
     m = dict(c.get("cap_mult") or default)
     return float(m.get(level, default.get(level, 1.0)))
 
@@ -196,10 +198,13 @@ def event_playbook(level: str) -> Dict[str, Any]:
     all_ok = {"打板": True, "半路": True, "低吸": True, "弱转强": True}
     modes = {"none": dict(all_ok), "euphoria": dict(all_ok), "minor": dict(all_ok),
              "major": dict(all_ok),
+             # crisis：禁"追高类"（打板/半路/弱转强），保留低吸。
+             # 依据：crisis 日打板 T+1 中位数 −5.17%、胜率 25%（分布左尾），
+             # 但**均值**按天 cluster 后不显著 -> 不该靠"减总仓位"解决，而该靠"不追高"解决。
              "crisis": {"打板": False, "半路": False, "低吸": True, "弱转强": False}}[key]
-    overnight = {"none": "允许隔夜", "euphoria": "允许隔夜（次日冲高止盈）", "minor": "允许隔夜",
-                 "major": "允许隔夜（若已跌透，次日多为反弹）",
-                 "crisis": "禁止隔夜（当日了结）"}[key]
+    overnight = {"none": "允许隔夜", "euphoria": "允许隔夜（**T+3 前必须离场**）", "minor": "允许隔夜",
+                 "major": "允许隔夜（跌透后次日多为反弹）",
+                 "crisis": "允许但单票 ≤10%（禁打板过夜）"}[key]
     return {"level": key, "cap_mult": event_cap_mult(key), "modes": modes,
             "overnight": overnight, "text": LEVEL_TEXT[key]}
 
