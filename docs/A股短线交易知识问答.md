@@ -167,6 +167,7 @@
 | **M5** | 时间日历 | 宏观 | 交易日历/长假（自动推导）、财报窗口、交割日、指数调仓、解禁 | ○ | ● | ● | `src/factors/calendar_m5.py`（详见[M5 专项](因素专项_M5_时间日历.md)） |
 | **M6** | 事件与黑天鹅 | 宏观 | QVIX/人民币/美债的 1·5 日跳变 + 事件日历（FOMC/CPI/大选/战争） | ● | ● | ● | `src/factors/events.py`（详见[M6 专项](因素专项_M6_事件与黑天鹅.md)） |
 | **I1** | 产业景气与供需 | 中观 | 产品价格（期货）、库存、持仓、价差 | ● | ●● | ○ | `src/factors/industry_cycle.py`（详见[I1 专项](因素专项_I1_产业景气与供需.md)；**实测无预测力，仅归因**） |
+| *分类* | **产业/行业/概念/题材 的边界** | — | 行业 90 个（客观互斥）/ 概念 375 个（人为重叠）/ 题材（按日生成）；含"名称梗"与"科学叙事" | — | — | — | `src/factors/theme_type.py`（详见[概念辨析](概念辨析_产业行业概念题材.md)） |
 | **I2** | 产业趋势阶段 | 中观 | 渗透率（0→1 / 1→10 / 10→N） | ● | ●● | ○ | ⏳ 未接入 |
 | **I3** | 估值与拥挤度 | 中观 | 行业 PE/PB 分位、成交额占比分位、机构持仓分位 | ● | ●● | ● | ⏳ 未接入 |
 | **I4** | 相对强度与趋势 | 中观 | 板块 RS、板块指数均线、创新高家数 | ○ | ●● | ●● | `src/factors/sector_strength.py` |
@@ -1523,6 +1524,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | **v3.3** | 2026-11-21 | **M5 逐项展开（费曼式）+ 实测**：新增《[因素专项_M5_时间日历](因素专项_M5_时间日历.md)》与 `src/factors/calendar_m5.py`。核心创新：**长假从交易日历的"工作日缺口"自动推导**（126 个停市段，零手工维护）；另含财报窗口（4/30、8/31、10/31）、股指期货交割（第三个周五）、ETF 期权到期（第四个周三）、指数调仓（6/12 月第二个周五公布、次交易日生效）、解禁明细。档位 `none/notice/blackout`，**`cap_mult` 恒 1.0**（只限制打板/隔夜，不缩仓位）。实测（`run_calendar_study_once.py`，8768 日指数 + 5817 条解禁）：**唯一显著效应是"节前最后 1 日" +0.49%、胜率 67.5%（t=3.26）**，且**春节/元旦强（节前 +1.52%、节后 +1.88%）、国庆几乎为 0（−0.02%）** → 新增 `holiday_bias`；**交割日与财报窗口在指数上全无证据**（p=0.23~0.90）；**"解禁=砸盘"不成立**（≥10% 组后 20 日反而 +0.93%，p=0.054）→ 不作排除条件。据此把 `blackout` 从"不留隔夜/不新开仓"修正为"**限仓 ≤30% + 禁打板**"。`signal_report` 输出 `M5:` 行；配置新增 `calendar` 段；新增测试 9 项 |
 | **v3.4** | 2026-11-21 | **M6 独立成篇 + 实测加固（推翻 crisis 减仓）**：从 M1 专项 §11 拆出《[因素专项_M6_事件与黑天鹅](因素专项_M6_事件与黑天鹅.md)》（11 章，含定义/本质/为什么/怎么看/数据/同花顺替代/框架/代码/每笔交易/实测/局限）。重写 `run_event_study_once.py`：自取宏观面板（不再依赖失效缓存）、**裁剪到交易日**、**指数与涨停接力都用 T+1**、并新增**按天 cluster 检验**。实测（600 只 / 687 交易日 / 5522 事件）：`crisis` 逐事件 −4.74%（p=0.004）**在 cluster 后变为 −0.74%（p=0.144，仅 3 天）**，且 **T+3 +9.69%（p=0.044）**；`major` cluster T+1 **+6.08%（p=0.032）**、T+5 **+14.16%（p=0.020）**；`euphoria` T+3 −1.25%、T+5 −0.96%（p=0.002）→ 结论：**`cap_mult` 全部改为 1.0**（唯一保留 0.2 的宏观层只剩 M1 risk_off），crisis 风险改由"**禁打板/半路/弱转强 + 单票 ≤10%**"承担，euphoria 纪律升级为"**T+3 前必须离场**"。同时修掉三个方法论坑：当日收益同义反复、**自然日频面板混入假期（2024 国庆凭空多 4 个事件日）**、`datetime64[s]` vs `[ns]` 的 `.isin()` 静默失效 |
 | **v3.5** | 2026-11-21 | **I1 产业景气（费曼式）+ 实测证伪（结论：无用，降级为归因）**：新增《[因素专项_I1_产业景气与供需](因素专项_I1_产业景气与供需.md)》与 `src/factors/industry_cycle.py`。坚持用**行业指数之外**的三个外生读数（期货主力连续价格/持仓 + 交易所库存），构建 `mom_20 / inv_pct / inv_chg_4w` → 四象限 `tight/rebuild/destock/glut`。数据实测：`futures_main_sina` 698 行、**`futures_inventory_99` 长历史**（螺纹 962 / 铜 1183 / 豆粕 4457 行）、`stock_board_industry_index_ths` 698 行（**东财 push2 板块接口已限流，改用 THS**）。实测（5 链 × 698 日 = 3360 观测，rank IC + 分档检验）：**IC(mom20→5日)=+0.031、IC(mom20→20日)=+0.067、IC(库存分位→收益)≈0.01~0.02**；**tight +0.33% vs glut +0.41%，差 −0.08%，t=−0.37，p=0.685**（且方向与教科书相反）→ 结论：**四象限无预测力**，故 `SIGNAL_VALID=False`，模块降级为**归因工具**（解释异动来源、禁止"库存高=便宜"的抄底理由），`cap_mult=1.0`、不参与排序。`signal_report` 输出 `I1:` 行并显式标注"不作信号"；配置新增 `industry` 段；新增测试 6 项 |
+| **v3.6** | 2026-11-21 | **补"产业/行业/概念/题材"分类学**：新增《[概念辨析_产业行业概念题材](概念辨析_产业行业概念题材.md)》与 `src/factors/theme_type.py`。用实测数据划硬边界：**行业板块 90 个（客观、互斥、A 股全覆盖）vs 概念板块 375 个（人为、可重叠，含"超导概念"）vs 题材（按日涨停池生成，数量无限）**。新增 7 类判定：`industry_chain / industry / concept_tech / concept_policy / **concept_science**（科学叙事，不可证伪）/ **name_meme**（名称梗）/ unknown`，并各自路由到不同模型与硬约束——**名称梗与科学叙事一律禁止隔夜**（前者 ≤2 日、后者 ≤3 日）。量化判据：名称共享字比例 ≥60% 且跨行业 ≥5 → `name_meme`；命中科学名词且无渗透率 → `concept_science`。回答了"'羊'字辈"与"室温超导"的归类：**前者是"没有主张的博弈"，后者是"有主张但未证实"**（可被复现实验证伪，一旦有渗透率即升级为 `concept_tech`）。分类器对外提供 `classify_theme` / `name_share_ratio` / `format_theme_line`；新增测试 8 项（含反例） |
 
 ---
 
@@ -1550,6 +1552,7 @@ SEVERE_DEVIATION_30D = 2.00   # +200%
 | M6 事件验证 | `run_event_study_once.py` | 定级分布 + 已知事件识别 + 指数 T+1 + **逐事件 vs 按天 cluster** |
 | 1.2 节 I1 产业景气 | `src/factors/industry_cycle.py` | `fetch_futures_daily` / `fetch_inventory_99` / `chain_indicators` / `chain_score` / `industry_snapshot`（`SIGNAL_VALID=False`） |
 | I1 景气验证 | `run_industry_study_once.py` | 5 条商品链 × 698 日：rank IC + 四象限分档 + Welch t / 置换检验 |
+| **主题类型分类** | `src/factors/theme_type.py` | `classify_theme` / `name_share_ratio` / `ROUTE`：产业链 / 行业 / 技术概念 / 政策概念 / **科学叙事** / **名称梗** → 模型路由 + 持有期 + 隔夜 |
 | 1.2 节 M3 制度 | `src/strategy/trading_rules.py`、`src/utils.py:get_limit_pct` | 涨跌停/ST±5%/新股无限制/整手/权限/T+1/印花税 + `validate_order` |
 | 1.2 节 M3 政策 | `src/factors/policy.py` + `data/macro/policy.csv` | 事件分级 L1/L2/L3 + 半衰期衰减 + `sector_policy_bias`（**不含仓位乘数**） |
 | 事件研究 | `src/research/macro_regime_study.py`、`run_event_study_once.py` | 涨停事件 + 分档统计 + Welch t / 置换检验 |
