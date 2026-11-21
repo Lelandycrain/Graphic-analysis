@@ -180,6 +180,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         # 持有期提示（交易日）：仅"提示"，不强制；由 cluster 检验稳健的差异驱动
         "hold_hint_days": {"recovery": 5, "expansion": 3, "slowdown": 2, "contraction": 3},
     },
+    # M5 时间日历（见 docs/因素专项_M5_时间日历.md）
+    "calendar": {
+        "cache_path": "data/cache/trade_dates.pkl",
+        "pre_holiday_days": 2,             # 长假前 N 个交易日进入提示
+        "post_holiday_days": 1,            # 长假后 N 个交易日提示
+        "disclosure_warn_days": 5,         # 距财报截止 <= N 个交易日 => 扎堆期
+        "futures_expiry_weekday": 4, "futures_expiry_nth": 3,     # 第三个周五
+        "option_expiry_weekday": 2, "option_expiry_nth": 4,       # 第四个周三
+        "rebalance_months": [6, 12], "rebalance_weekday": 4, "rebalance_nth": 2,
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,

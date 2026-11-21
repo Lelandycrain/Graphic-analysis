@@ -309,6 +309,23 @@ econ:
     contraction: 3
 
 # ------------------------------------------------------------
+# M5 时间日历（见 docs/因素专项_M5_时间日历.md）
+#   长假从交易日历的"工作日缺口"自动推导，无需手工维护
+# ------------------------------------------------------------
+calendar:
+  cache_path: data/cache/trade_dates.pkl
+  pre_holiday_days: 2           # 长假前 N 个交易日进入提示
+  post_holiday_days: 1          # 长假后 N 个交易日提示
+  disclosure_warn_days: 5       # 距财报截止 <= N 个交易日 => 扎堆期
+  futures_expiry_weekday: 4     # 周五=4
+  futures_expiry_nth: 3         # 第三个周五（股指期货）
+  option_expiry_weekday: 2      # 周三=2
+  option_expiry_nth: 4          # 第四个周三（ETF 期权）
+  rebalance_months: [6, 12]     # 指数调仓月
+  rebalance_weekday: 4          # 第二个周五公布
+  rebalance_nth: 2
+
+# ------------------------------------------------------------
 # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
 #   价格型：LPR / FR007（≈DR007）；数量型：M1、M2、社融 12M 同比
 # ------------------------------------------------------------

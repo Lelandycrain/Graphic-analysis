@@ -7,6 +7,7 @@ from typing import Dict, List, Optional
 import pandas as pd
 
 from src.config import CONFIG, DEVIATION_BENCHMARK
+from src.factors.calendar_m5 import format_calendar_line
 from src.factors.credit import format_credit_line
 from src.factors.cycle_econ import format_econ_line
 from src.factors.leader import rank_leaders
@@ -114,6 +115,15 @@ class DailySignalGenerator:
         except Exception as e:  # noqa: BLE001
             logger.warning("M4 取数失败: %s", e)
             econ = {}
+        # M5：时间日历（只做 blackout/notice，不缩总仓位）
+        from src.factors.calendar_m5 import calendar_snapshot
+
+        try:
+            calendar = calendar_snapshot(date=pd.to_datetime(date_str, errors="coerce"),
+                                        config=self.config)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("M5 取数失败: %s", e)
+            calendar = {}
         # M3：制度硬约束（参数/否决）+ 政策事件（催化，不改仓位）
         from src.factors.policy import policy_snapshot
         from src.strategy.trading_rules import rule_summary
@@ -146,6 +156,7 @@ class DailySignalGenerator:
             "event": event,
             "credit": credit,
             "econ": econ,
+            "calendar": calendar,
             "policy": policy,
             "rule_example": rule_example,
             "leaders": leaders.head(20) if not leaders.empty else leaders,
@@ -194,6 +205,12 @@ class DailySignalGenerator:
             lines.append(format_econ_line(ec))
             if ec.get("text"):
                 lines.append(f"  → {ec['text']}（不改仓位，只影响风格排序）")
+        cal_rep = report.get("calendar")
+        if cal_rep:
+            lines.append(format_calendar_line(cal_rep))
+            plan = cal_rep.get("plan") or {}
+            if plan.get("level") and plan.get("level") != "none":
+                lines.append(f"  → 隔夜: {plan.get('overnight')}｜" + "；".join(plan.get("actions") or []))
         lines.append(
             "M3 制度: 主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30% / 沪深主板 ST ±5% / "
             "新股前 5 日无涨跌幅限制 / T+1 / 印花税 0.05%（卖出）"
