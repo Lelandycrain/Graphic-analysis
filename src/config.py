@@ -223,6 +223,16 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "euphoric": 0.75,          # >=75% 极好
         "zt_euphoric": 80,         # 或涨停家数 >=80 也算极好
     },
+    # I6 增量资金（见 docs/因素专项_I6_增量资金.md）
+    #   两融归 I3（杠杆拥挤度），本层只做 新发基金 / 宽基ETF / 北向（历史）
+    "capital_flow": {
+        "cache_dir": "data/cache",
+        "etf_in": 0.02,            # 宽基ETF月度份额 +2% -> 一票流入
+        "etf_out": -0.02,          # -2% -> 一票流出
+        "fund_pct_high": 0.70,     # 新发基金 3 月合计分位 >=70% -> 一票流入
+        "fund_pct_low": 0.30,
+        "stale_days": 45,          # ETF/北向 采样点超过 45 天 -> 判为过期，不参与投票
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,
