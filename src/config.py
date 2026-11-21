@@ -190,6 +190,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "option_expiry_weekday": 2, "option_expiry_nth": 4,       # 第四个周三
         "rebalance_months": [6, 12], "rebalance_weekday": 4, "rebalance_nth": 2,
     },
+    # I1 产业景气与供需（见 docs/因素专项_I1_产业景气与供需.md）
+    "industry": {
+        "cache_dir": "data/cache",
+        "mom_short": 20, "mom_long": 60,       # 价格动量窗口（期货交易日）
+        "inv_window": 260,                      # 库存分位窗口（周频≈5 年 / 日频≈1 年）
+        "inv_chg_win": 20,                      # 库存变化窗口
+        "mom_thr": 0.05,                        # "价格强"阈值（20 日涨幅）
+        "inv_low": 0.30, "inv_mid": 0.50, "inv_high": 0.80,   # 库存分位阈值
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,

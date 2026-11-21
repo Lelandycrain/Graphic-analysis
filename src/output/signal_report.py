@@ -10,6 +10,7 @@ from src.config import CONFIG, DEVIATION_BENCHMARK
 from src.factors.calendar_m5 import format_calendar_line
 from src.factors.credit import format_credit_line
 from src.factors.cycle_econ import format_econ_line
+from src.factors.industry_cycle import format_industry_line
 from src.factors.leader import rank_leaders
 from src.factors.macro import format_macro_line, macro_snapshot
 from src.factors.sentiment import get_market_sentiment
@@ -124,6 +125,14 @@ class DailySignalGenerator:
         except Exception as e:  # noqa: BLE001
             logger.warning("M5 取数失败: %s", e)
             calendar = {}
+        # I1：产业景气（**只做归因提示，实测无预测力**）
+        from src.factors.industry_cycle import industry_snapshot
+
+        try:
+            industry = industry_snapshot(config=self.config)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("I1 取数失败: %s", e)
+            industry = pd.DataFrame()
         # M3：制度硬约束（参数/否决）+ 政策事件（催化，不改仓位）
         from src.factors.policy import policy_snapshot
         from src.strategy.trading_rules import rule_summary
@@ -157,6 +166,7 @@ class DailySignalGenerator:
             "credit": credit,
             "econ": econ,
             "calendar": calendar,
+            "industry": industry,
             "policy": policy,
             "rule_example": rule_example,
             "leaders": leaders.head(20) if not leaders.empty else leaders,
@@ -211,6 +221,10 @@ class DailySignalGenerator:
             plan = cal_rep.get("plan") or {}
             if plan.get("level") and plan.get("level") != "none":
                 lines.append(f"  → 隔夜: {plan.get('overnight')}｜" + "；".join(plan.get("actions") or []))
+        ind_rep = report.get("industry")
+        if isinstance(ind_rep, pd.DataFrame) and not ind_rep.empty:
+            lines.append(format_industry_line(ind_rep))
+            lines.append("  → 仅作归因（实测对行业指数未来 5 日收益无预测力，不作信号）")
         lines.append(
             "M3 制度: 主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30% / 沪深主板 ST ±5% / "
             "新股前 5 日无涨跌幅限制 / T+1 / 印花税 0.05%（卖出）"
