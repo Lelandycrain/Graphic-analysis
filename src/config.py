@@ -199,6 +199,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "mom_thr": 0.05,                        # "价格强"阈值（20 日涨幅）
         "inv_low": 0.30, "inv_mid": 0.50, "inv_high": 0.80,   # 库存分位阈值
     },
+    # I2 产业趋势阶段（见 docs/因素专项_I2_产业趋势阶段.md）
+    "trend": {
+        "cache_dir": "data/cache",
+        "threshold_s1": 0.05,      # 导入期 <5%
+        "threshold_s2": 0.20,      # 加速期 5%~20%
+        "threshold_s3": 0.50,      # 渗透中 20%~50%；>50% 成熟
+        "attention_hot": 2.0,      # 成交额 / 250 日均值 >= 2 视为拥挤
+        "attention_cold": 0.5,     # <= 0.5 视为无人问津
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,

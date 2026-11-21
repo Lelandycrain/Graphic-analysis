@@ -11,6 +11,7 @@ from src.factors.calendar_m5 import format_calendar_line
 from src.factors.credit import format_credit_line
 from src.factors.cycle_econ import format_econ_line
 from src.factors.industry_cycle import format_industry_line
+from src.factors.trend_stage import format_trend_line
 from src.factors.leader import rank_leaders
 from src.factors.macro import format_macro_line, macro_snapshot
 from src.factors.sentiment import get_market_sentiment
@@ -133,6 +134,14 @@ class DailySignalGenerator:
         except Exception as e:  # noqa: BLE001
             logger.warning("I1 取数失败: %s", e)
             industry = pd.DataFrame()
+        # I2：产业趋势阶段（真渗透率只有新能源车；12 个月窗口）
+        from src.factors.trend_stage import nev_stage
+
+        try:
+            trend = nev_stage(config=self.config)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("I2 取数失败: %s", e)
+            trend = {}
         # M3：制度硬约束（参数/否决）+ 政策事件（催化，不改仓位）
         from src.factors.policy import policy_snapshot
         from src.strategy.trading_rules import rule_summary
@@ -167,6 +176,7 @@ class DailySignalGenerator:
             "econ": econ,
             "calendar": calendar,
             "industry": industry,
+            "trend": trend,
             "policy": policy,
             "rule_example": rule_example,
             "leaders": leaders.head(20) if not leaders.empty else leaders,
@@ -225,6 +235,11 @@ class DailySignalGenerator:
         if isinstance(ind_rep, pd.DataFrame) and not ind_rep.empty:
             lines.append(format_industry_line(ind_rep))
             lines.append("  → 仅作归因（实测对行业指数未来 5 日收益无预测力，不作信号）")
+        tr = report.get("trend")
+        if tr:
+            lines.append(format_trend_line(tr))
+            if tr.get("text"):
+                lines.append(f"  → {tr['text']}（渗透率真数据仅新能源车，12 个月窗口）")
         lines.append(
             "M3 制度: 主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30% / 沪深主板 ST ±5% / "
             "新股前 5 日无涨跌幅限制 / T+1 / 印花税 0.05%（卖出）"
