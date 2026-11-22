@@ -96,3 +96,47 @@ def chips_snapshot(df: pd.DataFrame, window: int = 60) -> Dict[str, Any]:
         "profit_ratio": None if t is None else round(1.0 - t, 4),
         "avg_cost_gap": None if gap is None else round(gap, 4),
     }
+
+
+# ---------------------------------------------------------------------------
+# 向量化版本（回测必需）
+#   `trapped_ratio_series` 是 O(n·window) 的 Python 循环：200 只 × 687 日 × 60 窗口
+#   ≈ 820 万次迭代 -> 40~60s，跑不动。下面两个是**完全向量化**的近似口径：
+#       range_position = (close − min_N) / (max_N − min_N)   # 价格在近期区间中的位置
+#       vwap_gap       = close / VWAP_N − 1                  # 相对成交量加权成本的位置
+#   两者与"套牢盘"同向：**位置越低 = 上方套牢盘越重**（pos 低 ⇔ trapped 高）。
+# ---------------------------------------------------------------------------
+def range_position_series(df: pd.DataFrame, window: int = 60) -> pd.Series:
+    """价格在 N 日区间中的位置（0=区间最低，1=区间最高）。向量化。"""
+    d = standardize_daily(df)
+    if d.empty or "close" not in d.columns:
+        return pd.Series(dtype=float)
+    c = pd.to_numeric(d["close"], errors="coerce")
+    hi = c.rolling(window, min_periods=max(10, window // 3)).max()
+    lo = c.rolling(window, min_periods=max(10, window // 3)).min()
+    rng = (hi - lo).replace(0, pd.NA)
+    return ((c - lo) / rng).astype(float)
+
+
+def vwap_gap_series(df: pd.DataFrame, window: int = 60) -> pd.Series:
+    """当前价 / N 日成交量加权均价 − 1（正=高于平均成本，获利盘多）。向量化。"""
+    d = standardize_daily(df)
+    if d.empty or "close" not in d.columns or "volume" not in d.columns:
+        return pd.Series(dtype=float)
+    tp = _typical_price(d)
+    vol = pd.to_numeric(d["volume"], errors="coerce").fillna(0.0)
+    num = (tp * vol).rolling(window, min_periods=max(10, window // 3)).sum()
+    den = vol.rolling(window, min_periods=max(10, window // 3)).sum().replace(0, pd.NA)
+    vwap = num / den
+    return (pd.to_numeric(d["close"], errors="coerce") / vwap - 1.0).astype(float)
+
+
+def turnover_ratio_series(df: pd.DataFrame, short: int = 5, long: int = 60) -> pd.Series:
+    """短期/长期成交量比（换手相对水平，无股本也能算）。向量化。"""
+    d = standardize_daily(df)
+    if d.empty or "volume" not in d.columns:
+        return pd.Series(dtype=float)
+    v = pd.to_numeric(d["volume"], errors="coerce")
+    a = v.rolling(short, min_periods=max(2, short // 2)).mean()
+    b = v.rolling(long, min_periods=max(10, long // 3)).mean().replace(0, pd.NA)
+    return (a / b).astype(float)
