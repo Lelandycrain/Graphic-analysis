@@ -251,6 +251,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "pledge_block": 0.70,      # >=70% -> block
         "reduction_big": 0.02,     # 减持 >=2% -> block
     },
+    # X4 仓位与风险预算（见 docs/因素专项_X4_仓位与风险预算.md）
+    "risk_budget": {
+        "max_single": 0.30,           # 单票上限（30%）
+        "max_risk_per_trade": 0.01,   # 单笔风险上限（1% 资金）
+    },
     # M2 国内货币与信用条件（见 docs/因素专项_M2_国内货币与信用.md）
     "credit": {
         "lookback": 20,

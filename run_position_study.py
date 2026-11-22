@@ -1,104 +1,84 @@
-"""F6 仓位/风险预算 A/B：基准 vs 风险定仓 vs 回撤熔断 vs 板块暴露。
+"""X4 验证：用 X2/X3 的实测参数做仓位/风险预算的蒙特卡洛。
 
-用法: py run_position_study.py 500
-输出: output/position_study.txt
+输入（实测，见 X2/X3 专项）：
+  打板 T+3：胜率 p=0.484、盈亏比 b=1.59、止损 3%
+  打板 T+1：胜率 p=0.580、盈亏比 b=1.46、止损 3%
+  半路 T+1：胜率 p=0.414、盈亏比 b=1.13（负期望对照）
+
+输出：
+  A) 凯利（以风险金额为单位）→ 换算成仓位，看是否超过单票上限
+  B) 单笔风险扫描 → 终值 / 回撤 / 破产概率
+  C) "3% 止损 + 30% 单票上限" 隐含的单笔风险
+  D) 负期望（半路）在任何仓位下都亏 → 证明"先修期望，再谈仓位"
+输出：output/position_study_report.txt
 """
-import copy
-import json
-import os
+from __future__ import annotations
+
 import sys
+import time
+import warnings
+from pathlib import Path
 
-import pandas as pd
+warnings.filterwarnings("ignore")
+ROOT = Path(r"D:\VS Code workspace\Graphic analysis")
+sys.path.insert(0, str(ROOT))
 
-from src.backtest.engine import BacktestEngine
-from src.backtest.replay import equal_weight_benchmark
-from src.config import CONFIG
-from src.research.overlay import build_ths_cap
-from src.strategy.entry_scan import scan_entries
+from src.strategy.risk_budget import (  # noqa: E402
+    budget_sweep, kelly_risk, position_from_risk, recommend_risk, simulate)
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 500
-PERIODS = [("IS 2024-2026", "2024-01-01", "2026-11-06"),
-           ("OOS 2022-2023", "2022-01-01", "2023-12-31")]
-MANIFEST = open("data/cache/universe_manifest.txt", encoding="utf-8").read().split()
-STEP = len(MANIFEST) / N
-CODES = [MANIFEST[int(i * STEP)] for i in range(N)]
-NEW = "data/cache/bulk/{c}_20240101_20261106.pkl"
-OLD = "data/cache/bulk_hist/{c}.pkl"
+OUT = ROOT / "output" / "position_study_report.txt"
+OUT.parent.mkdir(parents=True, exist_ok=True)
 
-IND = json.load(open("data/cache/code_industry.json", encoding="utf-8"))
-SECTOR = {c: (IND.get(c) or ["", "", "未知"])[2] for c in CODES}
-
-
-def load(start, end):
-    daily = {}
-    for code in CODES:
-        for path in (NEW.format(c=code), OLD.format(c=code)):
-            if not os.path.exists(path):
-                continue
-            try:
-                d = pd.read_pickle(path)
-            except Exception:  # noqa: BLE001
-                continue
-            if d is None or d.empty:
-                continue
-            d = d.copy()
-            d["date"] = pd.to_datetime(d["date"])
-            d = d[(d["date"] >= start) & (d["date"] <= end)]
-            if len(d) >= 60:
-                daily[code] = d.reset_index(drop=True)
-                break
-    return daily
-
-
-THS = pd.read_csv("output/ths_hist.csv")
-CAP = build_ths_cap(THS, mode="blend")
-CFG = copy.deepcopy(CONFIG)
-CFG["position"]["max_positions"] = 2
-
-VARIANTS = [
-    ("V0 基准 cap/2", {}),
-    ("V1 风险2%", {"risk_per_trade": 0.02}),
-    ("V2 +回撤熔断15/25", {"risk_per_trade": 0.02, "dd_halve": 0.15, "dd_halt": 0.25}),
-    ("V3 +板块≤1", {"risk_per_trade": 0.02, "dd_halve": 0.15, "dd_halt": 0.25,
-                    "sector_map": SECTOR, "max_per_sector": 1}),
+CASES = [
+    ("打板 T+3", 0.484, 1.59),
+    ("打板 T+1", 0.580, 1.46),
+    ("半路 T+1（负期望对照）", 0.414, 1.13),
 ]
+STOP = 0.03
 
-rows = []
+t0 = time.time()
+lines = ["=" * 92, "X4 仓位与风险预算 —— 用实测胜率/盈亏比做蒙特卡洛", "=" * 92]
 
+for name, p, b in CASES:
+    k = kelly_risk(p, b)
+    lines.append(f"\n### {name}：p={p:.1%}，b={b:.2f}，止损 {STOP:.0%}")
+    lines.append(f"  期望（以风险金额计）= p·b − q = {p * b - (1 - p):+.4f}")
+    lines.append(f"  凯利 f*（每笔风险占资金）= {k['full']:.2%}"
+                 f"（半凯利 {k['half']:.2%}、1/4 凯利 {k['quarter']:.2%}）")
+    pos = position_from_risk(k["full"], STOP)
+    tag = f"（被单票上限截断到 {pos['weight']:.0%}）" if pos["capped"] else ""
+    lines.append(f"  → 换算仓位 = f*/stop = {pos['weight_raw']:.1f}×资金{tag}")
+    lines.append(f"  → 3% 止损 + 30% 单票上限，隐含单笔风险 = {0.30 * STOP:.2%}"
+                 f"（凯利的 1/{k['full'] / (0.30 * STOP):.1f}）")
 
-def flush():
-    text = "\n".join(rows)
-    open("output/position_study.txt", "w", encoding="utf-8").write(text + "\n")
-    print(text, flush=True)
+lines.append("\n### B) 单笔风险扫描（打板 T+3：p=48.4%、b=1.59，200 笔 / 1000 次模拟）")
+lines.append("  单笔风险   终值中位   终值5%分位   回撤中位   回撤5%分位   破产率   几何均值")
+for r in budget_sweep(0.484, 1.59, n_trades=200, n_sims=1000):
+    lines.append(f"  {r['risk_frac']:6.2%}   ×{r['final_median']:7.2f}   "
+                 f"×{r['final_p05']:9.2f}   {r['mdd_median']:8.1%}   "
+                 f"{r['mdd_p05']:9.1%}   {r['ruin_prob']:6.2%}   ×{r['geo_mean']:.2f}")
 
+lines.append("\n### C) 推荐单笔风险（约束：回撤中位数 ≤ 20%）")
+rec = recommend_risk(0.484, 1.59, max_mdd=0.20)
+lines.append(f"  推荐 {rec['risk_frac']:.2%}：终值中位 ×{rec['final_median']:.2f}、"
+             f"回撤中位 {rec['mdd_median']:.1%}、破产率 {rec['ruin_prob']:.2%}")
+lines.append(f"  （凯利给 {rec['kelly_full']:.2%}，但单票上限把它压到 0.9%）")
 
-for label, start, end in PERIODS:
-    daily = load(start, end)
-    if not daily:
-        rows.append(f"{label}: 无数据")
-        continue
-    bench = equal_weight_benchmark(daily)
-    b = float(bench.get("total_return", 0.0)) if bench else 0.0
-    sig = scan_entries(daily, top_k=3, gap_range=(0.03, 0.05), state_gate=False,
-                       market_filter=False)
-    price = {c: daily[c] for c in set(sig["code"]) if c in daily}
-    rows.append(f"[{label}] 股票 {len(daily)} | 信号 {len(sig)} | 基准 {b:+.2%}")
-    flush()
-    for name, kw in VARIANTS:
-        res = BacktestEngine(CFG).run(
-            price_data=price, signals=sig, daily_cycle=None,
-            max_hold_days=5, stop_loss_pct=0.08, take_profit_pct=0.50,
-            block_limit_up_buy=True, cap_series=CAP, **kw,
-        )
-        m = res.metrics
-        calmar = m["annual_return"] / abs(m["max_drawdown"]) if m["max_drawdown"] else 0.0
-        rows.append(
-            f"  {name:16s} | 交易 {int(m['n_trades']):4d} | 收益 {m['total_return']:+7.2%} | "
-            f"回撤 {m['max_drawdown']:7.2%} | Calmar {calmar:5.2f} | Sharpe {m['sharpe']:+.2f} | "
-            f"胜率 {m['win_rate']:.2%} | PF {m['profit_factor']:.2f} | 超额 {m['total_return'] - b:+.2%}"
-        )
-        flush()
-    rows.append("")
-    flush()
+lines.append("\n### D) 负期望对照（半路：p=41.4%、b=1.13）")
+for r in (0.005, 0.01, 0.02):
+    s = simulate(0.414, 1.13, n_trades=200, risk_frac=r, n_sims=1000)
+    lines.append(f"  单笔风险 {r:.2%}：终值中位 ×{s['final_median']:.3f}、"
+                 f"回撤中位 {s['mdd_median']:.1%}、破产率 {s['ruin_prob']:.1%}")
+lines.append("  → 负期望下任何仓位都会亏：调仓位救不了坏策略")
 
-flush()
+lines.append("\n### E) 关键结论")
+s09 = simulate(0.484, 1.59, 200, 0.009, 2000)
+lines.append("  1) 凯利给的是**风险比例**（16%），换算仓位会到 5×资金 → 不可执行")
+lines.append("  2) 真正起作用的约束是**单票上限**：3% 止损 + 30% 上限 → 单笔风险 0.9%")
+lines.append(f"  3) 0.9% 风险下：终值中位 ×{s09['final_median']:.2f}、"
+             f"回撤中位 {s09['mdd_median']:.1%}、破产率 {s09['ruin_prob']:.2%}")
+lines.append("  4) 风险比例超过约 5% 后破产率快速上升（先撞 −50% 回撤）")
+
+lines.append(f"\n总耗时 {time.time()-t0:.1f}s")
+OUT.write_text("\n".join(lines), encoding="utf-8")
+print("POSITION_REPORT_READY", flush=True)
