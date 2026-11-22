@@ -66,6 +66,16 @@ def pick_cache(fs, want_start="20240101", want_end="20261231"):
         best = sorted(fs)[-1]
     return best
 
+
+def has_window(fs, want_start="20240101", want_end="20261231") -> bool:
+    """该股票是否有**显式覆盖**请求区间的缓存文件（用于 walk-forward 覆盖率统计）。"""
+    for fn in fs:
+        parts = fn[:-4].split("_")
+        if len(parts) >= 3 and parts[-2].isdigit() and parts[-1].isdigit():
+            if parts[-2] <= want_start and parts[-1] >= want_end:
+                return True
+    return False
+
 t0 = time.time()
 lines = ["=" * 94, f"X0 元因素 —— 样本外 / 多重检验 / 数据审计（N={len(codes)}）", "=" * 94]
 
@@ -130,6 +140,9 @@ lines.append(f"  可用文件 {audit['files']} 个，共 {audit['rows']} 行日�
 lines.append(f"  日期范围：{audit['start_min']:%Y-%m-%d} ~ {audit['end_max']:%Y-%m-%d}")
 lines.append(f"  同一股票多份缓存（区间混杂）：**{audit['mixed_range']} 只**")
 lines.append(f"  实际选中的缓存区间分布：**{audit.get('period_cnt', {})}**")
+_wf_cov = sum(1 for c in codes if has_window(listing.get(c, [])))
+lines.append(f"  **显式覆盖 2024-2026 的股票：{_wf_cov} / {len(codes)}**"
+             "（walk-forward 需要它，覆盖不足则只能标注「未完成」）")
 lines.append("  → ⚠️ **这是本次审计最重要的发现**：缓存里同一只股票可能同时存在"
              "`{code}.pkl`（2024-2026）与 `{code}_20190101_20231231.pkl`（2019-2023），"
              "而旧代码用 `sorted(fs)[-1]` 会**按字典序静默选中 2019-2023**，"
