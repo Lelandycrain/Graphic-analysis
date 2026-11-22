@@ -26,10 +26,13 @@ START, END = "2024-01-01", "2026-11-20"
 TAG = "20240101_20261120"
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 120
+OFF = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+SPAN = int(sys.argv[3]) if len(sys.argv) > 3 else N
 man = ROOT / "data" / "cache" / "universe_manifest.txt"
 codes_all = [c.strip() for c in man.read_text(encoding="utf-8").splitlines() if c.strip()]
 step = len(codes_all) / float(N)
-codes = [codes_all[int(i * step)] for i in range(N)]
+codes_full = [codes_all[int(i * step)] for i in range(N)]
+codes = codes_full[OFF:OFF + SPAN]
 
 
 def log(m):
