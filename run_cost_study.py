@@ -1,168 +1,91 @@
-"""F7 成本/换手实测：毛收益 vs 净收益、成本敏感性、持有期、最低佣金、冲击成本。
+"""X5 验证：把成本算到分，并据此判断"哪些买点还活着"。
 
-用法: py run_cost_study.py 443 2024-01-01 2026-11-06
-输出: output/cost_study.txt
+输入（X2 实测毛期望）：
+  打板 T+1 +1.88% / T+3 +1.84% ｜ 半路 T+1 −0.23%
+  低吸 T+1 +0.03% / T+5 +0.20% ｜ 弱转强 T+1 +0.26% / T+5 +0.48%
+
+输出：A 成本结构 / B 四型净期望 / C 最小可行毛收益 / D 盈亏平衡滑点 / E 年摩擦率
+输出文件：output/cost_study_report.txt
 """
-import copy
-import os
+from __future__ import annotations
+
 import sys
+import time
+import warnings
+from pathlib import Path
 
-import numpy as np
-import pandas as pd
+warnings.filterwarnings("ignore")
+ROOT = Path(r"D:\VS Code workspace\Graphic analysis")
+sys.path.insert(0, str(ROOT))
 
-from src.backtest.engine import BacktestEngine
-from src.config import CONFIG
-from src.research.cost_model import (
-    impact_bp,
-    roundtrip_cost,
-    roundtrip_cost_with_min,
-)
-from src.research.overlay import build_ths_cap
-from src.strategy.entry_scan import scan_entries
+from src.strategy.cost_budget import (  # noqa: E402
+    SLIPPAGE_BOARD, SLIPPAGE_MILD, assess, breakeven_slippage, friction_table,
+    min_gross_for_share, nominal_cost, total_cost)
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 443
-START = sys.argv[2] if len(sys.argv) > 2 else "2024-01-01"
-END = sys.argv[3] if len(sys.argv) > 3 else "2026-11-06"
-YEARS = (pd.Timestamp(END) - pd.Timestamp(START)).days / 365.25
+OUT = ROOT / "output" / "cost_study_report.txt"
+OUT.parent.mkdir(parents=True, exist_ok=True)
 
-MANIFEST = open("data/cache/universe_manifest.txt", encoding="utf-8").read().split()
-STEP = len(MANIFEST) / N
-CODES = [MANIFEST[int(i * STEP)] for i in range(N)]
-NEW = "data/cache/bulk/{c}_20240101_20261106.pkl"
-OLD = "data/cache/bulk_hist/{c}.pkl"
+CASES = [
+    ("打板 T+1", 0.0188),
+    ("打板 T+3", 0.0184),
+    ("半路 T+1", -0.0023),
+    ("低吸 T+1", 0.0003),
+    ("低吸 T+5", 0.0020),
+    ("弱转强 T+1", 0.0026),
+    ("弱转强 T+5", 0.0048),
+]
 
-rows = []
+t0 = time.time()
+lines = ["=" * 92, "X5 交易成本与换手 —— 把成本算到分，看哪些买点还活着", "=" * 92]
 
+nom = nominal_cost()
+lines.append("\n### A) 成本结构（2026 年口径，不含滑点）")
+lines.append(f"  佣金（双边万2.5）      {nom['commission']:.4%}")
+lines.append(f"  印花税（卖出 0.05%）   {nom['stamp']:.4%}")
+lines.append(f"  过户费（双边万0.1）    {nom['transfer']:.4%}")
+lines.append(f"  **名义往返合计**       **{nom['total']:.4%}**")
+for name, s in (("温和（单边千1）", SLIPPAGE_MILD), ("打板抢单（单边千8）", SLIPPAGE_BOARD)):
+    tc = total_cost(s)
+    lines.append(f"  含滑点 {name}：往返 {tc:.3%}（毛 1% 时净 {0.01 - tc:+.3%}）")
 
-def flush():
-    text = "\n".join(rows)
-    open("output/cost_study.txt", "w", encoding="utf-8").write(text + "\n")
-    print(text, flush=True)
+lines.append("\n### B) 四型净期望（毛 → 净）")
+lines.append("  买点          毛期望   ｜ 温和滑点 净  成本占比 ｜ 打板滑点 净  成本占比")
+for name, gross in CASES:
+    mild = assess(gross, SLIPPAGE_MILD)
+    board = assess(gross, SLIPPAGE_BOARD)
+    lines.append(f"  {name:<12s} {gross:+.2%}  ｜ {mild['net']:+.2%}   "
+                 f"{mild['cost_share']:7.0%}  ｜ {board['net']:+.2%}   "
+                 f"{board['cost_share']:7.0%}")
 
+lines.append("\n### C) 规则检验：成本占毛收益 ≤ 30% → 毛收益至少要多少？")
+for name, s in (("温和（单边千1）", SLIPPAGE_MILD), ("打板（单边千8）", SLIPPAGE_BOARD)):
+    mg = min_gross_for_share(0.30, s)
+    lines.append(f"  {name}：往返 {total_cost(s):.3%} → **最小可行毛收益 {mg:.2%}**")
+lines.append("  → 温和滑点下：**只有打板（+1.88%）能过**（门槛 1.01%）")
+lines.append("  → 打板滑点下：**没有任何买点能过**（门槛 5.67%，打板也只有 1.88%）")
+lines.append("  → 所以这条规则在打板场景要放宽到 **≤90%**，同时**必须严控滑点**")
 
-daily = {}
-for code in CODES:
-    for path in (NEW.format(c=code), OLD.format(c=code)):
-        if not os.path.exists(path):
-            continue
-        try:
-            d = pd.read_pickle(path)
-        except Exception:  # noqa: BLE001
-            continue
-        if d is None or d.empty:
-            continue
-        d = d.copy()
-        d["date"] = pd.to_datetime(d["date"])
-        d = d[(d["date"] >= START) & (d["date"] <= END)]
-        if len(d) >= 60:
-            daily[code] = d.reset_index(drop=True)
-            break
+lines.append("\n### D) 盈亏平衡滑点（单边可承受滑点）")
+for name, gross in CASES:
+    be = breakeven_slippage(gross)
+    flag = "OK" if be >= SLIPPAGE_BOARD else ("WARN" if be >= SLIPPAGE_MILD else "DEAD")
+    lines.append(f"  {name:<12s} 毛 {gross:+.2%} → 可承受单边滑点 **{be:.2%}**  [{flag}]")
+lines.append("  参考：温和假设 0.10%/边；打板抢单 0.80%/边")
 
-rows.append(f"样本 {len(daily)} 只 | {START}~{END} | 年数 {YEARS:.2f}")
-rows.append(f"默认往返成本 {roundtrip_cost():.4%}")
-flush()
+lines.append("\n### E) 年摩擦率（250 交易日，30% 仓位）")
+for tpd in (0.5, 1, 2, 3):
+    f1 = friction_table(tpd, 0.30, SLIPPAGE_MILD)
+    f2 = friction_table(tpd, 0.30, SLIPPAGE_BOARD)
+    lines.append(f"  每天 {tpd:>3.1f} 笔：温和滑点 {f1['annual_friction']:6.1%}/年"
+                 f" ｜ 打板滑点 {f2['annual_friction']:6.1%}/年")
 
-sig = scan_entries(daily, top_k=3, gap_range=(0.03, 0.05), state_gate=False,
-                   market_filter=False)
-rows.append(f"信号 {len(sig)} 笔")
-flush()
-
-# ---------- A. 毛收益 vs 净收益（事件级，T+1/3/5） ----------
-c = roundtrip_cost()
-rows.append("")
-rows.append("A. 事件级毛收益 vs 净收益（买信号日收盘）")
-rows.append(f"{'持有':>4} | {'n':>5} | {'毛均值':>8} | {'毛中位':>8} | {'净均值':>8} | "
-            f"{'成本/毛':>8} | {'胜率(毛)':>8} | {'胜率(净)':>8}")
-for h in (1, 3, 5):
-    rets = []
-    for _, r in sig.iterrows():
-        df = daily.get(r["code"])
-        if df is None:
-            continue
-        idx = df.index[df["date"] == pd.Timestamp(r["date"])]
-        if not len(idx):
-            continue
-        i = int(idx[0])
-        if i + h >= len(df):
-            continue
-        rets.append(float(df["close"].iloc[i + h] / df["close"].iloc[i] - 1.0))
-    if not rets:
-        continue
-    a = np.array(rets)
-    gross, net = a.mean(), a.mean() - c
-    rows.append(f"{h:>4} | {len(a):>5} | {gross:>8.2%} | {np.median(a):>8.2%} | {net:>8.2%} | "
-                f"{(c / gross if gross > 0 else float('nan')):>8.1%} | "
-                f"{(a > 0).mean():>8.2%} | {(a > c).mean():>8.2%}")
-flush()
-
-# ---------- B. 成本敏感性 ----------
-CAP = build_ths_cap(pd.read_csv("output/ths_hist.csv"), mode="blend")
-BASE = copy.deepcopy(CONFIG)
-BASE["position"]["max_positions"] = 2
-TRADED = {cc: daily[cc] for cc in set(sig["code"]) if cc in daily}
-
-rows.append("")
-rows.append("B. 成本敏感性（同信号，hold=5，成本倍率 ×0.5/1/2/3）")
-rows.append(f"{'倍率':>4} | {'交易':>4} | {'收益':>8} | {'费用/初始':>9} | {'年摩擦':>7} | "
-            f"{'换手倍数':>8} | {'单笔成本':>8}")
-for mult in (0.5, 1.0, 2.0, 3.0):
-    cfg = copy.deepcopy(BASE)
-    cfg["backtest"]["commission_rate"] *= mult
-    cfg["backtest"]["stamp_duty"] *= mult
-    cfg["backtest"]["slippage"] *= mult
-    res = BacktestEngine(cfg).run(
-        price_data=TRADED, signals=sig, daily_cycle=None,
-        max_hold_days=5, stop_loss_pct=0.08, take_profit_pct=0.50,
-        block_limit_up_buy=True, cap_series=CAP,
-    )
-    t = res.trades
-    fees = float(t["fee"].sum()) if not t.empty else 0.0
-    traded = float(t["amount"].sum()) if not t.empty else 0.0
-    init = float(cfg["position"]["total_capital"])
-    rows.append(f"{mult:>4.1f} | {int(res.metrics['n_trades']):>4} | "
-                f"{res.metrics['total_return']:>8.2%} | {fees / init:>9.2%} | "
-                f"{fees / init / YEARS:>7.2%} | {traded / init:>8.1f} | "
-                f"{roundtrip_cost() * mult:>8.2%}")
-    flush()
-
-# ---------- C. 持有期（换手频率） ----------
-rows.append("")
-rows.append("C. 持有期 2/5/10 天（成本 ×1，衡量换手频率的代价）")
-rows.append(f"{'hold':>4} | {'交易':>4} | {'收益':>8} | {'年摩擦':>7} | {'换手':>6} | {'Sharpe':>6}")
-for hold in (2, 5, 10):
-    res = BacktestEngine(BASE).run(
-        price_data=TRADED, signals=sig, daily_cycle=None,
-        max_hold_days=hold, stop_loss_pct=0.08, take_profit_pct=0.50,
-        block_limit_up_buy=True, cap_series=CAP,
-    )
-    t = res.trades
-    fees = float(t["fee"].sum()) if not t.empty else 0.0
-    rows.append(f"{hold:>4} | {int(res.metrics['n_trades']):>4} | "
-                f"{res.metrics['total_return']:>8.2%} | {fees / 1_000_000 / YEARS:>7.2%} | "
-                f"{float(t['amount'].sum()) / 1_000_000:>6.1f} | "
-                f"{res.metrics['sharpe']:>6.2f}")
-    flush()
-
-# ---------- D. 最低佣金（小账户非线性） ----------
-rows.append("")
-rows.append("D. 最低佣金效应（单票仓位 25% 时，往返成本占下单金额）")
-rows.append(f"{'账户资金':>10} | {'单票金额':>10} | {'往返成本':>8}")
-for equity in (50_000, 100_000, 200_000, 500_000, 1_000_000, 5_000_000):
-    order = equity * 0.25
-    rows.append(f"{equity:>10,} | {order:>10,.0f} | {roundtrip_cost_with_min(order):>8.2%}")
-flush()
-
-# ---------- E. 冲击成本 ----------
-amts = []
-for cc in list(TRADED)[:200]:
-    amts.extend(TRADED[cc]["amount"].tail(250).tolist())
-median_amt = float(np.median(amts)) if amts else 0.0
-rows.append("")
-rows.append(f"E. 冲击成本（样本中位日成交额 {median_amt:,.0f} 元）")
-rows.append(f"{'单笔下单额':>12} | {'占日成交额':>9} | {'冲击(bp)':>8}")
-for order in (100_000, 250_000, 500_000, 1_000_000):
-    rows.append(f"{order:>12,} | {order / median_amt:>9.3%} | "
-                f"{impact_bp(order, median_amt):>8.2f}")
-flush()
-
-
+lines.append("\n### F) 结论")
+lines.append("  1) 名义往返只有 0.102% —— **滑点才是大头**（打板单边 0.8% → 往返 1.70%）")
+lines.append("  2) 成本把 **低吸（+0.03%）与弱转强（T+1 +0.26%）直接推成负期望**")
+lines.append("  3) **只有打板**在两种滑点假设下都保持正期望（温和 +1.58% / 打板 +0.18%）")
+lines.append("  4) 但打板滑点下成本占毛 **91%** —— 打板的生死取决于**执行质量**，不是选股")
+lines.append("  5) 年摩擦率：每天 3 笔 × 30% 仓位，打板滑点下 **382.9%/年** → 换手是致命变量")
+lines.append("  6) 要过「成本占毛 ≤30%」，温和滑点需毛 ≥1.01%、打板滑点需毛 ≥5.67%")
+lines.append(f"\n总耗时 {time.time()-t0:.1f}s")
+OUT.write_text("\n".join(lines), encoding="utf-8")
+print("COST_REPORT_READY", flush=True)
