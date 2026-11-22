@@ -67,14 +67,13 @@ def pick_cache(fs, want_start="20240101", want_end="20261231"):
     return best
 
 
-def has_window(fs, want_start="20240101", want_end="20261231") -> bool:
-    """该股票是否有**显式覆盖**请求区间的缓存文件（用于 walk-forward 覆盖率统计）。"""
-    for fn in fs:
-        parts = fn[:-4].split("_")
-        if len(parts) >= 3 and parts[-2].isdigit() and parts[-1].isdigit():
-            if parts[-2] <= want_start and parts[-1] >= want_end:
-                return True
-    return False
+def covers_window(d, want_start="2024-01-01", want_end="2026-12-31") -> bool:
+    """按**内容日期**判断该 DataFrame 是否覆盖请求区间（比只看文件名可靠）。"""
+    try:
+        idx = pd.DatetimeIndex(pd.to_datetime(d["date"], errors="coerce"))
+        return bool(idx.min() <= pd.Timestamp(want_start) and idx.max() >= pd.Timestamp(want_end))
+    except Exception:  # noqa: BLE001
+        return False
 
 t0 = time.time()
 lines = ["=" * 94, f"X0 元因素 —— 样本外 / 多重检验 / 数据审计（N={len(codes)}）", "=" * 94]
@@ -104,6 +103,8 @@ for _i, code in enumerate(codes):
     if d is None or d.empty or "pct_chg" not in d.columns:
         continue
     audit["files"] += 1
+    if covers_window(d):
+        audit["wf_cover"] = audit.get("wf_cover", 0) + 1
     if "amount" not in d.columns:
         audit["missing_amount"] += 1
     pct = pd.to_numeric(d["pct_chg"], errors="coerce")
@@ -140,9 +141,9 @@ lines.append(f"  可用文件 {audit['files']} 个，共 {audit['rows']} 行日�
 lines.append(f"  日期范围：{audit['start_min']:%Y-%m-%d} ~ {audit['end_max']:%Y-%m-%d}")
 lines.append(f"  同一股票多份缓存（区间混杂）：**{audit['mixed_range']} 只**")
 lines.append(f"  实际选中的缓存区间分布：**{audit.get('period_cnt', {})}**")
-_wf_cov = sum(1 for c in codes if has_window(listing.get(c, [])))
-lines.append(f"  **显式覆盖 2024-2026 的股票：{_wf_cov} / {len(codes)}**"
-             "（walk-forward 需要它，覆盖不足则只能标注「未完成」）")
+_wf_cov = audit.get("wf_cover", 0)
+lines.append(f"  **按内容覆盖 2024-2026 的股票：{_wf_cov} / {audit['files']}**"
+             "（walk-forward 需要它；覆盖不足则只能标注「未完成」）")
 lines.append("  → ⚠️ **这是本次审计最重要的发现**：缓存里同一只股票可能同时存在"
              "`{code}.pkl`（2024-2026）与 `{code}_20190101_20231231.pkl`（2019-2023），"
              "而旧代码用 `sorted(fs)[-1]` 会**按字典序静默选中 2019-2023**，"
@@ -233,7 +234,12 @@ for name, v_is, v_oos, kind in checks:
     keep = "✅ 保持" if same_sign else "❌ **翻转/消失**"
     lines.append(f"  {name:<26s} {v_is:+8.2f}%  {v_oos:+8.2f}%   {keep}")
 
-lines.append("\n  → 若某结论在样本外**符号翻转或幅度腰斩**，它就只是样本内的偶然")
+if not checks:
+    lines.append("  （样本外样本不足 20，未能产出任何对比 —— 如实标注，不伪称通过）")
+else:
+    lines.append(f"\n  → 判定规则：**样本外 n≥100 才算有效对比**；当前样本外 n={len(oos_df)}"
+                 + ("（**不足**，以上仅作参考）" if len(oos_df) < 100 else "（充足）"))
+lines.append("  → 若某结论在样本外**符号翻转或幅度腰斩**，它就只是样本内的偶然")
 
 # ---------------- C) 多重检验 ----------------
 lines.append("\n### C) 多重检验：本专项做过的检验有多少是「碰巧显著」？")
