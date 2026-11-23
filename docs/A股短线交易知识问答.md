@@ -1533,6 +1533,8 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | 个股 `stk_` | `trapped_ratio`（快照）/ `trapped_60`（研究列） | 上方套牢筹码占比（N=60，典型价加权） | ✅ | `src/factors/chips.py` |
 | 个股 `stk_` | `vol_pullback`（缩量回踩不破） | 量比<0.8 + 最低价触及 MA5 + 收盘不破（G4 第二分支） | ✅ | `src/strategy/entry_signals.py: vol_pullback_flags` |
 | 个股 `fund` | `roe_avg` / `cash_to_profit` / `debt_ratio_latest` / `profit_growth_avg` | docs 1.3.2 L1/L2 阈值 | ✅ | `src/factors/fundamental.py`（取数由调用方提供） |
+| 个股 `stk_` | `first_board_grade()` / `first_board_features()` | 首板分档：连板 / 高位首板·反包 / 中位 / 低位（阈值 `config: status.first_board`） | ✅ | `src/factors/status.py`（复盘 2026-11-23：97 只有日线中 **67 只判高位/反包**） |
+| 板块 `sec_` | `concept_hits()` / `chain_union()` | 概念集中度：涨停股落在各概念的家数/占比；多概念**去重并集**（如机器人链） | ✅ | `src/factors/concept_heat.py`（行业发散 ≠ 题材发散） |
 | 个股 `stk_` | `seal_ratio` / `theme_purity` / `main_net_inflow_5d` / `popularity_rank` / `break_key_level`（A7~A11 输入名） | 封板质量 / 题材纯度 / 5 日主力净额 / 人气排名 / 突破关键位（权重合计 0.25） | ✅ 输入+打分 | `strong_score.stock_score` 参数；解析见 `seal_ratio_from_row` / `theme_purity` / `inflow_5d_from_df` / `hot_rank_map` / `break_key_level_series`（详见 13.1） |
 | 龙头 `ldr_` | `board_count` / `seal_fund` / `first_seal_time` | 连板、封单额、首封时间 | 部分 | `leader.leader_score`（有首封时间，封单只有绝对额、无封成比） |
 | 龙头 `ldr_` | `leader_score`（0~100）/ `leader_score_v2`（返回 `score` / `veto` / `reasons`） | 龙头排序分；角色 leader/mid/follow 由 `status_rank` 给出 | 部分 | `factors/leader.py` / `strategy/leader_gate.py` / `factors/status.py` |
@@ -1690,6 +1692,7 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | **v6.9** | 2026-11-23 | **扩样 + 分期复跑 → 把「反向分」参数化（13.2.2）**：① `run_pullback_study.py` 升级：N=300（270 只 / 261,848 行），按**全样本 / 2019-2023 / 2024-2026** 三段分别输出，并把「原分 vs 反向分（100−原分）」并列；剔除除权跳变 95 行。② **结果**：IC(T+1) = **−0.0546 / −0.0569 / −0.0506**（t=−12.6 / −15.0 / −5.1），Q5−Q1(T+1) = −0.08/−0.07/−0.13pct，**三期同号（全负）→ 反向稳定**；回踩在三段均无显著超额（T+1 差 −0.01/−0.01/+0.03pct，cluster t 绝对值 <1），确认只作过滤条件。③ **代码**：`stock_score/score_series/score_from_daily` 新增 `direction`（raw / reverse），返回值保留 `raw_score`；配置新增 `strong_score.direction: reverse`（实测校准，可一键切回）；日报打印 `13.2[反向] …｜原分 …`。④ **文档**：新增 **13.2.2「负权重版」正式参数表**（含三期对照表与边界说明），G3 改为「按实测方向」（reverse 时 `open_ok` = 原分 ≤40），13.1/附录A/附录E 同步；测试 `test_strong_score` 增至 17 项（新增反向/镜像/配置默认/方向标记） |
 | **v6.10** | 2026-11-23 | **收敛「两版实测」+ 修 13.1 门槛口径（只改文档）**：① 13.2 的旧实测段（N=60：IC −0.068、Q5−Q1 −0.14/−0.39）改为「结论不变、数字以 13.2.2 为唯一口径」，消除同一测量两套数字；② 9.3 G4 实测注换成 **N=300（270 只 / 261,848 行）三段**口径（T+1 +0.05% vs +0.06%、T+3 +0.26% vs +0.20%、T+5 +0.24% vs +0.32%；cluster t=−0.50/+1.19/+1.14），结论仍为「只作过滤、不当独立买点」；③ **13.1 表拆成「门槛 / 打分口径」两列**，修正 A2（10% 门槛→20% 满分）、A5（1 次门槛→2 次满分）、A7（1% 门槛→2% 满分）、A6（删除未实现的"过热扣分"）、A8（无门槛，直接取纯度值），并注明阈值出处 `config.strong_score`；④ 13.2 API 块补 `raw_score` / `direction`，`score` 注释改为「按 direction 输出」；⑤ 0.3 与附录A 区分 `stk_strong_score`（列名）与 `stock_score()`（字典返回），消除一名两义；⑥ 附录E 增「1.6.4-4 参数锁定」「14.4-8 不补仓」两行（均标未实现/人工纪律）；⑦ 9.5 增交叉引用：低吸/回踩只作过滤条件（见 G4 实测） |
 | **v6.11** | 2026-11-23 | **修编号倒挂 + 13.1 门槛口径标注（只改文档）**：① **13.2.2 移到 13.2.1 之后**（原先倒挂，且 13.2.2 正文引用了尚未出现的 13.2.1）；② 13.1 注脚改为「表中数值仅作对照、修改只改 `config.strong_score`」，消除「不再重复定义数值」与表格抄数值的矛盾；③ 13.1「门槛（触发条件）」列改为「**概念门槛（代码不做闸门）**」，A2/A5/A7 三格标「仅文档口径」（代码只有线性/二值打分，无 gate）；④ **14.4-4「连续亏损 3 笔暂停」的虚假落点**改为「交易日志（人工）+ 未实现」（代码无 `consecutive_loss`），附录E 补该行；⑤ 0.3 规则 2 改写：新增因子「先在文档定前缀、代码可用裸名、但必须登记映射」，消除「先定前缀再写代码」与「不假装代码这么写」的自相矛盾；⑥ 13.2 的 `open_ok` 注释补「见 13.2.2」；⑦ 附录A 增 A7~A11 五个输入名一行（原先查不到） |
+| **v6.12** | 2026-11-23 | **把复盘口径固化成模块（首板分档 / 概念集中度 / 一键复盘）**：① 新增 `status.first_board_grade()` / `first_board_features()`（`src/factors/status.py`）：把“首板”拆成 **连板 / 高位首板·反包 / 中位 / 低位**，判据为 60 日位置≥80%、20 日涨幅≥50%、20 日涨停≥3 次、历史最高连板≥2；阈值进 `config: status.first_board`（[需回测校准]），并给出分档 playbook（高位/反包 = 只做一日游、不隔夜）。② 新增 `src/factors/concept_heat.py`：`concept_hits`（概念命中家数/占比）与 `chain_union`（多概念**去重并集**，如“机器人链”），**用概念替代行业判断主线**——实测 2026-11-23：行业 51 个看似发散，概念上人形机器人 46/146（32%）、机器人链去重 **53/146 = 36%**。③ 新增一键复盘：`run_review.py` + `run_review_fetch.py` / `run_review_bars.py` / `run_review_report.py`，输出 `output/review_<date>_v2.txt`（按 M/I/C/X + X0 组织）；日线取腾讯前复权、**支持断点续传**，WAF 拦截时如实标注覆盖率。④ 新增测试 `test_first_board_grade`(8) / `test_concept_heat`(6)；复盘实测：4 只被点名“首板”中 **0 只是低位首板**（冰山冷热实为 2 板）|
 
 ---
 
@@ -1759,6 +1762,8 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值逐日累加 + 四级预警 + 次日跌停分 |
 | 第 13 章（强势股） | `src/factors/technical.py`、**`src/factors/strong_score.py`**、`selection` 配置 | 11 因子评分（A1~A11）+ 分级；缺失因子自动归一 |
 | **G4/13.2 验证** | `run_pullback_study.py` | 缩量回踩期望（vs 基准）+ 6 因子分数五分组 / 时序 IC（**原分与反向分并列**），**分全样本 / 2019-2023 / 2024-2026 三段**，均按日 cluster |
+| **每日复盘（M/I/C/X）** | `run_review.py` + `run_review_fetch.py` / `run_review_bars.py` / `run_review_report.py` | 涨停池/炸板池 → 概念成分 → 个股日线（可断点续传）→ 按**因素专项**出报告（`output/review_<date>_v2.txt`） |
+| 第 3/4 章 概念主线 | `src/factors/concept_heat.py` | `concept_hits` / `chain_union`：**用概念而不是行业判断主线** |
 | 第 14 章（仓位） | `src/strategy/portfolio.py`、`position.py` | |
 | 1.6.4 账户隔离 | **`src/strategy/accounts.py`** | `AccountBook`（底仓/波段/情绪三账户，`transfer` 默认拒绝，`snapshot` 出报表） |
 | 1.6.4-4 参数锁定 | **（未实现）** | 止损/止盈/持有期选定后不得中途更改：`exit_plan` 只给参数、不记录"锁定"状态，属下单前人工登记 |

@@ -344,6 +344,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "retreat": 0.00,
         },
     },
+    # C6 地位：首板质量分档（把"首板"拆成 低位/中位/高位·反包）
+    "status": {
+        "first_board": {"pos_high": 0.80, "pos_mid": 0.50, "pct20_hot": 0.50,
+                        "lu20_hot": 3, "hist_board_hot": 2},
+    },
     # 强势股 11 因子评分（doc 13.2；缺失项自动剔除并归一）
     "strong_score": {
         "open_threshold": 60,

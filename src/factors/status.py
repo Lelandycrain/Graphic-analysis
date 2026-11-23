@@ -126,3 +126,106 @@ def format_status_line(status: str) -> str:
     p = status_playbook(status)
     return (f"C6: {p['status']}（{p['text']}）｜ 最长持 {p['max_hold_days']} 日"
             f" ｜ 隔夜 {p['overnight']} ｜ 接力 {p['relay']}")
+
+
+# ---------------------------------------------------------------------------
+# 首板质量分档（C5 × C6）：把"首板"拆成 低位 / 中位 / 高位·反包
+#   为什么需要：同样叫"首板"，位置 100% + 20 日涨 60% + 近期涨停 5 次的票，
+#   与位置 20% 的冷启动首板，**次日溢价与容错完全不同**（C5 是反转、C6 是地位）。
+#   实测案例见 docs 复盘 2026-11-23：97 只有日线的涨停股里 67 只（69%）是高位/反包。
+# ---------------------------------------------------------------------------
+FIRST_BOARD_LABELS = ("连板", "高位首板/反包", "中位首板", "低位首板", "首板(无数据)")
+
+FIRST_BOARD_PLAYBOOK: Dict[str, Dict[str, Any]] = {
+    "连板": {"max_hold_days": 3, "overnight": True, "relay": True,
+             "note": "按 C6 龙头/中军规则另判；3 板以上禁隔夜（X7）"},
+    "高位首板/反包": {"max_hold_days": 1, "overnight": False, "relay": False,
+                      "note": "上方是获利盘，只做一日游、不留隔夜"},
+    "中位首板": {"max_hold_days": 2, "overnight": True, "relay": False,
+                 "note": "可持 1~2 日，不做接力"},
+    "低位首板": {"max_hold_days": 3, "overnight": True, "relay": True,
+                 "note": "冷启动首板，容错最高（但仍需 X1 情绪允许）"},
+    "首板(无数据)": {"max_hold_days": 1, "overnight": False, "relay": False,
+                     "note": "缺日线无法定位，按最保守处理"},
+}
+
+
+def first_board_features(df: pd.DataFrame, code: str,
+                         config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """从日线算首板分档所需的 4 个量：60 日位置、20 日涨幅、20 日涨停次数、历史最高连板。"""
+    d = standardize_daily(df)
+    if d.empty or len(d) < 25:
+        return {}
+    cl = pd.to_numeric(d["close"], errors="coerce").dropna()
+    if cl.empty:
+        return {}
+    out: Dict[str, Any] = {"close": float(cl.iloc[-1])}
+    out["pct20"] = float(cl.iloc[-1] / cl.iloc[-21] - 1) if len(cl) > 21 else None
+    win = cl.tail(60)
+    out["pos60"] = (float((cl.iloc[-1] - win.min()) / (win.max() - win.min()))
+                    if win.max() > win.min() else None)
+    pct = pd.to_numeric(d["pct_chg"], errors="coerce")
+    thr = get_limit_pct(code) * 100.0 - 0.5
+    hit = (pct >= thr).fillna(False)
+    out["lu20"] = int(hit.tail(20).sum())
+    run = best = 0
+    for v in hit.tolist():
+        run = run + 1 if v else 0
+        best = max(best, run)
+    out["hist_max_board"] = int(best)
+    return out
+
+
+def first_board_grade(board: int,
+                      pos60: Optional[float] = None,
+                      pct20: Optional[float] = None,
+                      limit_up_20d: int = 0,
+                      hist_max_board: int = 0,
+                      config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """首板分档（阈值在 `config: status.first_board`，[需回测校准]）。
+
+    `board>=2` → 连板；否则按 位置/20 日涨幅/20 日涨停/历史最高连板 判"高位·反包"，
+    再按位置分中位/低位。缺 `pos60` → `首板(无数据)`（最保守）。
+    """
+    cfg = dict(_cfg(config).get("first_board") or {})
+    pos_hi = float(cfg.get("pos_high", 0.80))
+    pos_mid = float(cfg.get("pos_mid", 0.50))
+    pct_hot = float(cfg.get("pct20_hot", 0.50))
+    lu_hot = int(cfg.get("lu20_hot", 3))
+    hist_hot = int(cfg.get("hist_board_hot", 2))
+
+    reasons = []
+    b = int(board or 0)
+    if b >= 2:
+        label = "连板"
+        reasons.append(f"{b} 板")
+    elif pos60 is None:
+        label = "首板(无数据)"
+        reasons.append("缺日线，无法定位")
+    else:
+        if pos60 >= pos_hi:
+            reasons.append(f"60 日位置 {pos60:.0%} ≥ {pos_hi:.0%}")
+        if pct20 is not None and pct20 >= pct_hot:
+            reasons.append(f"20 日涨幅 {pct20:+.0%} ≥ {pct_hot:.0%}")
+        if limit_up_20d >= lu_hot:
+            reasons.append(f"20 日涨停 {limit_up_20d} 次 ≥ {lu_hot}")
+        if hist_max_board >= hist_hot:
+            reasons.append(f"历史最高 {hist_max_board} 板 ≥ {hist_hot}")
+        if reasons:
+            label = "高位首板/反包"
+        else:
+            label = "中位首板" if pos60 >= pos_mid else "低位首板"
+            reasons.append(f"60 日位置 {pos60:.0%}")
+
+    play = dict(FIRST_BOARD_PLAYBOOK[label])
+    return {"label": label, "board": b, "pos60": pos60, "pct20": pct20,
+            "limit_up_20d": int(limit_up_20d), "hist_max_board": int(hist_max_board),
+            "reasons": reasons, "cap_mult": 1.0, **play}
+
+
+def format_first_board_line(res: Mapping[str, Any]) -> str:
+    if not res:
+        return "C6 首板: 数据缺失"
+    return (f"C6 首板: {res.get('label')}｜{'；'.join(res.get('reasons') or [])}"
+            f"｜最长持 {res.get('max_hold_days')} 日｜隔夜 {res.get('overnight')}")
+
