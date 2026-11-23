@@ -139,12 +139,17 @@ def _bars(n=80, base=10.0, vol=1000.0, turnover=0.10):
 
 def test_features_from_daily():
     feats = features_from_daily(_bars(), "600000")
-    for k in ("ma_bullish", "pct_chg_5d", "is_new_high", "volume_ratio",
-              "limit_up_20d", "turnover_5d"):
+    for k in ("ma_bullish", "ma_bullish_short", "pct_chg_5d", "is_new_high",
+              "volume_ratio", "limit_up_20d", "turnover_5d"):
         assert k in feats
-    assert feats["ma_bullish"] is True                 # 单边上涨 → 均线多头
+    # v6.13 口径：完整均线多头需 MA10/20/30 + MA60/90/120/250，80 日数据不够 → False
+    assert feats["ma_bullish"] is False
+    assert feats["ma_bullish_short"] is True          # 核心 3 条（现价>MA10>MA20>MA30）成立
     assert feats["pct_chg_5d"] > 0
     assert abs(feats["turnover_5d"] - 0.10) < 1e-9
+    # 320 日数据 → 长均线齐备，完整口径成立
+    long_feats = features_from_daily(_bars(n=320), "600000")
+    assert long_feats["ma_bullish"] is True
     assert features_from_daily(pd.DataFrame(), "600000") == {}
 
 

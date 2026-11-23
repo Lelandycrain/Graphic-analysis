@@ -41,11 +41,14 @@ def factor_frame(d: pd.DataFrame, code: str = "") -> pd.DataFrame:
     out["ret_5d"] = close / close.shift(5) - 1.0
     out["ret_20d"] = close / close.shift(20) - 1.0
     out["dist_high60"] = close / d["high"].rolling(60, min_periods=30).max() - 1.0
-    out["ma_spread"] = close.rolling(5).mean() / close.rolling(20).mean() - 1.0
+    ma10, ma20, ma30 = (close.rolling(p).mean() for p in (10, 20, 30))
+    ma60, ma90, ma120, ma250 = (close.rolling(p).mean() for p in (60, 90, 120, 250))
+    out["ma_spread"] = ma10 / ma20 - 1.0
+    # 均线多头（v6.13 口径，与 technical.ma_bullish 一致）：
+    #   close > MA10 > MA20 > MA30，且 close > MA60/90/120/250；**允许在 MA5 之下**
     out["ma_bull"] = (
-        (close.rolling(5).mean() > close.rolling(10).mean())
-        & (close.rolling(10).mean() > close.rolling(20).mean())
-        & (close.rolling(20).mean() > close.rolling(60).mean())
+        (close > ma10) & (ma10 > ma20) & (ma20 > ma30)
+        & (close > ma60) & (close > ma90) & (close > ma120) & (close > ma250)
     ).astype(float)
     out["vol_ratio"] = d["volume"] / d["volume"].rolling(5).mean().shift(1)
     out["turnover_5d"] = d["turnover"].rolling(5).mean()

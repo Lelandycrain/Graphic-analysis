@@ -121,6 +121,8 @@ def stock_score(
     pop_rank = float(cfg.get("popularity_rank_max", 100))
 
     ma_bull = row.get("ma_bullish")
+    if ma_bull is None:                     # 短历史（<250 日）没有完整口径时退回核心 3 条
+        ma_bull = row.get("ma_bullish_short")
     pct5 = _num(row.get("pct_chg_5d"))
     new_high = row.get("is_new_high")
     vr = _num(row.get("volume_ratio"))
@@ -315,6 +317,7 @@ def features_from_daily(df: pd.DataFrame, code: str = "",
 
     return {
         "ma_bullish": _b("ma_bullish"),
+        "ma_bullish_short": _b("ma_bullish_short"),
         "pct_chg_5d": _f("pct_chg_5d"),
         "is_new_high": _b("is_new_high"),
         "volume_ratio": _f("volume_ratio"),

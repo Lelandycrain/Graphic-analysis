@@ -51,6 +51,33 @@ def test_missing_position_is_conservative():
     assert r["label"] in FIRST_BOARD_LABELS
 
 
+def test_deviation_red_line_drives_high_label():
+    """10/30 日累计偏离达阈值 80% → 高位 + 禁隔夜；达 100% → 禁开仓。"""
+    hot = first_board_grade(1, pos60=0.30, pct20=0.05, dev10=0.85)
+    assert hot["label"] == "高位首板/反包"
+    assert hot["dev_hot"] is True and hot["overnight"] is False
+    assert hot["block_open"] is False
+    assert any("累计偏离" in x for x in hot["reasons"])
+
+    red = first_board_grade(1, pos60=0.30, dev10=1.05)
+    assert red["block_open"] is True and red["max_hold_days"] == 0
+    assert any("严重异动" in x for x in red["reasons"])
+
+    calm = first_board_grade(1, pos60=0.30, pct20=0.05, dev10=0.30, dev30=0.40)
+    assert calm["label"] == "低位首板" and calm["dev_hot"] is False
+
+
+def test_deviation_without_bars_still_judged():
+    """没有日线（pos60=None）但有偏离红线 → 仍判高位（不能因缺日线放过）。"""
+    r = first_board_grade(1, pos60=None, dev30=1.70)
+    assert r["label"] == "高位首板/反包" and r["overnight"] is False
+
+
+def test_format_line_dev():
+    txt = format_first_board_line(first_board_grade(1, pos60=0.3, dev10=0.85))
+    assert "偏离" in txt and "ORANGE" in txt
+
+
 def test_config_override():
     cfg = {"status": {"first_board": {"pos_high": 0.50}}}
     r = first_board_grade(1, pos60=0.60, config=cfg)

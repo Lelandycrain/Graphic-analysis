@@ -320,7 +320,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "min_amount": 2.0e8,
         "max_float_mktcap": 3.0e10,
         "new_high_window": 60,
-        "ma_periods": [5, 10, 20, 60],
+        "ma_periods": [5, 10, 20, 30, 60, 90, 120, 250],
         # 选股综合打分权重（自动归一化）。
         # 注意：v3 因子检验显示动量/换手/成交额类在 1~5 日为负 IC，
         # 这里的先验权重只保证"可配置、可审计"，方向性重构需单独回测。
@@ -347,7 +347,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # C6 地位：首板质量分档（把"首板"拆成 低位/中位/高位·反包）
     "status": {
         "first_board": {"pos_high": 0.80, "pos_mid": 0.50, "pct20_hot": 0.50,
-                        "lu20_hot": 3, "hist_board_hot": 2},
+                        "lu20_hot": 3, "hist_board_hot": 2, "dev_warn_ratio": 0.80},
     },
     # 强势股 11 因子评分（doc 13.2；缺失项自动剔除并归一）
     "strong_score": {

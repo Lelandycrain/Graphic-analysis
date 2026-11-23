@@ -12,12 +12,24 @@ from src.data.cleaner import standardize_daily
 logger = logging.getLogger(__name__)
 
 
+DEFAULT_MA_PERIODS = (5, 10, 20, 30, 60, 90, 120, 250)
+# 均线多头口径（v6.13，用户指定）：
+#   现价 > MA10 > MA20 > MA30，且现价 > MA60 / MA90 / MA120 / MA250
+#   **允许现价在 MA5 之下**（反包板/回踩反包常见，不能因跌破 5 日线判死）
+MA_BULL_CORE = (10, 20, 30)
+MA_BULL_LONG = (60, 90, 120, 250)
+
+
 def add_indicators(
     df: pd.DataFrame,
-    ma_periods: Sequence[int] = (5, 10, 20, 60),
+    ma_periods: Sequence[int] = DEFAULT_MA_PERIODS,
     new_high_window: int = 60,
 ) -> pd.DataFrame:
-    """给标准化日线追加技术指标列。"""
+    """给标准化日线追加技术指标列。
+
+    均线多头（`ma_bullish`）口径：`close > MA10 > MA20 > MA30` 且 `close > MA60/90/120/250`；
+    同时给出 `ma_bullish_short`（不含长均线，供历史不足 250 日的新股/短样本参考）。
+    """
     out = standardize_daily(df)
     if out.empty:
         return out
@@ -41,19 +53,28 @@ def add_indicators(
     # 新高
     out["high_window"] = out["high"].rolling(new_high_window).max()
     out["is_new_high"] = out["high"] >= out["high_window"]
-    # 均线多头排列：短期 > 中期 > 长期
-    ma_cols = [f"ma{p}" for p in ma_periods if f"ma{p}" in out.columns]
-    if len(ma_cols) >= 2:
-        cond = pd.Series(True, index=out.index)
-        for i in range(len(ma_cols) - 1):
-            cond &= out[ma_cols[i]] > out[ma_cols[i + 1]]
-        out["ma_bullish"] = cond
+
+    # ---- 均线多头（新口径）：核心 3 条 + 长均线 4 条，不看 MA5
+    have_core = all(f"ma{p}" in out.columns for p in MA_BULL_CORE)
+    if have_core:
+        core = ((close > out["ma10"]) & (out["ma10"] > out["ma20"])
+                & (out["ma20"] > out["ma30"]))
     else:
-        out["ma_bullish"] = False
-    # 均线发散度（多头强度）
-    if "ma5" in out.columns and "ma20" in out.columns:
-        out["ma_spread"] = out["ma5"] / out["ma20"] - 1.0
+        core = pd.Series(False, index=out.index)
+    long_ok = pd.Series(True, index=out.index)
+    have_long = all(f"ma{p}" in out.columns for p in MA_BULL_LONG)
+    for p in MA_BULL_LONG:
+        if f"ma{p}" in out.columns:
+            long_ok &= (close > out[f"ma{p}"])
+    out["ma_bullish_short"] = core
+    out["ma_bullish_partial"] = core & long_ok          # 短历史近似（缺长均线时等价于 short）
+    out["ma_bullish"] = (core & long_ok) if have_long else pd.Series(False, index=out.index)
+    # 均线发散度（多头强度）：MA10/MA20 − 1（与新口径一致；旧的 MA5/MA20 已弃用）
+    ma10 = out.get("ma10", close.rolling(10).mean())
+    ma20 = out.get("ma20", close.rolling(20).mean())
+    out["ma_spread"] = ma10 / ma20 - 1.0
     return out
+
 
 
 def latest_row(df: pd.DataFrame) -> Optional[pd.Series]:
@@ -72,10 +93,14 @@ def technical_score(df: pd.DataFrame) -> Dict[str, object]:
     score = 0.0
     details: Dict[str, object] = {}
 
-    # 1. 均线多头排列 (+25)
+    # 1. 均线多头排列 (+25；完整口径)；仅核心 3 条 + 已存在的长均线 → +12
     if bool(r.get("ma_bullish", False)):
         score += 25
         details["ma_bullish"] = True
+    elif bool(r.get("ma_bullish_short", False)):
+        score += 12
+        details["ma_bullish"] = False
+        details["ma_bullish_short"] = True
     else:
         details["ma_bullish"] = False
 

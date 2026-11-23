@@ -151,8 +151,10 @@ FIRST_BOARD_PLAYBOOK: Dict[str, Dict[str, Any]] = {
 
 
 def first_board_features(df: pd.DataFrame, code: str,
+                         index_df: Optional[pd.DataFrame] = None,
                          config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """从日线算首板分档所需的 4 个量：60 日位置、20 日涨幅、20 日涨停次数、历史最高连板。"""
+    """从日线算首板分档所需的量：60 日位置、20 日涨幅、20 日涨停次数、历史最高连板；
+    若给了 `index_df`（该板块的基准指数），再算 **10/30 日累计偏离值**（12.3.1 逐日累加）。"""
     d = standardize_daily(df)
     if d.empty or len(d) < 25:
         return {}
@@ -173,6 +175,15 @@ def first_board_features(df: pd.DataFrame, code: str,
         run = run + 1 if v else 0
         best = max(best, run)
     out["hist_max_board"] = int(best)
+    if index_df is not None and not getattr(index_df, "empty", True):
+        try:
+            from src.factors.risk_filter import compute_daily_deviation
+
+            for w in (10, 30):
+                r = compute_daily_deviation(df, index_df, w)
+                out[f"dev{w}"] = None if r is None else r["deviation"]
+        except Exception as e:  # noqa: BLE001
+            logger.debug("首板偏离值计算失败: %s", e)
     return out
 
 
@@ -181,11 +192,21 @@ def first_board_grade(board: int,
                       pct20: Optional[float] = None,
                       limit_up_20d: int = 0,
                       hist_max_board: int = 0,
+                      dev10: Optional[float] = None,
+                      dev30: Optional[float] = None,
                       config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """首板分档（阈值在 `config: status.first_board`，[需回测校准]）。
 
-    `board>=2` → 连板；否则按 位置/20 日涨幅/20 日涨停/历史最高连板 判"高位·反包"，
-    再按位置分中位/低位。缺 `pos60` → `首板(无数据)`（最保守）。
+    判据（任一成立即"高位首板/反包"）：
+      · 60 日位置 ≥ `pos_high`（默认 80%）
+      · 20 日涨幅 ≥ `pct20_hot`（默认 50%）
+      · 20 日涨停 ≥ `lu20_hot`（默认 3 次）
+      · 历史最高连板 ≥ `hist_board_hot`（默认 2 板）
+      · **10/30 日累计偏离 ≥ 严重异动阈值的 `dev_warn_ratio`（默认 80%）**
+        —— 这是强势股"秀肌肉"必然试探的红线（12.2/12.3.3）；
+        达到 100% 即严重异动（X7 禁开仓，`block_open=True`）
+
+    `board>=2` → 连板；缺 `pos60` 且偏离不热 → `首板(无数据)`（最保守）。
     """
     cfg = dict(_cfg(config).get("first_board") or {})
     pos_hi = float(cfg.get("pos_high", 0.80))
@@ -193,39 +214,79 @@ def first_board_grade(board: int,
     pct_hot = float(cfg.get("pct20_hot", 0.50))
     lu_hot = int(cfg.get("lu20_hot", 3))
     hist_hot = int(cfg.get("hist_board_hot", 2))
+    dev_warn = float(cfg.get("dev_warn_ratio", 0.80))
 
-    reasons = []
+    # ---- 偏离值红线（10/30 日累计，逐日累加口径）
+    dev_ratio = None
+    dev_level = None
+    dev_hot = dev_red = False
+    if dev10 is not None or dev30 is not None:
+        try:
+            from src.factors.risk_filter import SEVERE_10D, SEVERE_30D, classify_deviation_level
+
+            r10 = (float(dev10) / SEVERE_10D) if (dev10 is not None and SEVERE_10D) else None
+            r30 = (float(dev30) / SEVERE_30D) if (dev30 is not None and SEVERE_30D) else None
+            cands = [x for x in (r10, r30) if x is not None]
+            dev_ratio = max(cands) if cands else None
+            dev_level = classify_deviation_level(dev10, dev30)
+            dev_hot = dev_ratio is not None and dev_ratio >= dev_warn
+            dev_red = dev_ratio is not None and dev_ratio >= 1.0
+        except Exception as e:  # noqa: BLE001
+            logger.debug("偏离值分档失败: %s", e)
+
+    red = []
+    if dev_ratio is not None:
+        src = "10日" if (dev10 is not None) else "30日"
+        red.append(f"{src}累计偏离达阈值 {dev_ratio:.0%}")
+        if dev_level and dev_level != "GREEN":
+            red.append(f"预警区 {dev_level}")
+        if dev_red:
+            red.append("已达严重异动阈值（X7 禁开仓）")
+
     b = int(board or 0)
     if b >= 2:
-        label = "连板"
-        reasons.append(f"{b} 板")
-    elif pos60 is None:
-        label = "首板(无数据)"
-        reasons.append("缺日线，无法定位")
+        label, reasons = "连板", [f"{b} 板"] + red
+    elif pos60 is None and not dev_hot:
+        label, reasons = "首板(无数据)", ["缺日线，无法定位"] + red
     else:
-        if pos60 >= pos_hi:
-            reasons.append(f"60 日位置 {pos60:.0%} ≥ {pos_hi:.0%}")
-        if pct20 is not None and pct20 >= pct_hot:
-            reasons.append(f"20 日涨幅 {pct20:+.0%} ≥ {pct_hot:.0%}")
-        if limit_up_20d >= lu_hot:
-            reasons.append(f"20 日涨停 {limit_up_20d} 次 ≥ {lu_hot}")
-        if hist_max_board >= hist_hot:
-            reasons.append(f"历史最高 {hist_max_board} 板 ≥ {hist_hot}")
-        if reasons:
-            label = "高位首板/反包"
+        hot = []
+        if pos60 is not None:
+            if pos60 >= pos_hi:
+                hot.append(f"60 日位置 {pos60:.0%} ≥ {pos_hi:.0%}")
+            if pct20 is not None and pct20 >= pct_hot:
+                hot.append(f"20 日涨幅 {pct20:+.0%} ≥ {pct_hot:.0%}")
+            if limit_up_20d >= lu_hot:
+                hot.append(f"20 日涨停 {limit_up_20d} 次 ≥ {lu_hot}")
+            if hist_max_board >= hist_hot:
+                hot.append(f"历史最高 {hist_max_board} 板 ≥ {hist_hot}")
+        if dev_hot or hot:
+            label, reasons = "高位首板/反包", hot + red
+        elif pos60 is not None and pos60 >= pos_mid:
+            label, reasons = "中位首板", [f"60 日位置 {pos60:.0%}"] + red
         else:
-            label = "中位首板" if pos60 >= pos_mid else "低位首板"
-            reasons.append(f"60 日位置 {pos60:.0%}")
+            label, reasons = "低位首板", [f"60 日位置 {pos60:.0%}"] + red
 
     play = dict(FIRST_BOARD_PLAYBOOK[label])
+    if dev_hot:
+        play["overnight"] = False
+        play["note"] = play["note"] + "；触及偏离红线，禁隔夜"
+    if dev_red:
+        play["max_hold_days"] = 0
+        play["note"] = play["note"] + "；严重异动：禁开仓"
     return {"label": label, "board": b, "pos60": pos60, "pct20": pct20,
             "limit_up_20d": int(limit_up_20d), "hist_max_board": int(hist_max_board),
+            "dev10": dev10, "dev30": dev30, "dev_ratio": dev_ratio, "dev_level": dev_level,
+            "dev_hot": bool(dev_hot), "block_open": bool(dev_red),
             "reasons": reasons, "cap_mult": 1.0, **play}
+
 
 
 def format_first_board_line(res: Mapping[str, Any]) -> str:
     if not res:
         return "C6 首板: 数据缺失"
-    return (f"C6 首板: {res.get('label')}｜{'；'.join(res.get('reasons') or [])}"
+    dev = ""
+    if res.get("dev_ratio") is not None:
+        dev = f"｜偏离 {res['dev_ratio']:.0%} 阈值（{res.get('dev_level')}）"
+    return (f"C6 首板: {res.get('label')}｜{'；'.join(res.get('reasons') or [])}{dev}"
             f"｜最长持 {res.get('max_hold_days')} 日｜隔夜 {res.get('overnight')}")
 
