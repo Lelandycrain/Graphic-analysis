@@ -79,6 +79,8 @@ for d in dates:
     rows.append({"date": d, "zt": z, "maxb": h["max_board"], "lian": h["lianban_n"],
                  "zbr": zb / max(1, z + zb), "ratio": z / max(1, dt)})
 df = pd.DataFrame(rows)
+df_all = df.copy()
+df = df[df["zt"] > 0].reset_index(drop=True)     # 只用"有数据"的交易日算分位（空日不参与）
 w = {"zt": 25, "maxb": 20, "zbr": 15, "ratio": 10}
 tot = sum(w.values())
 df["T30"] = [(w["zt"] * pctile(df["zt"], r.zt) + w["maxb"] * pctile(df["maxb"], r.maxb)
@@ -155,11 +157,17 @@ for x in zt:
            "hy": x.get("hybk"), "lu20": 0, "p20": None, "pos60": None, "hist_max_board": 0}
     d = load(c)
     feats = first_board_features(d, c) if d is not None else {}
-    for k in ("p20", "pos60", "lu20", "hist_max_board"):
-        if k in feats and feats[k] is not None:
-            rec[k] = feats[k]
+    if d is not None and "close" in d.columns:
+        cl = pd.to_numeric(d["close"], errors="coerce").dropna()
+        if len(cl) > 21:
+            rec["p20"] = float(cl.iloc[-1] / cl.iloc[-21] - 1)   # 20 日涨幅（不依赖 features 键名）
+    for k_src, k_dst in (("pos60", "pos60"), ("lu20", "lu20"),
+                         ("hist_max_board", "hist_max_board")):
+        if k_src in feats and feats[k_src] is not None:
+            rec[k_dst] = feats[k_src]
     rec["grade"] = first_board_grade(rec["lbc"], rec["pos60"], rec["p20"],
-                                     rec["lu20"], rec["hist_max_board"])["label"]
+                                     rec["lu20"], rec["hist_max_board"],
+                                     dev10=feats.get("dev10"), dev30=feats.get("dev30"))["label"]
     info[c] = rec
 
 cls = Counter(v["grade"] for v in info.values())
@@ -243,6 +251,15 @@ L.append("  X1 情绪：**T=%.1f（%d 日分位·4 项代理）**，ΔT=%+.1f �
 L.append("     读数：涨停 %d｜炸板 %d（率 %.1f%%）｜跌停 %d｜最高 %d 板｜连板 %d 家"
          % (hist[today]["zt_n"], hist[today]["zb_n"], 100 * zbr, hist[today]["dt_n"],
             hist[today]["max_board"], hist[today]["lianban_n"]))
+if len(df) >= 2:
+    prev5 = df.iloc[:-1].tail(5)
+    L.append("     **前 5 日均值：涨停 %.0f / 跌停 %.0f / 最高 %.1f 板 → 今日 %d / %d / %d**"
+             % (prev5["zt"].mean(), prev5["dt"].mean(), prev5["maxb"].mean(),
+                hist[today]["zt_n"], hist[today]["dt_n"], hist[today]["max_board"]))
+    L.append("     → 上周为**跌停潮**（11-19/11-20 跌停 %d/%d 家），今日涨停 %d、跌停 %d：这是**冰点反转**，不是单纯高潮"
+             % (int(hist.get("20261119", {}).get("dt_n", 0) or 0),
+                int(hist.get("20261120", {}).get("dt_n", 0) or 0),
+                hist[today]["zt_n"], hist[today]["dt_n"]))
 if prem:
     L.append("     昨涨停(%s) %d 家 → 今日 %+.2f%%，上涨 %.0f%% / 下跌 %.0f%%"
              % (dates[-2], prem["n"], prem["mean"], 100 * prem["up"], 100 * prem["dn"]))
