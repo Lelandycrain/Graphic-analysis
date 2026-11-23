@@ -51,7 +51,7 @@
 | `mkt_` | 市场/大盘 | `mkt_pct_chg`、`mkt_vol_ratio`、`mkt_pos_20`、`mkt_style_small_large` | ✅ 已对齐（`strategy/pattern.py`、`factors/style.py`） |
 | `emo_` | 情绪 | `emo_limit_up_count`、`emo_break_rate`、`emo_stage` | ⚠️ 多裸名：`zt_count` / `zhaban_rate` / `max_board` / `prev_zt_premium`；温度列 `temperature` / `temperature_delta`（`sentiment.attach_temperature`） |
 | `sec_` | 板块 | `sec_rs_5d`、`sec_stage`、`sec_strength_score` | ⚠️ 裸名 `rs_5d` / `pct_chg_5d` / `max_drawdown_20d`；阶段由 `classify_sector_stage()` 返回，表列 `stage` / `stage_name`；`sec_strength_score` 由 `strength_scores()` 生成 |
-| `stk_` | 个股 | `stk_pct_5d`、`stk_strong_score`、`stk_trapped_ratio` | ⚠️ 裸名 `pct_chg_5d` / `ma_bullish` / `is_new_high` / `turnover`；筹码列 `trapped_60`；`stk_strong_score` = `strong_score.stock_score()` |
+| `stk_` | 个股 | `stk_pct_5d`、`stk_strong_score`、`stk_trapped_ratio` | ⚠️ 裸名 `pct_chg_5d` / `ma_bullish` / `is_new_high` / `turnover`；筹码列 `trapped_60`；`stk_strong_score` 是 `strong_score.score_series()` 的**列名**，`stock_score()` 返回**字典**（键 `score` / `raw_score` / `direction` / `grade` / `open_ok`） |
 | `ldr_` | 龙头 | `ldr_board_count`、`ldr_first_seal_time`、`ldr_score` | ⚠️ 裸名 `board_count` / `first_seal_time` / `seal_fund`（`factors/leader.py`） |
 | `risk_` | 排雷 | `risk_is_st`、`risk_severe_abnormal`、`risk_deviation_level`、`info_abnormal_3d` | ✅ 主流已对齐；偏离值列是 `dev3` / `dev10` / `dev30`（`risk_filter.py`）；解禁/减持/质押/商誉见 `risk_events.py` |
 | `evt_` | 事件/日历 | `evt_shock_level`、`evt_event_pressure`、`evt_calendar_level` | 裸名 `shock_level` / `event_pressure` / `calendar_level`（`factors/events.py`、`calendar_m5.py`） |
@@ -888,7 +888,7 @@ emo_top_signal    = (最高连板 ≥ 7)
 | **G6** | 仓位合规 | `w_single ≤ min(cap, 30%)`，且板块持仓未超限 | **必须** |
 | **G7** | 排雷通过 | 第 12 章全部硬约束项通过 | **必须** |
 
-> 🧪 **G4 实测（`run_pullback_study.py`，54 只 / 4,968 个回踩样本）**：回踩 T+1 +0.09% vs 基准 +0.05%（差 +0.03pct，按日 cluster t=−0.34）、T+3 +0.23% vs +0.16%（+0.07pct，t=+0.81）、T+5 **+0.13% vs +0.26%（−0.13pct）**。→ **没有统计显著的超额**；但盈亏比 1.18（基准 1.08）、平均亏损 −1.64%（基准 −1.99%）更小 → **只作「过滤/容错」条件，不当独立买点**。
+> 🧪 **G4 实测（`run_pullback_study.py`，N=300 → 270 只 / 261,848 行，三段样本期）**：回踩 **T+1 +0.05% vs 基准 +0.06%（差 −0.01pct，按日 cluster t=−0.50）**、**T+3 +0.26% vs +0.20%（+0.06pct，t=+1.19）**、**T+5 +0.24% vs +0.32%（−0.07pct，t=+1.14）**；**2019-2023 与 2024-2026 两段同样无显著超额**（T+1 差 −0.01 / +0.03pct，cluster t 绝对值 <1）。→ 盈亏比略好（1.15 vs 1.09）、平均亏损更小（−1.78% vs −2.12%），但**没有统计显著的超额** → **只作「过滤/容错」条件，不当独立买点**；明细见 `output/pullback_study_report.txt`。
 
 ### 9.4 硬性否决清单（任一触发即不开仓，不参与打分）
 
@@ -922,6 +922,8 @@ risk_limit_down_next_day_score >= 0.6    # 次日跌停高风险
 - **回踩低吸**保证成本（缩量回踩不破 5 日线、量比 < 0.8）→ 解决"容错率"。
 
 > 三者的交集就是散户的"高胜率 + 高盈亏比 + 低频率"（第 15.3 节的"不可能三角"），也就是本文档推荐的唯一主模式。
+>
+> ⚠️ **实测校准（见 9.3 G4）**：「低吸/回踩」的优势在**容错**（盈亏比 1.15 vs 1.09、平均亏损更小），**不在单笔超额**（270 只 / 261,848 行、三段样本均无显著超额）。因此它是**过滤条件**，不能单独当买点——与 13.2 的「反向分」配合使用（低原分 + 回踩）。
 
 
 ---
@@ -1170,23 +1172,24 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 ### 13.1 强势股标准 → 加权评分表（A1~A11）
 
-把上面的清单变成可打分的形式（权重为初始值，**[可调参数]**，需网格搜索 / 样本外验证）；实现见 `src/factors/strong_score.py`（**缺失因子自动剔除并重新归一**，不会把「没数据」当成 0 分）：
+把上面的清单变成可打分的形式（权重为初始值，**[可调参数]**，需网格搜索 / 样本外验证）；实现见 `src/factors/strong_score.py`（**缺失因子自动剔除并重新归一**，不会把「没数据」当成 0 分）。**「门槛」= 触发条件，「打分口径」= 实际计分方式**；两者不一致时以**代码 + `config.strong_score`** 为准（0.5）：
 
-| # | 标准 | 因子（代码列名） | 阈值 | 权重 | 状态 |
-|---|---|---|---|---|---|
-| A1 | 均线多头排列 | `ma_bullish` | MA5>MA10>MA20>MA60 | 15% | ✅ |
-| A2 | 多日涨幅 | `pct_chg_5d` | 5 日涨幅 > 10% | 15% | ✅ |
-| A3 | N 日新高 | `is_new_high` | 创 N 日新高（N = `selection.new_high_window`，默认 60） | 10% | ✅ |
-| A4 | 量价配合 | `volume_ratio`（放量突破）/ `vol_pullback`（缩量回踩） | 量比 > 1.2 **或** 缩量回踩不破 | 15% | ✅（回踩已实现 `vol_pullback_flags`） |
-| A5 | 涨停基因 | `limit_up_20d` | 近 20 日涨停 ≥ 1 次 | 10% | ✅ |
-| A6 | 换手适中 | `turnover_5d`（5 日均换手） | 5% ~ 20%（过热 >35% 反而扣分） | 10% | ✅ |
-| A7 | 封板质量 | `seal_ratio`（封单/流通市值） | > 1% | 5% | ✅（需调用方给封单额/流通市值） |
-| A8 | 题材纯正度 | `theme_purity` | > 0.6 | 5% | ✅（`theme_type` 类型 → 纯度） |
-| A9 | 资金流入 | `main_net_inflow_5d` | 5 日主力净流入 > 0 | 5% | ✅（需调用方给 5 日主力净流入） |
-| A10 | 人气排名 | `popularity_rank` | 全市场前 100 | 5% | ✅（需调用方给人气排名） |
-| A11 | 突破关键位 | `break_key_level` | 突破前高/平台/60 日高点 | 5% | ✅ `break_key_level_series` |
+| # | 标准 | 因子（代码列名） | 门槛（触发条件） | 打分口径（0~1） | 权重 | 状态 |
+|---|---|---|---|---|---|---|
+| A1 | 均线多头排列 | `ma_bullish` | MA5>MA10>MA20>MA60 | 二值 `I(·)` | 15% | ✅ |
+| A2 | 多日涨幅 | `pct_chg_5d` | 5 日涨幅 > 10% | **线性**：`min(pct_5d / 0.20, 1)`（`pct_5d_cap=0.20`，10% 只得 0.5） | 15% | ✅ |
+| A3 | N 日新高 | `is_new_high` | 创 N 日新高（N = `selection.new_high_window`，默认 60） | 二值 `I(·)` | 10% | ✅ |
+| A4 | 量价配合 | `volume_ratio` / `vol_pullback` | 量比 > 1.2 **或** 缩量回踩不破 | 二值 `I(·)`（`vol_high=1.2`） | 15% | ✅（回踩已实现 `vol_pullback_flags`） |
+| A5 | 涨停基因 | `limit_up_20d` | 近 20 日涨停 ≥ 1 次 | **线性**：`min(n / 2, 1)`（**2 次**才满分） | 10% | ✅ |
+| A6 | 换手适中 | `turnover_5d` | 5% ≤ 换手 ≤ 20% | 二值 `I(区间)`（`turnover_band`；**无"过热扣分"**） | 10% | ✅ |
+| A7 | 封板质量 | `seal_ratio` | 封单/流通市值 > 1% | **线性**：`min(r / 0.02, 1)`（`seal_ratio_cap=0.02`，**2%** 才满分） | 5% | ✅（需调用方给封单额/流通市值） |
+| A8 | 题材纯正度 | `theme_purity` | 无门槛（直接用值） | **类型映射**：industry 1.0 / concept_policy 0.6 / concept_science 0.25 / name_meme 0 | 5% | ✅（`theme_type` 类型 → 纯度） |
+| A9 | 资金流入 | `main_net_inflow_5d` | 5 日主力净流入 > 0 | 二值 `I(·)` | 5% | ✅（需调用方给 5 日主力净流入） |
+| A10 | 人气排名 | `popularity_rank` | 全市场前 100 | 二值 `I(·)`（`popularity_rank_max=100`） | 5% | ✅（需调用方给人气排名） |
+| A11 | 突破关键位 | `break_key_level` | 首次突破前 60 日高点 | 二值 `I(·)`（`break_key_level_series`） | 5% | ✅ |
 
-> **命名与状态**：本表「因子」列以**代码真实列名**为准（`src/factors/technical.py`、`src/research/factor_ic.py`）；A7~A11 的**输入需调用方提供**，缺哪项就由 `strong_score.stock_score()` **自动剔除并归一**——不再是「按 0.75 打折」。解析函数已就位：A7 `seal_ratio_from_row()`（涨停池 封板资金/流通市值）、A9 `inflow_5d_from_df()`（个股资金流近 5 日主力净额）、A10 `hot_rank_map()`（`fetcher.get_hot_rank()` 人气榜）、A11 `break_key_level_series()`；日报已自动取数（见附录E「日报输出」）。**方向**：实测三期 IC 均为负 → 默认 `strong_score.direction: reverse`（13.2.2），即「原分低者优先」；`stock_score()` 同时返回 `raw_score` 供审计。
+
+> **命名与状态**：本表「因子」列以**代码真实列名**为准（`src/factors/technical.py`、`src/research/factor_ic.py`）；A7~A11 的**输入需调用方提供**，缺哪项就由 `strong_score.stock_score()` **自动剔除并归一**——不再是「按 0.75 打折」。解析函数已就位：A7 `seal_ratio_from_row()`（涨停池 封板资金/流通市值）、A9 `inflow_5d_from_df()`（个股资金流近 5 日主力净额）、A10 `hot_rank_map()`（`fetcher.get_hot_rank()` 人气榜）、A11 `break_key_level_series()`；日报已自动取数（见附录E「日报输出」）。**方向**：实测三期 IC 均为负 → 默认 `strong_score.direction: reverse`（13.2.2），即「原分低者优先」；`stock_score()` 同时返回 `raw_score` 供审计。**阈值出处**：`config.strong_score`（`pct_5d_cap` / `seal_ratio_cap` / `turnover_band` / `popularity_rank_max` / `theme_purity` / `vol_high`），本表不再重复定义数值。
 
 
 ### 13.2 强势股综合评分与分级
@@ -1203,8 +1206,10 @@ r = stock_score(
     break_key_level=...,       # A11 突破关键位（可用 break_key_level_series）
     vol_pullback=...,          # A4 的第二个分支（可用 vol_pullback_flags）
 )
-r["score"]     # 0~100 = 100 × Σw·x / Σw（**只对有输入的因子归一**）
-r["grade"]     # S≥80 / A≥60 / B≥40 / C（见下方分级表）
+r["score"]     # **按 direction 输出**：raw = 100×Σw·x/Σw（只对有输入的因子归一）；reverse = 100 − raw
+r["raw_score"] # 原分（强度），**始终返回**，便于审计与对照
+r["direction"] # "raw" / "reverse"（缺省读 config: strong_score.direction）
+r["grade"]     # S≥80 / A≥60 / B≥40 / C（按 `score` 评，含义随 direction 变，见下方分级表）
 r["open_ok"]   # 是否达到开仓门槛 60
 r["used"]      # 已计入的因子编号，如 ["A1","A2","A3"]
 r["missing"]   # 缺失的因子编号，如 ["A7","A10"]
@@ -1222,7 +1227,7 @@ r["missing"]   # 缺失的因子编号，如 ["A7","A10"]
 > **与现有代码的关系**：`config.yaml: selection.weights` 目前是 `technical 0.5 / leader 0.3 / sector 0.2`（三块粗权重），本节是**细到 11 个因子**的版本。改造建议：先保留粗权重跑通，再用 `src/research/factor_ic.py` 逐因子算 Rank IC，**只把 IC 显著（|IC|>0.03 且 t>2）的因子纳入评分**——否则 11 个因子会把噪音也加权进来。
 > ⚠️ **另需注意**：v3 因子检验显示**动量/换手/成交额类因子在 1~5 日为负 IC**，所以 A2/A5/A6 的方向必须重测（可能是反向筛选），不能照抄权重。
 >
-> 🧪 **6 因子版实测（2026-11-23，`run_pullback_study.py`，N=60 → 54 只 / 49,928 行）**：按同日横截面分位五分组，**T+1 均值 Q1 +0.08% → Q5 −0.05%（Q5−Q1 = −0.14pct）**、**T+3 Q1 +0.25% → Q5 −0.14%（−0.39pct）**；时序 **IC(T+1) = −0.068（t=−11.5，n=1208 天）**、IC(T+3) = −0.064（t=−11.4）。→ **强势分在本样本是强反向**（分数越高越差），与 13.2.1 的「A1/A2/A5/A6 全负 IC」一致。**结论：这张表只能当「反向筛选/否决」用（低分位买、或高分位禁追），正向使用必须先把权重取负并重测**；报告见 `output/pullback_study_report.txt`。
+> 🧪 **6 因子版实测（结论不变，数字以 13.2.2 为唯一口径）**：初版只跑 N=60（54 只）时即显示**强反向**（IC(T+1) 约 −0.07、Q5−Q1(T+1) 约 −0.14pct）；扩样到 N=300（270 只 / 261,848 行）并分三段后，**IC 与 Q5−Q1 全部同号**——现行数字、脚本、样本期与边界见 **13.2.2**。→ 与 13.2.1 的「A1/A2/A5/A6 全负 IC」一致：**这张表只能当「反向筛选/否决」用**，方向由 `strong_score.direction` 统一控制，**不要在别处再写一套数字**。
 
 #### 13.2.2 「负权重版」正式参数表（实测校准）
 
@@ -1524,7 +1529,7 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | 板块 `sec_` | `stage` / `stage_name`（由 `classify_sector_stage` 决定） | 龙头断板 + 涨停家数 + 广度 → S0~S5 | ✅ | `src/strategy/sector_stage.py`（`sector_stage_table`） |
 | 板块 `sec_` | `sec_strength_score` / `sec_counter_score` | 多因子横截面分位加权（逆势分仅在基准 5 日为负时定义） | ✅ | `sector_strength.strength_scores` / `counter_scores`；`rank_sectors(with_scores=True)` |
 | 个股 `stk_` | `pct_chg_5d` / `ma_bullish` / `is_new_high` / `turnover` | 动量、均线、新高、换手 | ✅ | `technical.technical_score` |
-| 个股 `stk_` | `stk_strong_score`（`stock_score()` 返回 `score/raw_score/direction/grade/open_ok/used/missing`） | 第 13.2 节 11 因子（缺失项自动剔除并归一）；**方向默认 `reverse`（13.2.2，实测三期 IC 全负）**；A7/A9/A10 解析见 `seal_ratio_from_row` / `inflow_5d_from_df` / `hot_rank_map` | ✅ | `src/factors/strong_score.py`；`technical.technical_score`（粗版仍保留） |
+| 个股 `stk_` | `stk_strong_score`（**`score_series` 列名**）/ `stock_score()`（返回 `score` / `raw_score` / `direction` / `grade` / `open_ok` / `used` / `missing`） | 第 13.2 节 11 因子（缺失项自动剔除并归一）；**方向默认 `reverse`（13.2.2，实测三期 IC 全负）**；A7/A9/A10 解析见 `seal_ratio_from_row` / `inflow_5d_from_df` / `hot_rank_map` | ✅ | `src/factors/strong_score.py`；`technical.technical_score`（粗版仍保留） |
 | 个股 `stk_` | `trapped_ratio`（快照）/ `trapped_60`（研究列） | 上方套牢筹码占比（N=60，典型价加权） | ✅ | `src/factors/chips.py` |
 | 个股 `stk_` | `vol_pullback`（缩量回踩不破） | 量比<0.8 + 最低价触及 MA5 + 收盘不破（G4 第二分支） | ✅ | `src/strategy/entry_signals.py: vol_pullback_flags` |
 | 个股 `fund` | `roe_avg` / `cash_to_profit` / `debt_ratio_latest` / `profit_growth_avg` | docs 1.3.2 L1/L2 阈值 | ✅ | `src/factors/fundamental.py`（取数由调用方提供） |
@@ -1682,6 +1687,7 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | **v6.7** | 2026-11-23 | **把 6 项「设计态」全部实装成代码（含单测 43 项）**：① **13.2 强势股 11 因子评分**：新增 `src/factors/strong_score.py`（`stock_score` / `theme_purity` / `break_key_level_series` / `format_score_line`），把「缺失 5 项按 0.75 归一」改成**通用归一**（缺什么不计什么，返回 `used`/`missing`）；A7~A11 由「⏳ 未实现」改为「需调用方提供输入」。② **G4 缩量回踩**：`entry_signals.vol_pullback_flags` / `is_vol_pullback`（量比<0.8 + 触及 MA5 + 收盘不破），修复了 DataFrame 构造的索引对齐 bug。③ **7.7 拐点信号**：`sentiment.turn_signals`（逐日 `emo_bottom_signal`/`emo_top_signal` 列）与 `turn_signal`（单日），阈值入 `sentiment.turning_point`。④ **sec_strength_score / sec_counter_score**：`sector_strength.strength_scores` / `counter_scores`（横截面分位加权，缺失项归一；逆势分仅在基准 5 日为负时定义），`rank_sectors(with_scores=True)` 可选启用（默认行为不变）。⑤ **四事件排雷**：新增 `src/factors/risk_events.py`（`unlock_ratio_30d` / `reduce_plan_ratio` / `pledge_ratio` / `goodwill_ratio` / `risk_event_gate`），减持/质押阈值**复用 `governance.*`** 不另立一份。⑥ **账户隔离**：新增 `src/strategy/accounts.py`（`AccountBook` 三账户、`transfer` 默认拒绝、`snapshot`/`format_line`），配置 `accounts.split` 60/30/10。⑦ 配置新增 `strong_score` / `sector_score` / `entry.vol_pullback` / `accounts` / `risk.events` / `sentiment.turning_point` 六段（config.yaml 与 `src/config.py` DEFAULTS 同步）。⑧ 新增测试 `test_strong_score`(8) / `test_vol_pullback`(6) / `test_turn_signals`(7) / `test_sector_scores`(5) / `test_risk_events`(8) / `test_accounts`(9) = **43 项全通过**，相关既有测试 59 项无回归 |
 | **v6.8** | 2026-11-23 | **接线 + 首次实测（日报两行 / 四个数据通路 / 回测脚本）**：① **日报**：`signal_report` 新增两行——`13.2: xx 分（A·强势）｜计入 n/11｜缺 …｜<code>`（候选首票）与 `7.7: 见底 x ｜ 见顶 y`（取最近 3 个交易日的情绪），取数失败则整行省略、不影响日报主体。② **数据通路**：A7 `seal_ratio_from_row()`（涨停池 封板资金/流通市值）、A9 `inflow_5d_from_df()`（个股资金流近 5 日主力净额）、A10 `hot_rank_map()` + `fetcher.get_hot_rank()`（东财人气榜），全部容错返回 None（→ 该因子不计入）；新增 `features_from_daily()` / `score_series()`（逐日 6 因子分）/ `score_from_daily()`。③ **实测（`run_pullback_study.py`，54 只 / 49,928 行）**：**回踩无显著超额**——T+1 +0.03pct（cluster t=−0.34）、T+3 +0.07pct（t=+0.81）、T+5 **−0.13pct**，但盈亏比 1.18 vs 1.08、平均亏损更小 → 只作过滤/容错；**6 因子强势分强反向**——T+1 Q5−Q1 = **−0.14pct**、T+3 = **−0.39pct**，时序 **IC −0.068（t=−11.5）** → 与 13.2.1 一致，**只能反向筛选或取负权重**。④ 新增测试 `test_signal_report_helpers`(5) 与 `test_strong_score` 扩容(+5，共 13)；README 测试清单同步 |
 | **v6.9** | 2026-11-23 | **扩样 + 分期复跑 → 把「反向分」参数化（13.2.2）**：① `run_pullback_study.py` 升级：N=300（270 只 / 261,848 行），按**全样本 / 2019-2023 / 2024-2026** 三段分别输出，并把「原分 vs 反向分（100−原分）」并列；剔除除权跳变 95 行。② **结果**：IC(T+1) = **−0.0546 / −0.0569 / −0.0506**（t=−12.6 / −15.0 / −5.1），Q5−Q1(T+1) = −0.08/−0.07/−0.13pct，**三期同号（全负）→ 反向稳定**；回踩在三段均无显著超额（T+1 差 −0.01/−0.01/+0.03pct，cluster t 绝对值 <1），确认只作过滤条件。③ **代码**：`stock_score/score_series/score_from_daily` 新增 `direction`（raw / reverse），返回值保留 `raw_score`；配置新增 `strong_score.direction: reverse`（实测校准，可一键切回）；日报打印 `13.2[反向] …｜原分 …`。④ **文档**：新增 **13.2.2「负权重版」正式参数表**（含三期对照表与边界说明），G3 改为「按实测方向」（reverse 时 `open_ok` = 原分 ≤40），13.1/附录A/附录E 同步；测试 `test_strong_score` 增至 17 项（新增反向/镜像/配置默认/方向标记） |
+| **v6.10** | 2026-11-23 | **收敛「两版实测」+ 修 13.1 门槛口径（只改文档）**：① 13.2 的旧实测段（N=60：IC −0.068、Q5−Q1 −0.14/−0.39）改为「结论不变、数字以 13.2.2 为唯一口径」，消除同一测量两套数字；② 9.3 G4 实测注换成 **N=300（270 只 / 261,848 行）三段**口径（T+1 +0.05% vs +0.06%、T+3 +0.26% vs +0.20%、T+5 +0.24% vs +0.32%；cluster t=−0.50/+1.19/+1.14），结论仍为「只作过滤、不当独立买点」；③ **13.1 表拆成「门槛 / 打分口径」两列**，修正 A2（10% 门槛→20% 满分）、A5（1 次门槛→2 次满分）、A7（1% 门槛→2% 满分）、A6（删除未实现的"过热扣分"）、A8（无门槛，直接取纯度值），并注明阈值出处 `config.strong_score`；④ 13.2 API 块补 `raw_score` / `direction`，`score` 注释改为「按 direction 输出」；⑤ 0.3 与附录A 区分 `stk_strong_score`（列名）与 `stock_score()`（字典返回），消除一名两义；⑥ 附录E 增「1.6.4-4 参数锁定」「14.4-8 不补仓」两行（均标未实现/人工纪律）；⑦ 9.5 增交叉引用：低吸/回踩只作过滤条件（见 G4 实测） |
 
 ---
 
@@ -1753,6 +1759,8 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | **G4/13.2 验证** | `run_pullback_study.py` | 缩量回踩期望（vs 基准）+ 6 因子分数五分组 / 时序 IC（**原分与反向分并列**），**分全样本 / 2019-2023 / 2024-2026 三段**，均按日 cluster |
 | 第 14 章（仓位） | `src/strategy/portfolio.py`、`position.py` | |
 | 1.6.4 账户隔离 | **`src/strategy/accounts.py`** | `AccountBook`（底仓/波段/情绪三账户，`transfer` 默认拒绝，`snapshot` 出报表） |
+| 1.6.4-4 参数锁定 | **（未实现）** | 止损/止盈/持有期选定后不得中途更改：`exit_plan` 只给参数、不记录"锁定"状态，属下单前人工登记 |
+| 14.4-8 不补仓亏损股 | **（未实现）** | 无代码检查；`engine.py` 只做仓位/止损，"不摊平"需下单前人工核对浮亏 |
 | 13.1 / G4 缩量回踩 | `src/strategy/entry_signals.py` | `vol_pullback_flags` / `is_vol_pullback`（量比<0.8 + 触及 MA5 + 收盘不破） |
 | 7.7 情绪拐点 | `src/factors/sentiment.py` | `turn_signals`（逐日列）/ `turn_signal`（单日）/ `format_turn_line` |
 | 12.1 四事件排雷 | `src/factors/risk_events.py` | `unlock_ratio_30d` / `reduce_plan_ratio` / `pledge_ratio` / `goodwill_ratio` / `risk_event_gate` |
