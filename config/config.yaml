@@ -20,8 +20,10 @@ tushare:
   token: ""
 
 # ------------------------------------------------------------
-# 偏离值基准指数（A股口径，固定写死）
-#   偏离值 = 个股区间涨跌幅 - 基准指数区间涨跌幅（同期）
+# 偏离值基准指数（A股口径，固定写死，[硬约束]）
+#   严格口径：偏离值 = Σ(个股当日涨跌幅 − 基准指数当日涨跌幅)（逐日差值累加）
+#             见下方 risk.deviation_method（默认 daily）
+#   区间相减（interval）仅为便于理解的近似写法，不作合规判断
 # ------------------------------------------------------------
 deviation_benchmark:
   sh_main: "000002"    # 沪市主板 -> 上证A股指数
@@ -69,6 +71,11 @@ risk:
     warn_30d: 0.85
     block: 0.60
     reduce: 0.40
+  # 四事件排雷（doc 12.1 / C4；`src/factors/risk_events.py`）
+  #   减持 / 质押 的阈值沿用 `governance.*`（单一来源，勿在此重复定义）
+  events:
+    unlock_30d: 0.10          # 未来30日解禁比例 >= 10% -> 否决开仓（2.md R5）
+    goodwill: 0.30            # 商誉/净资产 >= 30% -> 否决开仓（2.md R4）
 
 # ------------------------------------------------------------
 # 情绪周期：指标阈值
@@ -107,6 +114,12 @@ sentiment:
     zhaban_rate_fermentation: 0.30
     retreat_max: 45       # T<45 且 ΔT<=-10 且溢价为负 -> 退潮
     retreat_drop: -10
+  # 情绪拐点信号（doc 7.7；`sentiment.turn_signals / turn_signal`，全部 [需回测校准]）
+  turning_point:
+    zt_bottom_max: 20     # 涨停家数连续 N 日 < 20 -> 具备"冰点反转"前提
+    zt_streak: 3          # 连续天数 N
+    board_top: 7          # 最高连板 >= 7 -> 具备"高潮见顶"前提
+    zhaban_top: 0.35      # 炸板率 > 0.35 -> 见顶确认
 
 # ------------------------------------------------------------
 # 选股：强势股筛选阈值
@@ -449,6 +462,80 @@ credit:
     credit_crunch: 1.0
   max_hold_days:              # 用"缩短持有期"代替"减仓"
     credit_crunch: 2          # crunch 档次日冲高止盈，不做 3 日以上持有
+
+
+# ------------------------------------------------------------
+# 强势股 11 因子评分（doc 13.2；`src/factors/strong_score.py`）
+#   缺失因子自动剔除并重新归一，不会把"没数据"当成 0 分
+# ------------------------------------------------------------
+strong_score:
+  open_threshold: 60          # 开仓门槛（与 13.2 分级表一致）
+  # 方向：raw=原分（越高越强）/ reverse=反向分（100−原分，越高越"该买"）
+  # 依据 13.2 实测（N=300/270 只；2019-2023 与 2024-2026 两段）：三期 IC 均为负
+  #   → A 股短线是反转市，**默认用 reverse**；要恢复"追强"语义改回 raw
+  direction: reverse
+  weights:                    # [可调参数]
+    A1: 0.15
+    A2: 0.15
+    A3: 0.10
+    A4: 0.15
+    A5: 0.10
+    A6: 0.10
+    A7: 0.05
+    A8: 0.05
+    A9: 0.05
+    A10: 0.05
+    A11: 0.05
+  vol_high: 1.2               # A4 放量阈值（与 pattern.vol_high 同口径）
+  pct_5d_cap: 0.20            # A2 封顶：5 日涨 20% 即满分
+  seal_ratio_cap: 0.02        # A7 封顶：封单/流通市值 2% 即满分
+  turnover_band: [0.05, 0.20] # A6 换手适中区间
+  popularity_rank_max: 100    # A10 人气前 N 名
+  grade:                      # 13.2 分级表
+    S: 80
+    A: 60
+    B: 40
+  # A8 题材纯正度：题材类型 -> 0~1（`theme_type.classify_theme` 的 type）
+  theme_purity:
+    industry: 1.0
+    industry_chain: 1.0
+    concept_tech: 0.8
+    concept_policy: 0.6
+    concept_science: 0.25
+    name_meme: 0.0
+    unknown: 0.5
+
+# ------------------------------------------------------------
+# 板块综合强度分（1.2.2 的 `sec_strength_score` / `sec_counter_score`）
+#   `src/factors/sector_strength.py: strength_scores / counter_scores`
+# ------------------------------------------------------------
+sector_score:
+  weights:                    # [可调参数]（缺失项自动剔除并归一）
+    rs_5d: 0.40
+    pct_chg_5d: 0.30
+    volume_change_5d: 0.20
+    max_drawdown_20d: 0.10
+  counter_w_rs: 0.6           # 逆势分：RS 权重
+  counter_w_pct: 0.4          # 逆势分：绝对涨幅权重
+
+# ------------------------------------------------------------
+# 买点补充（G4 的"缩量回踩不破"；`src/strategy/entry_signals.py`）
+# ------------------------------------------------------------
+entry:
+  vol_pullback:
+    ma_window: 5
+    vol_low: 0.8              # 量比 < 0.8 才算缩量
+    touch_tol: 0.01           # 最低价触及 MA5 的容差 1%
+
+# ------------------------------------------------------------
+# 三账户隔离（doc 1.6.4；`src/strategy/accounts.py`）
+# ------------------------------------------------------------
+accounts:
+  split:                      # 底仓 60% / 波段 30% / 情绪 10%（1.6.6 示例）
+    core: 0.60
+    swing: 0.30
+    emotion: 0.10
+  allow_transfer: false       # 跨账户调拨默认禁止（"禁止割长线做短线"）
 
 
 

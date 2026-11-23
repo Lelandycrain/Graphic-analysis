@@ -327,6 +327,22 @@ class DataFetcher:
             market = "sh" if code.startswith(("6", "688")) else "sz"
         return self._safe_call(ak.stock_individual_fund_flow, stock=code, market=market)
 
+    def get_hot_rank(self, use_cache: bool = True) -> pd.DataFrame:
+        """东财人气榜（A10 `popularity_rank` 的数据源；失败返回空表）。
+
+        列名随接口版本变化（`代码` / `当前排名`），解析交给
+        `strong_score.hot_rank_map()`，本方法只负责取数与缓存。
+        """
+        cache_name = "hot_rank"
+        if use_cache:
+            cached = self._load_cache(cache_name, max_age_days=0.5)
+            if cached is not None:
+                return cached
+        df = self._safe_call(ak.stock_hot_rank_em)
+        self._save_cache(df, cache_name)
+        return df
+
+
     # ------------------------------------------------------------------
     # 排雷：解禁 / 减持
     # ------------------------------------------------------------------

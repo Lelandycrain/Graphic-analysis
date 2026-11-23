@@ -14,7 +14,14 @@ from src.factors.industry_cycle import format_industry_line
 from src.factors.trend_stage import format_trend_line
 from src.factors.leader import rank_leaders
 from src.factors.macro import format_macro_line, macro_snapshot
-from src.factors.sentiment import get_market_sentiment
+from src.factors.sentiment import format_turn_line, get_market_sentiment, turn_signal
+from src.factors.strong_score import (
+    format_score_line,
+    hot_rank_map,
+    inflow_5d_from_df,
+    score_from_daily,
+    seal_ratio_from_row,
+)
 from src.factors.technical import add_indicators
 from src.strategy import emotion_cycle as ec
 from src.strategy.pattern import classify_pattern
@@ -161,10 +168,24 @@ class DailySignalGenerator:
                 lambda c: round(final_cap(c, min(mults) if mults else None, event.get("level")), 4)
             )
 
+        # 13.2 强势股评分（候选首票）+ 7.7 情绪拐点（需前两日情绪）
+        strong_line, turn_line = "", ""
+        if daily_map:
+            code0 = None
+            if isinstance(candidates, pd.DataFrame) and not candidates.empty and "code" in candidates.columns:
+                code0 = str(candidates.iloc[0]["code"]).zfill(6)
+            elif codes:
+                code0 = codes[0]
+            if code0:
+                strong_line = self._strong_line(code0, zt, date_str)
+        turn_line = self._turn_line(date_str)
+
         return {
             "date": date_str,
             "sentiment": sentiment,
             "cycle": cycle,
+            "strong_line": strong_line,
+            "turn_line": turn_line,
             "cycle_label": ec.label(cycle),
             "advice": ec.advice(cycle),
             "modes": ec.allowed_modes(cycle),
@@ -183,6 +204,61 @@ class DailySignalGenerator:
             "candidates": candidates,
             "index_map_boards": list(index_map.keys()),
         }
+
+    # ------------------------------------------------------------------
+    # 13.2 评分 / 7.7 拐点（取数失败一律返回空串，不影响日报主体）
+    # ------------------------------------------------------------------
+    def _strong_line(self, code: str, zt, date_str: str) -> str:
+        try:
+            df = self.fetcher.get_stock_daily(code)
+            if df is None or getattr(df, "empty", True):
+                return ""
+            seal = None
+            if zt is not None and not getattr(zt, "empty", True) and "代码" in zt.columns:
+                hit = zt[zt["代码"].astype(str).str.zfill(6) == str(code).zfill(6)]
+                if not hit.empty:
+                    seal = seal_ratio_from_row(hit.iloc[0])
+            inflow, rank = None, None
+            try:
+                inflow = inflow_5d_from_df(self.fetcher.get_individual_fund_flow(code), asof=date_str)
+            except Exception as e:  # noqa: BLE001
+                logger.debug("A9 资金流失败: %s", e)
+            try:
+                rank = hot_rank_map(self.fetcher.get_hot_rank()).get(str(code).zfill(6))
+            except Exception as e:  # noqa: BLE001
+                logger.debug("A10 人气榜失败: %s", e)
+            res = score_from_daily(df, code, seal_ratio=seal,
+                                   main_net_inflow_5d=inflow,
+                                   popularity_rank=rank, config=self.config)
+            return f"{format_score_line(res)}｜{code}" if res else ""
+        except Exception as e:  # noqa: BLE001
+            logger.debug("13.2 评分失败: %s", e)
+            return ""
+
+    def _turn_line(self, date_str: str) -> str:
+        try:
+            dates = self._last_dates(self.fetcher.get_trade_dates(), date_str, 3)
+            if len(dates) < 3:
+                return ""
+            m = [get_market_sentiment(self.fetcher, d, self.config) for d in dates]
+            return format_turn_line(turn_signal(m[-1], m[-2], m[-3], self.config))
+        except Exception as e:  # noqa: BLE001
+            logger.debug("7.7 拐点失败: %s", e)
+            return ""
+
+    @staticmethod
+    def _last_dates(dates, date_str: str, n: int) -> List[str]:
+        """交易日历 → 截至 date_str 的最后 n 个交易日期（yyyyMMdd）。"""
+        if dates is None or getattr(dates, "empty", True):
+            return []
+        col = next((c for c in ("trade_date", "日期", "date") if c in dates.columns), None)
+        if col is None:
+            return []
+        s = pd.to_datetime(dates[col].astype(str), errors="coerce").dropna().sort_values()
+        tgt = pd.to_datetime(date_str, errors="coerce")
+        if pd.notna(tgt):
+            s = s[s <= tgt]
+        return [d.strftime("%Y%m%d") for d in s.tail(int(n))]
 
     @staticmethod
     def format_report(report: Dict[str, object]) -> str:
@@ -271,6 +347,10 @@ class DailySignalGenerator:
             lines.append("--- 强势候选 (Top5) ---")
             for _, r in cands.head(5).iterrows():
                 lines.append(f"  {r['code']} 分={r['score']} 风险={r.get('risk_level')}")
+        for key in ("strong_line", "turn_line"):
+            val = report.get(key)
+            if val:
+                lines.append(str(val))
         return "\n".join(lines)
 
 

@@ -69,8 +69,14 @@ def rank_sectors(
     index_hist: pd.DataFrame,
     windows: Sequence[int] = (3, 5, 10, 20),
     sort_window: int = 5,
+    with_scores: bool = False,
 ) -> pd.DataFrame:
-    """批量计算板块指标并按 RS 排序（逆势/强势在前）。"""
+    """批量计算板块指标并按强弱排序。
+
+    with_scores=False（默认）：按 `rs_5d` 单一排序，行为与旧版一致。
+    with_scores=True：追加 `sec_strength_score`（多因子分位加权，见 `strength_scores`）
+    并按它排序；分数全缺失时自动退回按 `rs_5d` 排序。
+    """
     rows: List[Dict[str, object]] = []
     for name, hist in sector_hists.items():
         m = compute_sector_metrics(hist, index_hist, windows=windows, name=name)
@@ -79,10 +85,15 @@ def rank_sectors(
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
+    if with_scores and not df.empty:
+        df = strength_scores(df)
+        if df["sec_strength_score"].notna().any():
+            return df.sort_values("sec_strength_score", ascending=False).reset_index(drop=True)
     sort_col = f"rs_{sort_window}d"
     if sort_col in df.columns:
         df = df.sort_values(sort_col, ascending=False).reset_index(drop=True)
     return df
+
 
 
 def is_counter_trend(metrics: Dict[str, object], window: int = 5) -> bool:
@@ -152,4 +163,65 @@ def cross_section_rank(values: pd.Series) -> pd.Series:
     if s.empty:
         return pd.Series(dtype=float)
     return s.rank(pct=True)
+
+
+# ---------------------------------------------------------------------------
+# 板块综合强度分（I4/I5 → 1.2.2 表里的 `sec_strength_score`）
+#   此前 `rank_sectors` 只按 `rs_5d` 单一排序，没有"多因子排名加权"，
+#   本函数把可得的 4 个口径做**横截面分位加权**（缺失项自动剔除并归一）。
+#   权重默认 0.40 / 0.30 / 0.20 / 0.10（[可调参数]，config: sector_score.weights）
+# ---------------------------------------------------------------------------
+DEFAULT_SCORE_WEIGHTS: Dict[str, float] = {
+    "rs_5d": 0.40,             # 相对强度（差值法）
+    "pct_chg_5d": 0.30,        # 区间涨幅
+    "volume_change_5d": 0.20,  # 量能环比（放量）
+    "max_drawdown_20d": 0.10,  # 20 日最大回撤（越接近 0 越好）
+}
+
+
+def strength_scores(df: pd.DataFrame,
+                    weights: Optional[Mapping[str, float]] = None) -> pd.DataFrame:
+    """给板块截面表追加 `sec_strength_score`（0~1）。缺列自动剔除并重新归一。"""
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df.copy()
+    w = dict(weights or DEFAULT_SCORE_WEIGHTS)
+    out = df.copy()
+    parts: Dict[str, pd.Series] = {}
+    for col, weight in w.items():
+        if col not in out.columns or float(weight) <= 0:
+            continue
+        s = pd.to_numeric(out[col], errors="coerce")
+        if col == "max_drawdown_20d":      # 回撤是负数：取相反数后"越大越好"
+            s = -s
+        parts[col] = s.rank(pct=True) * float(weight)
+    if not parts:
+        out["sec_strength_score"] = float("nan")
+        return out
+    wsum = sum(float(w[c]) for c in parts)
+    total = sum(parts.values())
+    out["sec_strength_score"] = (total / wsum).round(4)
+    return out
+
+
+def counter_scores(df: pd.DataFrame, bench_ret_5d: Optional[float] = None,
+                   config: Optional[Mapping[str, Any]] = None) -> pd.DataFrame:
+    """逆势分 `sec_counter_score`（0~1）：**只在基准 5 日为负时有效**，否则 NaN。
+
+    口径（第 5 章）：大盘下跌区间里"它涨 + 相对强度高"= 抱团最强。
+    基准不为负时无法定义"逆势"，返回 NaN 而不是 0（0 会被误读成"最差"）。
+    """
+    if df is None or df.empty:
+        return pd.DataFrame() if df is None else df.copy()
+    out = df.copy()
+    if bench_ret_5d is None or pd.isna(bench_ret_5d) or float(bench_ret_5d) >= 0:
+        out["sec_counter_score"] = float("nan")
+        return out
+    cfg = dict(((config or {}) or {}).get("sector_score") or {})
+    w_rs = float(cfg.get("counter_w_rs", 0.6))
+    w_pct = float(cfg.get("counter_w_pct", 0.4))
+    rs = pd.to_numeric(out.get("rs_5d"), errors="coerce").rank(pct=True)
+    pct = pd.to_numeric(out.get("pct_chg_5d"), errors="coerce").rank(pct=True)
+    out["sec_counter_score"] = (rs * w_rs + pct * w_pct).round(4)
+    return out
+
 

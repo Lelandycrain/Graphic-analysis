@@ -291,6 +291,12 @@ py tests/test_tail_risk.py               # F9 排雷（次新/异动/停牌/破�
 py tests/test_data_audit.py              # F10 数据审计（脏数据/前视扫描/离散度/显著性）
 py tests/test_ths_index.py               # 同花顺指数下载（v6→v2 回退 + 逐年校验）
 py tests/test_ths_stock.py               # 同花顺个股补数（JSONP 解析 + 覆盖判定）
+py tests/test_strong_score.py            # 13.2 强势股 11 因子评分（缺失项归一 / 分级 / 突破关键位）
+py tests/test_vol_pullback.py            # G4 缩量回踩不破（量比<0.8 + 触及 MA5 + 收盘不破）
+py tests/test_turn_signals.py            # 7.7 情绪拐点（emo_bottom_signal / emo_top_signal）
+py tests/test_sector_scores.py           # sec_strength_score / sec_counter_score（横截面分位加权）
+py tests/test_risk_events.py             # 12.1 四事件排雷（解禁/减持/质押/商誉比例 + 闸门）
+py tests/test_accounts.py                # 1.6.4 三账户隔离（跨账户调拨默认拒绝）
 ```
 
 ## 风险提示

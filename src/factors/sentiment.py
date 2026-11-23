@@ -329,6 +329,116 @@ def stage_performance(
     return out
 
 
+# ---------------------------------------------------------------------------
+# 7.7 情绪拐点信号（领先 1~2 个交易日）：`emo_bottom_signal` / `emo_top_signal`
+#   冰点反转：涨停家数连续 N 日 < 阈值 → 今日回升 → 炸板率回落
+#   高潮见顶：最高连板 ≥ 阈值 → 炸板率 > 阈值 → 晋级率回落
+#   阈值全部在 config.yaml: sentiment.turning_point（[需回测校准]）
+#   ⚠️ 只是"加/减仓的催化剂"，不能单独作为开仓依据（见 9.3 G1~G7）
+# ---------------------------------------------------------------------------
+def turn_signals(sentiment_df: pd.DataFrame,
+                 config: Optional[Dict] = None) -> pd.DataFrame:
+    """逐日拐点信号。返回列：emo_bottom_signal / emo_top_signal（bool）。
+
+    需要列：`zt_count`、`zhaban_rate`、`max_board`、`prev_zt_lianban_rate`；
+    缺列时对应信号一律 False（不会误报）。
+    """
+    if sentiment_df is None or sentiment_df.empty:
+        return pd.DataFrame()
+    cfg = dict(((config or CONFIG)["sentiment"] or {}).get("turning_point") or {})
+    zt_max = float(cfg.get("zt_bottom_max", 20))
+    streak = int(cfg.get("zt_streak", 3))
+    board_top = float(cfg.get("board_top", 7))
+    zr_top = float(cfg.get("zhaban_top", 0.35))
+
+    df = sentiment_df.copy()
+    if "date" in df.columns:
+        df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        df = df.sort_values("date")
+    df = df.reset_index(drop=True)
+
+    def _num(col: str) -> Optional[pd.Series]:
+        if col not in df.columns:
+            return None
+        return pd.to_numeric(df[col], errors="coerce")
+
+    zt, zr, mb, lbr = _num("zt_count"), _num("zhaban_rate"), _num("max_board"), _num("prev_zt_lianban_rate")
+
+    bottom = pd.Series(False, index=df.index)
+    if zt is not None and zr is not None:
+        cold = zt.rolling(int(max(1, streak)), min_periods=int(max(1, streak))).max() < zt_max
+        bottom = (cold & (zt > zt.shift(1)) & (zr < zr.shift(1))).fillna(False)
+
+    top = pd.Series(False, index=df.index)
+    if mb is not None and zr is not None:
+        hot = mb >= board_top
+        zr_rise = zr > zr_top
+        if lbr is not None:
+            fade = lbr < lbr.shift(1)
+        else:                      # 无晋级率数据：退化为"两条件"
+            fade = pd.Series(True, index=df.index)
+        top = (hot & zr_rise & fade).fillna(False)
+
+    out = df.copy()
+    out["emo_bottom_signal"] = bottom.astype(bool)
+    out["emo_top_signal"] = top.astype(bool)
+    return out
+
+
+def turn_signal(metrics: Dict[str, Any],
+                prev: Optional[Dict[str, Any]] = None,
+                prev2: Optional[Dict[str, Any]] = None,
+                config: Optional[Dict] = None) -> Dict[str, Any]:
+    """单日（实盘/日报）版：给当日与前一/两日的情绪指标，返回两个布尔信号。
+
+    `prev` / `prev2` 缺省时，只用"当日自身"判断（见底/见顶仍会给出，但更保守：
+    缺少连续 N 日证据时 bottom 一律 False）。
+    """
+    cfg = dict(((config or CONFIG)["sentiment"] or {}).get("turning_point") or {})
+    zt_max = float(cfg.get("zt_bottom_max", 20))
+    board_top = float(cfg.get("board_top", 7))
+    zr_top = float(cfg.get("zhaban_top", 0.35))
+
+    def num(d: Optional[Dict[str, Any]], k: str) -> Optional[float]:
+        if not d:
+            return None
+        v = d.get(k)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return None
+        return None if pd.isna(v) else v
+
+    zt0, zr0, mb0, lb0 = (num(metrics, "zt_count"), num(metrics, "zhaban_rate"),
+                          num(metrics, "max_board"), num(metrics, "prev_zt_lianban_rate"))
+    zt1, zr1 = num(prev, "zt_count"), num(prev, "zhaban_rate")
+    zt2 = num(prev2, "zt_count")
+    lb1 = num(prev, "prev_zt_lianban_rate")
+
+    bottom = bool(
+        prev is not None and prev2 is not None
+        and None not in (zt0, zt1, zt2, zr0, zr1)
+        and max(zt0, zt1, zt2) < zt_max
+        and zt0 > zt1 and zr0 < zr1
+    )
+    top = bool(
+        mb0 is not None and zr0 is not None
+        and mb0 >= board_top and zr0 > zr_top
+        and (lb1 is None or (lb0 is not None and lb0 < lb1))
+    )
+    return {"emo_bottom_signal": bottom, "emo_top_signal": top,
+            "text": ("情绪冰点反转（可上调一档试仓）" if bottom else
+                     ("情绪高潮见顶（降到下一档，不等 stage 变化）" if top else "无拐点信号"))}
+
+
+def format_turn_line(res: Dict[str, Any]) -> str:
+    if not res:
+        return "7.7: 数据缺失"
+    return (f"7.7: 见底 {res.get('emo_bottom_signal')} ｜ 见顶 {res.get('emo_top_signal')}"
+            f" ｜ {res.get('text', '')}")
+
+
+
 def get_market_sentiment(fetcher, date_str: str, config: Optional[Dict] = None) -> Dict[str, Any]:
     """抓取各池并计算情绪 + 阶段。date_str: YYYYMMDD。"""
     zt = fetcher.get_limit_up_pool(date_str)

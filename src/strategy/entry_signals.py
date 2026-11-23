@@ -89,3 +89,47 @@ def format_entry_line(kind: Optional[str]) -> str:
         return "X2: 未触发四型"
     return (f"X2: {p['kind']}（{p['text']}）｜ 最长持 {p['max_hold_days']} 日"
             f" ｜ 隔夜 {p['overnight']} ｜ 可成交 {p['tradable']}")
+
+
+# ---------------------------------------------------------------------------
+# G4 量价配合：放量突破 或 **缩量回踩不破**（后者此前只有定义、没有实现）
+#   定义（7.x / 13.1 A4 的"缩量回踩不破 5 日线、量比 < 0.8"）：
+#       量比  = 当日量 / 前 N 日均量（**用 shift(1)，不含当日**，否则自己稀释自己）
+#       回踩  = 最低价触及 MA5 附近（lo ≤ MA5 × (1 + touch_tol)）
+#       不破  = 收盘 ≥ MA5
+#   三个条件同时成立 → vol_pullback = True
+# ---------------------------------------------------------------------------
+def vol_pullback_flags(df: pd.DataFrame,
+                       config: Optional[Mapping[str, Any]] = None) -> pd.DataFrame:
+    """逐日"缩量回踩不破"标记（无未来函数）。返回列：ma5 / volume_ratio / vol_pullback。"""
+    cfg = dict(((config or CONFIG).get("entry") or {}).get("vol_pullback") or {})
+    win = int(cfg.get("ma_window", 5))
+    vol_low = float(cfg.get("vol_low", 0.8))
+    tol = float(cfg.get("touch_tol", 0.01))
+
+    d = standardize_daily(df)
+    if d.empty or len(d) < win + 5:
+        return pd.DataFrame()
+    c = pd.to_numeric(d["close"], errors="coerce")
+    lo = pd.to_numeric(d["low"], errors="coerce")
+    v = pd.to_numeric(d["volume"], errors="coerce")
+
+    ma = c.rolling(win).mean()
+    vr = v / v.shift(1).rolling(win, min_periods=max(2, win // 2)).mean().replace(0, pd.NA)
+    touch = lo <= ma * (1.0 + tol)
+    hold = c >= ma
+    flag = (vr < vol_low) & touch & hold
+
+    out = pd.DataFrame({"ma5": ma.to_numpy(), "volume_ratio": vr.to_numpy(),
+                        "vol_pullback": flag.fillna(False).to_numpy()},
+                       index=pd.DatetimeIndex(pd.to_datetime(d["date"])))
+    out["vol_pullback"] = out["vol_pullback"].astype(bool)
+    return out
+
+
+def is_vol_pullback(df: pd.DataFrame,
+                    config: Optional[Mapping[str, Any]] = None) -> bool:
+    """最新一日是否构成"缩量回踩不破"（G4 的第二个判定分支）。"""
+    fl = vol_pullback_flags(df, config)
+    return bool((not fl.empty) and bool(fl["vol_pullback"].iloc[-1]))
+

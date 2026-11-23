@@ -80,6 +80,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "st_abnormal_3d": 0.15,
         # 次日跌停风险分（doc 12.3.4）
         "limit_down_score": {"warn_10d": 0.85, "warn_30d": 0.85, "block": 0.60, "reduce": 0.40},
+        # 四事件排雷（doc 12.1；减持/质押沿用 governance.*，此处只定义解禁与商誉）
+        "events": {"unlock_30d": 0.10, "goodwill": 0.30},
     },
     "pattern": {
         "volume_window": 5,
@@ -307,6 +309,9 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "retreat_max": 45,
             "retreat_drop": -10,
         },
+        # 情绪拐点信号（doc 7.7）
+        "turning_point": {"zt_bottom_max": 20, "zt_streak": 3,
+                          "board_top": 7, "zhaban_top": 0.35},
     },
     "selection": {
         "min_pct_chg_5d": 0.10,
@@ -338,6 +343,37 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "divergence": 0.40,
             "retreat": 0.00,
         },
+    },
+    # 强势股 11 因子评分（doc 13.2；缺失项自动剔除并归一）
+    "strong_score": {
+        "open_threshold": 60,
+        # raw=原分（越高越强）/ reverse=反向分（100−原分）；实测三期 IC 均为负 → 默认 reverse
+        "direction": "reverse",
+        "weights": {"A1": 0.15, "A2": 0.15, "A3": 0.10, "A4": 0.15, "A5": 0.10,
+                    "A6": 0.10, "A7": 0.05, "A8": 0.05, "A9": 0.05, "A10": 0.05, "A11": 0.05},
+        "vol_high": 1.2,
+        "pct_5d_cap": 0.20,
+        "seal_ratio_cap": 0.02,
+        "turnover_band": [0.05, 0.20],
+        "popularity_rank_max": 100,
+        "grade": {"S": 80, "A": 60, "B": 40},
+        "theme_purity": {"industry": 1.0, "industry_chain": 1.0, "concept_tech": 0.8,
+                         "concept_policy": 0.6, "concept_science": 0.25,
+                         "name_meme": 0.0, "unknown": 0.5},
+    },
+    # 板块综合强度分（sec_strength_score / sec_counter_score）
+    "sector_score": {
+        "weights": {"rs_5d": 0.40, "pct_chg_5d": 0.30,
+                    "volume_change_5d": 0.20, "max_drawdown_20d": 0.10},
+        "counter_w_rs": 0.6,
+        "counter_w_pct": 0.4,
+    },
+    # 买点补充：缩量回踩不破（G4）
+    "entry": {"vol_pullback": {"ma_window": 5, "vol_low": 0.8, "touch_tol": 0.01}},
+    # 三账户隔离（doc 1.6.4）
+    "accounts": {
+        "split": {"core": 0.60, "swing": 0.30, "emotion": 0.10},
+        "allow_transfer": False,
     },
     "backtest": {
         "commission_rate": 0.00025,
