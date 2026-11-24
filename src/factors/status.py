@@ -185,15 +185,13 @@ def first_board_features(df: pd.DataFrame, code: str,
             from src.factors.risk_filter import (
                 abnormal_3d_threshold,
                 abnormal_counts,
-                compute_daily_deviation,
+                compute_window_deviation,
             )
 
             for w in (10, 30):
-                r = compute_daily_deviation(df, index_df, w)
+                r = compute_window_deviation(df, index_df, w)      # 默认 interval（交易所口径）
                 out[f"dev{w}"] = None if r is None else r["deviation"]
-            abn = abnormal_counts(df, index_df,
-                                  threshold=abnormal_3d_threshold(code),
-                                  method="daily")
+            abn = abnormal_counts(df, index_df, threshold=abnormal_3d_threshold(code))
             if abn is not None:
                 out["abn_up_10d"] = abn["up_count"]
                 out["abn_down_10d"] = abn["down_count"]

@@ -197,7 +197,7 @@ from src.factors.risk_filter import (  # noqa: E402
     SEVERE_30D,
     abnormal_3d_threshold,
     abnormal_counts,
-    compute_daily_deviation,
+    compute_window_deviation,
 )
 
 from src.utils import get_benchmark_index  # noqa: E402,E501
@@ -217,12 +217,12 @@ def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
             "close": float(px), "volume": None, "amount": None, "turnover": None,
             "pct_chg": float(pct) if isinstance(pct, (int, float)) else None}])],
             ignore_index=True)
-    r10 = compute_daily_deviation(dd, idx_df, 10)
-    r30 = compute_daily_deviation(dd, idx_df, 30)
+    r10 = compute_window_deviation(dd, idx_df, 10)
+    r30 = compute_window_deviation(dd, idx_df, 30)
     if r10 is None or r30 is None:
         return None, bcode
     ratio = max(r10["deviation"] / SEVERE_10D, r30["deviation"] / SEVERE_30D)
-    abn = abnormal_counts(dd, idx_df, threshold=abnormal_3d_threshold(code), method="daily")
+    abn = abnormal_counts(dd, idx_df, threshold=abnormal_3d_threshold(code))
     return {"code": code, "bench": bcode, "dev10": r10["deviation"],
             "dev30": r30["deviation"], "dev_ratio": ratio,
             "abn_up_10d": None if abn is None else abn["up_count"],
@@ -379,7 +379,7 @@ if _all_dev:
     red = sum(1 for _, v, _z in _all_dev
               if (v.get("dev_ratio") or 0) >= 1.0 or (v.get("block_open") and not v.get("abn_severe")))
     abn_n = sum(1 for _, v, _z in _all_dev if v.get("abn_severe"))
-    L.append("  **偏离红线（10/30 日累计·板块综指·逐日累加；严格基准，缺失即 N/A）**：")
+    L.append("  **偏离红线（10/30 日·区间涨跌幅相减·含复利；严格基准，缺失即 N/A）**：")
     L.append("     可算 %d 只（今日涨停 %d + 近期涨停但今日未涨停 %d）→ ≥80%% 的 **%d 只**（禁隔夜）、"
              "≥100%% 的 **%d 只**（X7 禁开仓）、**10 日内 3 次同向异常波动的 %d 只**（严重异动·重点监控）"
              % (len(_all_dev), sum(1 for _, _, z in _all_dev if z),

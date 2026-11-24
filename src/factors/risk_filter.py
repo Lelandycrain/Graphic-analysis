@@ -1,9 +1,12 @@
 """排雷因子：ST、严重异常波动（涨跌幅偏离值）、解禁、减持。
 
 偏离值口径（doc 12.3.1，[硬约束]）:
-    dev_daily = 个股当日涨跌幅 − 基准指数当日涨跌幅
-    dev_Nd    = Σ dev_daily（最近 N 个交易日）        <- 默认 daily 方法（交易所口径）
-    兼容旧近似: interval 方法用"区间涨跌幅相减"，复权/停牌会失真，仅作对照
+    **交易所口径 = 区间涨跌幅相减（含复利）**：
+        dev_Nd = (个股期末收盘 / 个股期初收盘 − 1) − (指数期末收盘 / 指数期初收盘 − 1)
+    期初 = 窗口前一个交易日收盘（除权已由复权价处理）
+    对照口径 daily：Σ(个股日涨幅 − 指数日涨幅) —— **会漏掉复利，系统性低估**
+    （实测 002148 2026-11-24：区间 +100.09% vs 累加 +77.55%，差 22.5pct，
+      用 daily 会漏判严重异动）
 
 基准指数（该板块 A 股综合指数，固定写死，见 config.DEVIATION_BENCHMARK）:
     沪市主板 000002 / 深市主板 399107 / 创业板 399102 / 科创板 000688 / 北交所 899050
@@ -222,12 +225,14 @@ def abnormal_counts(
     """
     lb = int(lookback if lookback is not None else SEVERE_ABNORMAL.get("lookback", 10))
     tm = int(times if times is not None else SEVERE_ABNORMAL.get("times", 3))
-    if str(method or DEVIATION_METHOD).lower() == "interval":
-        return None
     df = _aligned_returns(stock_daily, index_daily)
-    if df is None or len(df) < 3:
+    if df is None or len(df) < 4:
         return None
-    dev3 = df["dev_daily"].rolling(3).sum()
+    if str(method or DEVIATION_METHOD).lower() == "interval":
+        # 区间口径：3 个交易日跨度 = close[t]/close[t-3] − 1
+        dev3 = df["close_stk"].pct_change(3) - df["close_idx"].pct_change(3)
+    else:
+        dev3 = df["dev_daily"].rolling(3).sum()
     tail = df.assign(dev3=dev3).dropna(subset=["dev3"]).tail(lb)
     if tail.empty:
         return None

@@ -48,16 +48,16 @@ def _jump(n=20, k=10, rate=0.10, sign=1.0):
 def test_daily_sum_vs_interval():
     stock = _bars(10.0 * np.cumprod(np.full(20, 1.10)))
     index = _flat_index(40)
-    daily = compute_daily_deviation(stock, index, 10)
+    daily = compute_window_deviation(stock, index, 10, method="daily")
     interval = compute_window_deviation(stock, index, 10, method="interval")
     assert daily is not None and interval is not None
-    # 10 天每日 +10%：逐日累加 = 100%，区间法 = 1.1^10 - 1 ≈ 159.4%
-    assert abs(daily["deviation"] - 1.0) < 1e-9
+    # 10 天每日 +10%：区间法 = 1.1^10 - 1 ≈ 159.4%（交易所口径）；逐日累加 = 100%（低估复利）
     assert abs(interval["deviation"] - (1.1 ** 10 - 1)) < 1e-9
+    assert abs(daily["deviation"] - 1.0) < 1e-9
     assert interval["deviation"] - daily["deviation"] > 0.5
-    # 默认口径必须是逐日累加
-    assert compute_window_deviation(stock, index, 10)["method"] == "daily"
-    assert daily["days"] == 10
+    # 默认口径必须是区间法（交易所公告口径，doc 12.3.1）
+    assert compute_window_deviation(stock, index, 10)["method"] == "interval"
+    assert interval["days"] == 10
 
 
 def test_interval_contract_kept():
@@ -83,8 +83,8 @@ def test_three_day_info_does_not_block():
     stock = _bars(closes)
     index = _flat_index(40)
     r = check_severe_deviation("600000", stock, index)
-    assert r["method"] == "daily"
-    assert abs(r["dev3"] - 0.24) < 1e-9
+    assert r["method"] == "interval"
+    assert abs(r["dev3"] - (1.08 ** 3 - 1)) < 1e-9      # 区间口径 25.97%
     assert r["info_abnormal_3d"] is True
     assert r["block_open"] is False
     assert r["level"] in ("normal", "watch")
@@ -96,30 +96,42 @@ def test_three_day_info_does_not_block():
 
 def test_warning_levels_and_severe():
     index = _flat_index(40)
-    # 创业板（3 日异动阈值 30%）：10 天 +7% -> dev10 = 70% -> YELLOW，且无 3 次同向异动
-    y = check_severe_deviation("300750", _jump(k=10, rate=0.07), index)
+    # 创业板（3 日异动阈值 30%）：10 天 +6% -> 区间偏离 79.1% -> YELLOW，且无 3 次同向异动
+    y = check_severe_deviation("300750", _jump(k=10, rate=0.06), index)
     assert y["deviation_level"] == "YELLOW"
     assert y["abn_up_count_10d"] == 0
     assert y["level"] == "watch" and y["block_open"] is False
-    # 10 天 +8.5% -> 85% -> ORANGE：禁止开仓
-    o = check_severe_deviation("300750", _jump(k=10, rate=0.085), index)
+    # 10 天 +6.5% -> 区间偏离 87.7% -> ORANGE：禁止开仓
+    o = check_severe_deviation("300750", _jump(k=10, rate=0.065), index)
     assert o["deviation_level"] == "ORANGE"
     assert o["level"] == "warning" and o["block_open"] is True
-    # 主板 10 天 +10% -> dev10 = 100% -> 触发严重异动（累计偏离这条线）
+    # 主板 10 天 +10% -> 区间偏离 159.4% -> 触发严重异动（累计偏离这条线）
     s = check_severe_deviation("600000", _jump(k=10), index)
     assert s["level"] == "severe" and s["triggered"] is True and s["block_open"] is True
 
 
+def test_interval_trigger_without_daily_trigger():
+    """北纬科技型：个股 +91%、指数 −9% → 区间偏离 +100.09%（触发），逐日累加仅 +77.55%（漏判）。"""
+    # 10 天：个股每日 +6.7%（1.067^10 ≈ +91%），指数每日 −0.94%（0.9906^10 ≈ −9%）
+    stock = _jump(k=10, rate=0.067)
+    index = _bars(3000.0 * np.cumprod(np.full(20, 1 - 0.0094)))
+    iv = compute_window_deviation(stock, index, 10, method="interval")
+    dv = compute_window_deviation(stock, index, 10, method="daily")
+    assert iv["deviation"] >= 1.0
+    assert dv["deviation"] < 1.0
+    assert check_severe_deviation("600000", stock, index)["triggered"] is True
+
+
 def test_main_board_yellow_but_three_abnormals_is_severe():
-    """主板 +10%×7：dev10 = 70%（YELLOW 区），但 10 日内已 5 次同向异动 → 升级严重异动（v6.18）。"""
-    r = check_severe_deviation("600000", _jump(k=7), _flat_index(40))
+    """主板 +7.5%×7：区间偏离 65.9%（YELLOW 区），且 10 日内已多次同向异动 → 升级严重异动（v6.18）。"""
+    r = check_severe_deviation("600000", _jump(k=7, rate=0.075), _flat_index(40))
     assert r["deviation_level"] == "YELLOW"
     assert r["abn_up_count_10d"] >= 3 and r["abn_severe"] is True
     assert r["level"] == "severe" and r["block_open"] is True
 
 
 def test_downside_severe():
-    r = check_severe_deviation("600000", _jump(k=10, rate=0.06, sign=-1.0), _flat_index(40))
+    r = check_severe_deviation("600000", _jump(k=10, rate=0.07, sign=-1.0), _flat_index(40))
     assert r["dev10"] <= -0.50
     assert r["triggered"] is True and r["level"] == "severe"
     assert any("严重异常下跌" in x for x in r["reasons"])

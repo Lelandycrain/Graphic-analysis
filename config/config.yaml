@@ -52,8 +52,9 @@ risk:
     red: 0.90
     orange: 0.80
     yellow: 0.65
-  # 偏离值口径：daily = 逐日差值累加（交易所口径，推荐）；interval = 区间相减（旧近似）
-  deviation_method: daily
+  # 偏离值口径：interval = 区间涨跌幅相减（**交易所公告口径**，含复利，默认）；
+  #             daily   = 逐日差值累加（会低估复利，仅作研究对照，不适合合规判断）
+  deviation_method: interval
   # 下跌方向同样构成严重异动（+100%/-50%、+200%/-70%）
   severe_drop_10d: -0.50
   severe_drop_30d: -0.70

@@ -64,8 +64,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "warning_ratio": 0.80,
         # 预警区四级（doc 12.3.3）：达到阈值的比例
         "warning_levels": {"red": 0.90, "orange": 0.80, "yellow": 0.65},
-        # 偏离值计算方法：daily=逐日差值累加（交易所口径，推荐）/ interval=区间相减（旧近似）
-        "deviation_method": "daily",
+        # 偏离值计算方法：interval=区间涨跌幅相减（交易所公告口径，默认）/ daily=逐日差值累加（研究对照，低估复利）
+        "deviation_method": "interval",
         # 下跌方向同样构成严重异动（doc 12.2：+100%/-50%、+200%/-70%）
         "severe_drop_10d": -0.50,
         "severe_drop_30d": -0.70,
