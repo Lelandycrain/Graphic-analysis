@@ -135,20 +135,34 @@ def _interval_deviation(
     index_daily: pd.DataFrame,
     window: int,
 ) -> Optional[Dict[str, Any]]:
-    """区间涨跌幅相减（旧近似口径，仅作对照，勿用于合规判断）。"""
+    """区间涨跌幅相减（**交易所公告口径**，doc 12.3.1）。
+
+    窗口按**市场交易日**推进（以基准指数日历为准）：
+    个股停牌日按停牌前收盘价前向填充（停牌期间涨跌幅视为 0），
+    与交易所"停牌不改变偏离值"的处理一致。
+    """
     s = standardize_daily(stock_daily)
     idx = standardize_index_daily(index_daily)
-    if s.empty or idx.empty or len(s) < window + 1:
+    if s.empty or idx.empty:
         return None
-    end_dt = s["date"].iloc[-1]
-    start_dt = s["date"].iloc[-window - 1]
-    stock_ret = float(s["close"].iloc[-1] / s["close"].iloc[-window - 1] - 1.0)
-    indexed = idx.set_index("date").sort_index()
-    i_end = _close_on_or_before(indexed, end_dt)
-    i_start = _close_on_or_before(indexed, start_dt)
-    if not i_end or not i_start:
+    ci = idx.set_index("date").sort_index()["close"]
+    cs = s.set_index("date").sort_index()["close"]
+    # 窗口终点 = 个股与指数共同的最后一天（数据滞后时**不**用旧价外推，交给调用方标注）
+    end_dt = min(cs.index.max(), ci.index.max())
+    cal_idx = ci.index[ci.index <= end_dt]
+    if cs.index.max() < end_dt:
+        cal_idx = cal_idx[cal_idx <= cs.index.max()]
+    # 以指数日历为刻度；个股停牌日按前值填充（停牌期间涨跌幅视为 0）
+    cs = cs.reindex(cs.index.union(cal_idx)).ffill().reindex(cal_idx)
+    cal = pd.DataFrame({"ci": ci.reindex(cal_idx), "cs": cs}).dropna(subset=["ci", "cs"])
+    if len(cal) < window + 1:
         return None
-    index_ret = float(i_end / i_start - 1.0)
+    b = len(cal) - window - 1
+    start_dt, end_dt = cal.index[b], cal.index[-1]
+    if pd.isna(cal["cs"].iloc[b]) or pd.isna(cal["cs"].iloc[-1]):
+        return None
+    stock_ret = float(cal["cs"].iloc[-1] / cal["cs"].iloc[b] - 1.0)
+    index_ret = float(cal["ci"].iloc[-1] / cal["ci"].iloc[b] - 1.0)
     return {
         "window": window,
         "method": "interval",
@@ -170,8 +184,8 @@ def compute_window_deviation(
     """计算个股相对基准指数 window 个交易日的涨跌幅偏离值。
 
     method:
-        "daily"    -> 逐日差值累加（默认，交易所口径）
-        "interval" -> 区间涨跌幅相减（旧近似，仅作对照）
+        "interval" -> 区间涨跌幅相减（**默认，交易所公告口径**，含复利；停牌日按前收盘填充）
+        "daily"    -> 逐日差值累加（研究对照，低估复利，勿用于合规判断）
     """
     m = (method or DEVIATION_METHOD).lower()
     if m == "interval":

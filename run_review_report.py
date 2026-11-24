@@ -371,7 +371,9 @@ for c in _watch_codes:
     _px, _pct = _snap.get(c, (None, None))
     _v, _b = _dev_of(c, d, _px, _pct)
     if _v:
-        _watch.append(dict(_v, name=_prev_names.get(c) or c, pct=_pct, in_zt=False))
+        _last = pd.to_datetime(d["date"], errors="coerce").max()
+        _watch.append(dict(_v, name=_prev_names.get(c) or c, pct=_pct, in_zt=False,
+                           bar_last=_last))
 _all_dev = [(c, v, True) for c, v in info.items() if v.get("dev_ratio") is not None]
 _all_dev += [(v["code"], v, False) for v in _watch]
 if _all_dev:
@@ -386,6 +388,14 @@ if _all_dev:
                 sum(1 for _, _, z in _all_dev if not z), hot, red, abn_n))
     _top = sorted(_all_dev, key=lambda kv: (-int(bool(kv[1].get("abn_severe"))),
                                             -kv[1]["dev_ratio"]))[:5]
+    _stale = [(_c, _v) for _c, _v, _z in _all_dev
+              if getattr(_v.get("bar_last"), "date", None) is not None
+              and str(_v["bar_last"].date()) < DATE_CN]
+    if _stale:
+        L.append("     ⚠️ 日线未到 %s（下列偏离值为前一交易日口径，不是当日）：%s"
+                 % (DATE_CN, "、".join("%s %s(%s)" % (_c, _v.get("name") or "",
+                                                      _v["bar_last"].date())
+                                       for _c, _v in _stale)))
     for c, v, z in _top:
         abn = v.get("abn_up_10d")
         abn_s = ("｜10日内 %d 次同向异动★严重异动/重点监控" % abn) if v.get("abn_severe") else (

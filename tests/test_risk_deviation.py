@@ -110,6 +110,22 @@ def test_warning_levels_and_severe():
     assert s["level"] == "severe" and s["triggered"] is True and s["block_open"] is True
 
 
+def test_interval_handles_suspension_on_market_calendar():
+    """停牌日按停牌前收盘填充、窗口按市场交易日（交易所处理，doc 12.3.1）。"""
+    idx = _flat_index(40)                       # 40 个交易日，指数恒 3000
+    dates = idx["date"].tolist()
+    closes = [10.0] * 29 + [20.0] * 11          # 第 30 个交易日起翻倍
+    d = pd.DataFrame({"date": dates, "close": closes}).drop(index=[34, 35, 36])
+    r = compute_window_deviation(d, idx, 10, method="interval")
+    assert r is not None and r["days"] == 10
+    # 市场交易日口径：基期 = 倒数第 11 个交易日（已是 20 元）→ 个股 0%
+    assert abs(r["stock_ret"]) < 1e-9
+    assert abs(r["deviation"]) < 1e-9
+    # 若按"个股自身交易日"对齐（旧逻辑），基期会落到 10 元 → 会算成 +100%（口径错误）
+    daily_aligned = compute_window_deviation(d, idx, 10, method="daily")
+    assert daily_aligned is None or abs(daily_aligned["deviation"]) > 0.5
+
+
 def test_interval_trigger_without_daily_trigger():
     """北纬科技型：个股 +91%、指数 −9% → 区间偏离 +100.09%（触发），逐日累加仅 +77.55%（漏判）。"""
     # 10 天：个股每日 +6.7%（1.067^10 ≈ +91%），指数每日 −0.94%（0.9906^10 ≈ −9%）
