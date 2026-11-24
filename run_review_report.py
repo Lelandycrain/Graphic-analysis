@@ -200,7 +200,7 @@ from src.factors.risk_filter import (  # noqa: E402
     compute_window_deviation,
 )
 
-from src.utils import get_benchmark_index  # noqa: E402,E501
+from src.utils import get_benchmark_index, get_board  # noqa: E402,E501
 
 
 def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
@@ -222,7 +222,8 @@ def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
     if r10 is None or r30 is None:
         return None, bcode
     ratio = max(r10["deviation"] / SEVERE_10D, r30["deviation"] / SEVERE_30D)
-    abn = abnormal_counts(dd, idx_df, threshold=abnormal_3d_threshold(code))
+    abn = abnormal_counts(dd, idx_df, threshold=abnormal_3d_threshold(code),
+                          board=get_board(code))
     return {"code": code, "bench": bcode, "dev10": r10["deviation"],
             "dev30": r30["deviation"], "dev_ratio": ratio,
             "abn_up_10d": None if abn is None else abn["up_count"],

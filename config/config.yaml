@@ -66,10 +66,17 @@ risk:
     star: 0.30
     bse: 0.40
   st_abnormal_3d: 0.15          # ST 股 3 日异动阈值更低
-  # 严重异常波动的第 3 条触发线（doc 12.2）：连续 lookback 个交易日内出现 times 次同向异常波动
+  # 严重异常波动的第 3 条触发线（doc 12.2；原文见 docs/官方依据/原文/）
+  #   沪/深主板 4 次（上交所 5.4.3(一)、深交所 5.4.4(一)）；创业板/科创板 3 次；
+  #   北交所 3 次为**推断值（未取得原文）**，取得后立即替换
   severe_abnormal:
     lookback: 10
-    times: 3
+    times:
+      sh_main: 4
+      sz_main: 4
+      chinext: 3
+      star: 3
+      bse: 3
   # 次日跌停风险分（doc 12.3.4）
   limit_down_score:
     warn_10d: 0.85

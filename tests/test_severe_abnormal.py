@@ -40,8 +40,9 @@ def test_three_same_direction_abnormals_without_100pct():
     """+8% × 6 日：10 日累计约 +60%（< 100%），但 3 日偏离 ≈ +26% 出现多次 → 严重异动。"""
     stock = _bars("002148", [0.0] * 6 + [0.08] * 6)
     idx = _flat_index(len(stock))
-    abn = abnormal_counts(stock, idx, threshold=0.20)
+    abn = abnormal_counts(stock, idx, threshold=0.20, board="sz_main")
     assert abn is not None
+    assert abn["times"] == 4                       # 深主板：10 日内 4 次
     assert abn["up_count"] >= 3 and abn["severe_up"] is True
 
     res = check_severe_deviation("002148", stock, idx, stock_name="北纬科技")
@@ -50,6 +51,19 @@ def test_three_same_direction_abnormals_without_100pct():
     assert res["triggered"] is True and res["level"] == "severe"
     assert res["block_open"] is True
     assert any("同向异常波动" in x for x in res["reasons"])
+
+
+def test_board_specific_times_main_vs_chinext():
+    """主板需 4 次、创业板/科创板 3 次（上交所 5.4.3(一)/6.11(一)、深交所 5.4.4(一)）。"""
+    d = _bars("600000", [0.0] * 6 + [0.08] * 5)      # 恰好 3 个 3 日窗口 ≥ 20%
+    idx = _flat_index(len(d))
+    a_main = abnormal_counts(d, idx, threshold=0.20, board="sh_main")
+    a_cyb = abnormal_counts(d, idx, threshold=0.20, board="chinext")
+    assert a_main["up_count"] == 3 and a_main["times"] == 4
+    assert a_main["severe_up"] is False               # 主板 3 次不够
+    assert a_cyb["times"] == 3 and a_cyb["severe_up"] is True
+    a_star = abnormal_counts(d, idx, threshold=0.30, board="star")
+    assert a_star["times"] == 3
 
 
 def test_mild_rise_is_not_severe():

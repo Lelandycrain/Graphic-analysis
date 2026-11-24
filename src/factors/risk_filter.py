@@ -45,8 +45,13 @@ SEVERE_DROP_30D = float(CONFIG["risk"].get("severe_drop_30d", -0.70))
 DEVIATION_METHOD = str(CONFIG["risk"].get("deviation_method", "daily")).lower()
 ABNORMAL_3D: Dict[str, float] = dict(CONFIG["risk"].get("abnormal_deviation_3d") or {})
 ST_ABNORMAL_3D = float(CONFIG["risk"].get("st_abnormal_3d", 0.15))
-SEVERE_ABNORMAL: Dict[str, int] = dict(
-    CONFIG["risk"].get("severe_abnormal") or {"lookback": 10, "times": 3}
+_SA = dict(CONFIG["risk"].get("severe_abnormal") or {})
+SEVERE_ABNORMAL_LOOKBACK = int(_SA.get("lookback", 10))
+# 官方原文（docs/官方依据/原文/）：
+#   沪/深主板 10 日内 4 次同向异常波动；创业板 3 次；科创板 3 次；北交所 3 次（推断）
+_BY_BOARD = {"sh_main": 4, "sz_main": 4, "chinext": 3, "star": 3, "bse": 3}
+SEVERE_ABNORMAL_TIMES: Dict[str, int] = (
+    dict(_SA["times"]) if isinstance(_SA.get("times"), dict) else dict(_BY_BOARD)
 )
 LIMIT_DOWN_CFG: Dict[str, float] = dict(
     CONFIG["risk"].get("limit_down_score") or {"warn_10d": 0.85, "warn_30d": 0.85, "block": 0.60, "reduce": 0.40}
@@ -229,16 +234,26 @@ def abnormal_counts(
     lookback: Optional[int] = None,
     times: Optional[int] = None,
     method: Optional[str] = None,
+    board: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """连续 3 日偏离 ≥ 阈值 = 一次「异常波动」；统计最近 lookback 个交易日内的同向次数。
 
-    doc 12.2 第 3 条：**连续 10 个交易日内出现 3 次同向异常波动 → 严重异动**
-    （即使 10 日累计偏离不足 +100%，也构成严重异常波动、进入重点监控）。
+    官方原文（docs/官方依据/原文/）：
+      上交所 5.4.3(一) / 深交所 5.4.4(一)：**主板** 连续 10 个交易日内 **4 次**同向异常波动
+      深交所 5.4.4(一)：**创业板** 3 次；上交所 6.11(一)：**科创板** 3 次
+      北交所：3 次（推断，原文待补）
+
+    `times` 未显式给出时按 `board` 取（config: risk.severe_abnormal.times）。
 
     返回 up_count / down_count / severe_up / severe_down / dates（触发日）。
     """
-    lb = int(lookback if lookback is not None else SEVERE_ABNORMAL.get("lookback", 10))
-    tm = int(times if times is not None else SEVERE_ABNORMAL.get("times", 3))
+    lb = int(lookback if lookback is not None else SEVERE_ABNORMAL_LOOKBACK)
+    if times is not None:
+        tm = int(times)
+    elif board:
+        tm = int(SEVERE_ABNORMAL_TIMES.get(board, 3))
+    else:
+        tm = int(SEVERE_ABNORMAL_TIMES.get("sz_main", 4))
     df = _aligned_returns(stock_daily, index_daily)
     if df is None or len(df) < 4:
         return None
@@ -339,6 +354,7 @@ def check_severe_deviation(
         "abnormal_3d_threshold": abnormal_3d_threshold(stock_code, stock_name),
         "abn_up_count_10d": None,
         "abn_down_count_10d": None,
+        "abn_times": None,
         "abn_severe": False,
         "risk_limit_down_next_day_score": 0.0,
         "reasons": [],
@@ -356,10 +372,11 @@ def check_severe_deviation(
         return result
 
     abn = abnormal_counts(stock_daily, index_daily, threshold=result["abnormal_3d_threshold"],
-                          method=method)
+                          method=method, board=board)
     if abn is not None:
         result["abn_up_count_10d"] = abn["up_count"]
         result["abn_down_count_10d"] = abn["down_count"]
+        result["abn_times"] = abn["times"]
         result["abn_severe"] = bool(abn["severe_up"] or abn["severe_down"])
 
     dev10 = result["dev10"] or 0.0

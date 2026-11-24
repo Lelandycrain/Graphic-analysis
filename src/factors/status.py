@@ -27,7 +27,7 @@ import pandas as pd
 
 from src.config import CONFIG
 from src.data.cleaner import standardize_daily
-from src.utils import get_limit_pct
+from src.utils import get_board, get_limit_pct
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +191,8 @@ def first_board_features(df: pd.DataFrame, code: str,
             for w in (10, 30):
                 r = compute_window_deviation(df, index_df, w)      # 默认 interval（交易所口径）
                 out[f"dev{w}"] = None if r is None else r["deviation"]
-            abn = abnormal_counts(df, index_df, threshold=abnormal_3d_threshold(code))
+            abn = abnormal_counts(df, index_df, threshold=abnormal_3d_threshold(code),
+                                  board=get_board(code))
             if abn is not None:
                 out["abn_up_10d"] = abn["up_count"]
                 out["abn_down_10d"] = abn["down_count"]
@@ -261,7 +262,7 @@ def first_board_grade(board: int,
     if abn_severe:
         red.append(f"10 日内 {abn_up_10d} 次同向异常波动 → 严重异动/重点监控（X7 禁开仓）")
     elif abn_up_10d is not None and abn_up_10d >= 2:
-        red.append(f"10 日内已 {abn_up_10d} 次同向异常波动（3 次即严重异动）")
+        red.append(f"10 日内已 {abn_up_10d} 次同向异常波动（达官方次数即严重异动：主板 4 次 / 创业板·科创板 3 次）")
     dev_hot = dev_hot or bool(abn_severe)
     dev_red = dev_red or bool(abn_severe)
 
