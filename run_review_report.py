@@ -22,15 +22,21 @@ from src.strategy.emotion_cycle import (
     label as cycle_label,
 )
 
-DATE = sys.argv[1] if len(sys.argv) > 1 else "20261123"
-DATE_CN = "%s-%s-%s" % (DATE[:4], DATE[4:6], DATE[6:])
-WEEKDAY_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[
-    pd.Timestamp(DATE).weekday()]
+DATE = None                             # 由数据最后一天决定（见下）；可用 argv 覆盖
+DATE_CN = ""
+WEEKDAY_CN = ""
 
 raw = json.load(open("_rv_data.json", encoding="utf-8"))
 hist, members, board = raw["hist"], raw["members"], raw["board"]
 dates = sorted(hist)
-today = dates[-1]
+today = dates[-1]                       # **以实际数据最后一天为准**（避免标题与数据错位）
+DATE = sys.argv[1] if len(sys.argv) > 1 else today
+if DATE != today:
+    print(f"[report] 注意：参数日期 {DATE} 与数据最后一天 {today} 不一致，以数据为准")
+    DATE = today
+DATE_CN = "%s-%s-%s" % (DATE[:4], DATE[4:6], DATE[6:])
+WEEKDAY_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[
+    pd.Timestamp(DATE).weekday()]
 zt = hist[today]["zt_pool"]
 try:
     aux = json.load(open("_rv_aux.json", encoding="utf-8"))
@@ -47,7 +53,7 @@ def pctile(series, value, invert=False):
     return 100.0 - p if invert else p
 
 
-def getj(url, params, timeout=8):
+def getj(url, params, timeout=4):
     try:
         return requests.get(url, params=params, headers=UA, timeout=timeout).json()
     except Exception:  # noqa: BLE001
@@ -177,24 +183,40 @@ def lim_of(code):
 
 
 info = {}
+BOARD_IDX = {"sh_main": "000002", "sz_main": "399107", "chinext": "399102",
+             "star": "000688", "bse": "000002"}
+IDX_CACHE = {}
+for _code in set(BOARD_IDX.values()):
+    _p = "data/cache/index_dev/%s.csv" % _code
+    try:
+        IDX_CACHE[_code] = pd.read_csv(_p, parse_dates=["date"])
+    except Exception:  # noqa: BLE001
+        continue
+from src.utils import get_board  # noqa: E402
+
 for x in zt:
     c = str(x.get("c")).zfill(6)
     rec = {"name": x.get("n"), "lbc": int(x.get("lbc") or 1), "fund": x.get("fund") or 0,
            "ltsz": x.get("ltsz") or 0, "fbt": x.get("fbt"), "zbc": int(x.get("zbc") or 0),
-           "hy": x.get("hybk"), "lu20": 0, "p20": None, "pos60": None, "hist_max_board": 0}
+           "hy": x.get("hybk"), "lu20": 0, "p20": None, "pos60": None, "hist_max_board": 0,
+           "dev10": None, "dev30": None, "dev_ratio": None, "dev_level": None, "block_open": False}
     d = load(c)
-    feats = first_board_features(d, c) if d is not None else {}
+    idx_df = IDX_CACHE.get(BOARD_IDX.get(get_board(c), "000002"))
+    feats = first_board_features(d, c, index_df=idx_df) if d is not None else {}
     if d is not None and "close" in d.columns:
         cl = pd.to_numeric(d["close"], errors="coerce").dropna()
         if len(cl) > 21:
             rec["p20"] = float(cl.iloc[-1] / cl.iloc[-21] - 1)   # 20 日涨幅（不依赖 features 键名）
     for k_src, k_dst in (("pos60", "pos60"), ("lu20", "lu20"),
-                         ("hist_max_board", "hist_max_board")):
+                         ("hist_max_board", "hist_max_board"),
+                         ("dev10", "dev10"), ("dev30", "dev30")):
         if k_src in feats and feats[k_src] is not None:
             rec[k_dst] = feats[k_src]
-    rec["grade"] = first_board_grade(rec["lbc"], rec["pos60"], rec["p20"],
-                                     rec["lu20"], rec["hist_max_board"],
-                                     dev10=feats.get("dev10"), dev30=feats.get("dev30"))["label"]
+    g = first_board_grade(rec["lbc"], rec["pos60"], rec["p20"],
+                          rec["lu20"], rec["hist_max_board"],
+                          dev10=rec["dev10"], dev30=rec["dev30"])
+    rec.update({"grade": g["label"], "dev_ratio": g["dev_ratio"],
+                "dev_level": g["dev_level"], "block_open": g["block_open"]})
     info[c] = rec
 
 cls = Counter(v["grade"] for v in info.values())
@@ -272,12 +294,34 @@ for c in ("000530", "002242", "002685", "002148"):
     if not v:
         L.append("     %s 不在今日涨停池" % c)
         continue
-    L.append("     %s %-6s %d板 位置%s 20日%s 20日涨停%d次 历史最高%d板 → **%s**"
+    dev = ""
+    if v.get("dev_ratio") is not None:
+        dev = "｜dev10 %s / dev30 %s（红线 %.0f%%）" % (
+            "n/a" if v.get("dev10") is None else "%+.1f%%" % (100 * v["dev10"]),
+            "n/a" if v.get("dev30") is None else "%+.1f%%" % (100 * v["dev30"]),
+            100 * v["dev_ratio"])
+    L.append("     %s %-6s %d板 位置%s 20日%s 20日涨停%d次 历史最高%d板%s → **%s**"
              % (c, v["name"], v["lbc"],
                 "n/a" if v["pos60"] is None else "%5.1f%%" % (100 * v["pos60"]),
                 "n/a" if v["p20"] is None else "%+6.1f%%" % (100 * v["p20"]),
-                v["lu20"], v["hist_max_board"], v["grade"]))
+                v["lu20"], v["hist_max_board"], dev, v["grade"]))
 L.append("     ——“高位首板/反包”不是低位首板：上方有套牢/获利盘，次日溢价与容错都更差（C5/C6 结论）")
+
+_pool = [kv for kv in info.items() if kv[1].get("dev_ratio") is not None]
+if _pool:
+    hot = sum(1 for _, v in _pool if v["dev_ratio"] >= 0.80)
+    red = sum(1 for _, v in _pool if v.get("block_open"))
+    L.append("  **偏离红线（10/30 日累计·板块综指，逐日累加）**：可算 %d 只 → ≥80%% 的 **%d 只**（禁隔夜）、"
+             "≥100%% 的 **%d 只**（X7 禁开仓）" % (len(_pool), hot, red))
+    top3 = sorted(_pool, key=lambda kv: -kv[1]["dev_ratio"])[:3]
+    L.append("     最接近红线：" + "；".join(
+        "%s %s dev10 %s / dev30 %s（%0.0f%%）"
+        % (c, v["name"],
+           "n/a" if v["dev10"] is None else "%+.0f%%" % (100 * v["dev10"]),
+           "n/a" if v["dev30"] is None else "%+.0f%%" % (100 * v["dev30"]),
+           100 * v["dev_ratio"]) for c, v in top3))
+else:
+    L.append("  **偏离红线**：N/A（缺板块基准指数历史 → 先跑 `py run_review_index.py`）")
 L.append("  C1~C4：N/A（财务/治理/估值未取）")
 
 L.append("\n## X 层（执行：何时、多重、能否成交）")

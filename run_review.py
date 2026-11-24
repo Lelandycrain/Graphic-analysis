@@ -13,6 +13,7 @@ import sys
 
 DATE = sys.argv[1] if len(sys.argv) > 1 else _dt.date.today().strftime("%Y%m%d")
 STEPS = [("抓取涨停/炸板池 + 概念成分", ["run_review_fetch.py", DATE]),
+         ("取板块基准指数（偏离值判据用）", ["run_review_index.py"]),
          ("补个股日线（腾讯前复权，可断点续传）", ["run_review_bars.py"]),
          ("按 M/I/C/X 出报告", ["run_review_report.py"])]
 
