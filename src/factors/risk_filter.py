@@ -186,6 +186,10 @@ def _interval_deviation(
         "days": window,
         "start": start_dt,
         "end": end_dt,
+        "stock_base": float(cal["cs"].iloc[b]),
+        "stock_end": float(cal["cs"].iloc[-1]),
+        "index_base": float(cal["ci"].iloc[b]),
+        "index_end": float(cal["ci"].iloc[-1]),
         "stock_ret": stock_ret,
         "index_ret": index_ret,
         "deviation": stock_ret - index_ret,
@@ -319,6 +323,88 @@ def turnover_abnormal(
     return {"window": window, "prior": prior, "ratio": r, "cum": csum,
             "ratio_threshold": r_th, "cum_threshold": c_th,
             "triggered": bool(r >= r_th and csum >= c_th)}
+
+
+def data_completeness(
+    stock_daily: pd.DataFrame,
+    index_daily: pd.DataFrame,
+    end_date: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """计算前的数据完整性校验（**先补全再计算**）。
+
+    返回 {ok, stock_last, index_last, end_date, missing}：
+      · `end_date` 缺省 = 指数最后一天（市场交易日）
+      · 个股最后一天 < end_date → ok=False（**不允许**用滞后数据算偏离）
+      · 个股缺失的交易日数量给出（停牌 vs 数据缺口由调用方判断）
+    """
+    s = standardize_daily(stock_daily)
+    idx = standardize_index_daily(index_daily)
+    if s.empty or idx.empty:
+        return {"ok": False, "stock_last": None, "index_last": None,
+                "end_date": None, "missing_days": None,
+                "reason": "个股或指数无数据"}
+    s_last = pd.Timestamp(s["date"].max())
+    i_last = pd.Timestamp(idx["date"].max())
+    end = pd.Timestamp(end_date) if end_date is not None else i_last
+    ok = bool(s_last >= end and i_last >= end)
+    miss = None
+    if ok:
+        seg = idx[(idx["date"] > s_last)]
+        miss = int(len(seg))
+    reason = ""
+    if not ok:
+        reason = (f"个股日线止于 {s_last.date()}、指数止于 {i_last.date()}，"
+                  f"未覆盖 {end.date()} → 不计算（先补齐数据）")
+    return {"ok": ok, "stock_last": s_last, "index_last": i_last,
+            "end_date": end, "missing_days": miss, "reason": reason}
+
+
+def deviation_steps(
+    stock_daily: pd.DataFrame,
+    index_daily: pd.DataFrame,
+    window: int,
+    board: Optional[str] = None,
+    method: Optional[str] = None,
+    end_date: Optional[Any] = None,
+) -> Dict[str, Any]:
+    """给出**可核对的计算步骤**（官方口径：区间涨跌幅相减）。
+
+    返回含：基期/期末日期与收盘、个股涨幅、指数涨幅、偏离值、阈值与红线占比、
+    以及数据完整性校验结果（不完整时 `ok=False`，不给偏离值）。
+    """
+    chk = data_completeness(stock_daily, index_daily, end_date=end_date)
+    out: Dict[str, Any] = {"window": int(window), "completeness": chk, "ok": chk["ok"]}
+    if not chk["ok"]:
+        out["deviation"] = None
+        return out
+    m = str(method or DEVIATION_METHOD).lower()
+    if m == "interval":
+        r = _interval_deviation(stock_daily, index_daily, window)
+    else:
+        r = compute_daily_deviation(stock_daily, index_daily, window)
+    if r is None:
+        out["ok"] = False
+        out["deviation"] = None
+        out["reason"] = "窗口长度不足"
+        return out
+    th = severe_thresholds(board)
+    th_val = th["up_10d"] if window == 10 else (th["up_30d"] if window == 30 else None)
+    out.update({
+        "method": r["method"],
+        "base_date": pd.Timestamp(r["start"]),
+        "end_date": pd.Timestamp(r["end"]),
+        "stock_base": r.get("stock_base"),
+        "stock_end": r.get("stock_end"),
+        "index_base": r.get("index_base"),
+        "index_end": r.get("index_end"),
+        "stock_ret": r["stock_ret"],
+        "index_ret": r["index_ret"],
+        "deviation": r["deviation"],
+        "threshold": th_val,
+        "ratio": (None if not th_val else r["deviation"] / th_val),
+        "triggered": (None if not th_val else bool(r["deviation"] >= th_val)),
+    })
+    return out
 
 
 def abnormal_counts(

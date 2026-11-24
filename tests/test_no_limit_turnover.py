@@ -29,6 +29,27 @@ def _flat_index(n=40, level=3000.0):
     return _bars([level] * n)
 
 
+def test_data_completeness_guard():
+    """先补全再计算：个股日线未到 T 日 → ok=False，且不给偏离值。"""
+    from src.factors.risk_filter import data_completeness, deviation_steps
+
+    idx = _flat_index(40)                                  # 指数到第 40 天
+    short = _bars([10.0] * 35)                             # 个股只到第 35 天
+    chk = data_completeness(short, idx, end_date=idx["date"].iloc[-1])
+    assert chk["ok"] is False
+    assert "未覆盖" in chk["reason"]
+    st = deviation_steps(short, idx, 10, end_date=idx["date"].iloc[-1])
+    assert st["ok"] is False and st["deviation"] is None
+
+    # 补齐到同一天 → 允许计算，并给出可核对的中间量
+    full = _bars([10.0] * 39 + [13.0])
+    st2 = deviation_steps(full, idx, 10)
+    assert st2["ok"] is True
+    assert st2["stock_base"] and st2["stock_end"] and st2["index_base"] and st2["index_end"]
+    assert abs(st2["stock_ret"] - (13.0 / 10.0 - 1)) < 1e-9
+    assert abs(st2["deviation"] - st2["stock_ret"]) < 1e-9
+
+
 def test_price_limited_by_listing_days():
     # 主板：首日无限制，第 2 个交易日起有限制
     assert is_price_limited("600000", bars_since_list=0) is False

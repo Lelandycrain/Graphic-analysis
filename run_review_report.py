@@ -216,6 +216,14 @@ def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
             "close": float(px), "volume": None, "amount": None, "turnover": None,
             "pct_chg": float(pct) if isinstance(pct, (int, float)) else None}])],
             ignore_index=True)
+    # ① 数据完整性前置校验：个股日线必须覆盖到分析日，否则不计算
+    _last = pd.to_datetime(dd["date"], errors="coerce").max()
+    if _last is not None and str(_last.date()) < DATE_CN and not (
+            isinstance(px, (int, float)) and px and px > 0):
+        return {"code": code, "bench": bcode, "incomplete": True,
+                "dev10": None, "dev30": None, "dev_ratio": None,
+                "abn_up_10d": None, "abn_severe": False, "block_open": False,
+                "bar_last": _last}, bcode
     r10 = compute_window_deviation(dd, idx_df, 10)
     r30 = compute_window_deviation(dd, idx_df, 30)
     if r10 is None or r30 is None:
@@ -395,15 +403,17 @@ if _all_dev:
               if (v.get("dev_ratio") or 0) >= 1.0 or (v.get("block_open") and not v.get("abn_severe")))
     abn_n = sum(1 for _, v, _z in _all_dev if v.get("abn_severe"))
     excl_n = sum(1 for _, v, _z in _all_dev if v.get("excluded"))
+    inc_n = sum(1 for _, v, _z in _all_dev if v.get("incomplete"))
     L.append("  **偏离红线（10/30 日·区间涨跌幅相减·含复利；严格基准，缺失即 N/A）**：")
-    L.append("     可算 %d 只（今日涨停 %d + 近期涨停但今日未涨停 %d；另 **%d 只因无涨跌幅限制不纳入**）→ "
+    L.append("     可算 %d 只（今日涨停 %d + 近期涨停但今日未涨停 %d；另 **%d 只因无涨跌幅限制不纳入**、"
+             "**%d 只日线未到 %s 不计算**）→ "
              "≥80%% 的 **%d 只**（禁隔夜）、"
              "≥100%% 的 **%d 只**（X7 禁开仓）、**达官方次数（主板 4 次 / 创业板·科创板 3 次）的 %d 只**"
              "（严重异动·重点监控）"
-             % (len(_all_dev) - excl_n,
-                sum(1 for _, v, z in _all_dev if z and not v.get("excluded")),
-                sum(1 for _, v, z in _all_dev if (not z) and not v.get("excluded")),
-                excl_n, hot, red, abn_n))
+             % (len(_all_dev) - excl_n - inc_n,
+                sum(1 for _, v, z in _all_dev if z and not v.get("excluded") and not v.get("incomplete")),
+                sum(1 for _, v, z in _all_dev if (not z) and not v.get("excluded") and not v.get("incomplete")),
+                excl_n, inc_n, DATE_CN, hot, red, abn_n))
     _top = sorted(_all_dev, key=lambda kv: (-int(bool(kv[1].get("abn_severe"))),
                                             -kv[1]["dev_ratio"]))[:5]
     _stale = [(_c, _v) for _c, _v, _z in _all_dev
