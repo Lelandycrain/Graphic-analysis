@@ -154,7 +154,12 @@ def first_board_features(df: pd.DataFrame, code: str,
                          index_df: Optional[pd.DataFrame] = None,
                          config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """从日线算首板分档所需的量：60 日位置、20 日涨幅、20 日涨停次数、历史最高连板；
-    若给了 `index_df`（该板块的基准指数），再算 **10/30 日累计偏离值**（12.3.1 逐日累加）。"""
+    若给了 `index_df`（该板块的基准指数），再算 **10/30 日累计偏离值**（12.3.1 逐日累加）。
+
+    ⚠️ `index_df` **必须是该股所属板块的 A 股综合指数**（12.3.2 硬约束）：
+    沪深主板 000002/399107、创业板 399102、科创板 000688、北交所 899050。
+    **取不到就传 None（dev 为 N/A）——禁止用其它指数替代。**
+    """
     d = standardize_daily(df)
     if d.empty or len(d) < 25:
         return {}

@@ -5,7 +5,9 @@
 依赖：_rv_data.json / _rv_aux.json（先跑 run_review_fetch.py、run_review_bars.py）
 产物：output/review_<date>_v2.txt（只写当日文件，不覆盖历史）
 """
+import glob
 import json
+import os
 import sys
 import time
 from collections import Counter
@@ -183,16 +185,38 @@ def lim_of(code):
 
 
 info = {}
-BOARD_IDX = {"sh_main": "000002", "sz_main": "399107", "chinext": "399102",
-             "star": "000688", "bse": "000002"}
 IDX_CACHE = {}
-for _code in set(BOARD_IDX.values()):
-    _p = "data/cache/index_dev/%s.csv" % _code
+for _p in glob.glob("data/cache/index_dev/*.csv"):
+    _code = os.path.basename(_p).split(".")[0]
     try:
         IDX_CACHE[_code] = pd.read_csv(_p, parse_dates=["date"])
     except Exception:  # noqa: BLE001
         continue
-from src.utils import get_board  # noqa: E402
+from src.factors.risk_filter import SEVERE_10D, SEVERE_30D, compute_daily_deviation  # noqa: E402
+from src.utils import get_benchmark_index  # noqa: E402,E501
+
+
+def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
+    """严格口径：只认该股的板块基准指数；**缺失即 None，绝不用其它指数替代**。"""
+    bcode = get_benchmark_index(code)
+    idx_df = IDX_CACHE.get(bcode) if bcode else None
+    if d is None or idx_df is None:
+        return None, bcode
+    dd = d.copy()
+    last = pd.to_datetime(dd["date"], errors="coerce").max()
+    if str(last)[:10] < DATE_CN and isinstance(px, (int, float)) and px and px > 0:
+        dd = pd.concat([dd, pd.DataFrame([{
+            "date": pd.Timestamp(DATE_CN), "open": None, "high": None, "low": None,
+            "close": float(px), "volume": None, "amount": None, "turnover": None,
+            "pct_chg": float(pct) if isinstance(pct, (int, float)) else None}])],
+            ignore_index=True)
+    r10 = compute_daily_deviation(dd, idx_df, 10)
+    r30 = compute_daily_deviation(dd, idx_df, 30)
+    if r10 is None or r30 is None:
+        return None, bcode
+    ratio = max(r10["deviation"] / SEVERE_10D, r30["deviation"] / SEVERE_30D)
+    return {"code": code, "bench": bcode, "dev10": r10["deviation"],
+            "dev30": r30["deviation"], "dev_ratio": ratio}, bcode
 
 for x in zt:
     c = str(x.get("c")).zfill(6)
@@ -203,7 +227,9 @@ for x in zt:
     d = load(c)
     rec["bar_last"] = (None if d is None or "date" not in d.columns
                        else pd.to_datetime(d["date"], errors="coerce").max())
-    idx_df = IDX_CACHE.get(BOARD_IDX.get(get_board(c), "000002"))
+    _bcode = get_benchmark_index(c)          # 严格：只用该股板块基准
+    idx_df = IDX_CACHE.get(_bcode) if _bcode else None
+    rec["bench"] = _bcode
     feats = first_board_features(d, c, index_df=idx_df) if d is not None else {}
     if d is not None and "close" in d.columns:
         cl = pd.to_numeric(d["close"], errors="coerce").dropna()
@@ -294,7 +320,7 @@ L.append("     分类：" + " ｜ ".join("%s %d" % (k, v) for k, v in cls.most_c
 for c in ("000530", "002242", "002685", "002148"):
     v = info.get(c)
     if not v:
-        L.append("     %s 不在今日涨停池" % c)
+        L.append("     %s 不在今日涨停池（若为近期强势股，见下方“偏离红线”监控）" % c)
         continue
     dev = ""
     if v.get("dev_ratio") is not None:
@@ -309,21 +335,49 @@ for c in ("000530", "002242", "002685", "002148"):
                 v["lu20"], v["hist_max_board"], dev, v["grade"]))
 L.append("     ——“高位首板/反包”不是低位首板：上方有套牢/获利盘，次日溢价与容错都更差（C5/C6 结论）")
 
-_pool = [kv for kv in info.items() if kv[1].get("dev_ratio") is not None]
-if _pool:
-    hot = sum(1 for _, v in _pool if v["dev_ratio"] >= 0.80)
-    red = sum(1 for _, v in _pool if v.get("block_open"))
-    L.append("  **偏离红线（10/30 日累计·板块综指，逐日累加）**：可算 %d 只 → ≥80%% 的 **%d 只**（禁隔夜）、"
-             "≥100%% 的 **%d 只**（X7 禁开仓）" % (len(_pool), hot, red))
-    top3 = sorted(_pool, key=lambda kv: -kv[1]["dev_ratio"])[:3]
-    L.append("     最接近红线：" + "；".join(
-        "%s %s dev10 %s / dev30 %s（%0.0f%%）"
-        % (c, v["name"],
-           "n/a" if v["dev10"] is None else "%+.0f%%" % (100 * v["dev10"]),
-           "n/a" if v["dev30"] is None else "%+.0f%%" % (100 * v["dev30"]),
-           100 * v["dev_ratio"]) for c, v in top3))
+_prev_names = {}
+for _dk in sorted(hist.keys())[-6:]:
+    for _x in ((hist[_dk] or {}).get("zt_pool") or []):
+        _prev_names[str(_x.get("c")).zfill(6)] = _x.get("n")
+_watch_codes = sorted(set(_prev_names) - set(info))
+_snap = {}
+if _watch_codes:
+    for _i in range(0, len(_watch_codes), 90):
+        _chunk = _watch_codes[_i:_i + 90]
+        _secids = ",".join(("1." if c.startswith("6") else "0.") + c for c in _chunk)
+        _js = getj("https://push2.eastmoney.com/api/qt/ulist.np/get",
+                   {"fltt": "2", "fields": "f2,f3,f12", "secids": _secids}, timeout=6)
+        for _r in (((_js or {}).get("data") or {}).get("diff") or []):
+            _snap[str(_r.get("f12")).zfill(6)] = (_r.get("f2"), _r.get("f3"))
+_watch = []
+for c in _watch_codes:
+    d = load(c)
+    if d is None:
+        continue
+    _px, _pct = _snap.get(c, (None, None))
+    _v, _b = _dev_of(c, d, _px, _pct)
+    if _v:
+        _watch.append(dict(_v, name=_prev_names.get(c) or c, pct=_pct, in_zt=False))
+_all_dev = [(c, v, True) for c, v in info.items() if v.get("dev_ratio") is not None]
+_all_dev += [(v["code"], v, False) for v in _watch]
+if _all_dev:
+    hot = sum(1 for _, v, _z in _all_dev if v.get("dev_ratio") is not None and v["dev_ratio"] >= 0.80)
+    red = sum(1 for _, v, _z in _all_dev if v.get("block_open"))
+    L.append("  **偏离红线（10/30 日累计·板块综指·逐日累加；严格基准，缺失即 N/A）**：")
+    L.append("     可算 %d 只（今日涨停 %d + 近期涨停但今日未涨停 %d）→ ≥80%% 的 **%d 只**（禁隔夜）、"
+             "≥100%% 的 **%d 只**（X7 禁开仓）"
+             % (len(_all_dev), sum(1 for _, _, z in _all_dev if z),
+                sum(1 for _, _, z in _all_dev if not z), hot, red))
+    _top = sorted(_all_dev, key=lambda kv: -kv[1]["dev_ratio"])[:5]
+    for c, v, z in _top:
+        L.append("     %s %-6s %s dev10 %s / dev30 %s（红线 %0.0f%%）"
+                 % (c, v.get("name") or "",
+                    "涨停  " if z else "未涨停",
+                    "n/a" if v.get("dev10") is None else "%+.1f%%" % (100 * v["dev10"]),
+                    "n/a" if v.get("dev30") is None else "%+.1f%%" % (100 * v["dev30"]),
+                    100 * v["dev_ratio"]))
 else:
-    L.append("  **偏离红线**：N/A（缺板块基准指数历史 → 先跑 `py run_review_index.py`）")
+    L.append("  **偏离红线**：N/A（缺板块基准指数历史 → 先跑 `py run_review_index.py`；不做指数替代）")
 L.append("  C1~C4：N/A（财务/治理/估值未取）")
 
 L.append("\n## X 层（执行：何时、多重、能否成交）")
