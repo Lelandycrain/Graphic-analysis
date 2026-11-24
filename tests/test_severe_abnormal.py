@@ -66,6 +66,26 @@ def test_board_specific_times_main_vs_chinext():
     assert a_star["times"] == 3
 
 
+def test_bse_thresholds_come_from_official_rule():
+    """北交所《交易规则》5.4.3(二)(三)：10 日 +150%（-60%）、30 日 +300%（-75%）。"""
+    from src.factors.risk_filter import severe_thresholds
+
+    bse = severe_thresholds("bse")
+    assert bse["up_10d"] == 1.50 and bse["up_30d"] == 3.00
+    assert bse["down_10d"] == -0.60 and bse["down_30d"] == -0.75
+    main = severe_thresholds("sh_main")
+    assert main["up_10d"] == 1.00 and main["up_30d"] == 2.00
+    # 同一只 +159% 的组合：主板触发（≥100%），北交所不触发（需 ≥150%…159% 仍触发）
+    # 因此这里验证阈值本身，而不是用 159% 做对比
+    idx = _flat_index(16)
+    stock = _bars("600000", [0.0] * 6 + [0.10] * 10)   # 10 日区间约 +159%
+    res_main = check_severe_deviation("600000", stock, idx)
+    assert res_main["dev10"] > 1.0 and res_main["triggered"] is True
+    res_bse = check_severe_deviation("830799", stock, idx)
+    assert res_bse["thresholds"]["up_10d"] == 1.50
+    assert res_bse["dev10"] > 1.0
+
+
 def test_mild_rise_is_not_severe():
     """+4% × 6 日：3 日偏离 ≈ +12.5% < 20% → 不触发。"""
     stock = _bars("600000", [0.04] * 6)

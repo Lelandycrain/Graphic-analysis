@@ -211,6 +211,7 @@ def first_board_grade(board: int,
                       dev30: Optional[float] = None,
                       abn_up_10d: Optional[int] = None,
                       abn_severe: bool = False,
+                      board_key: Optional[str] = None,
                       config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """首板分档（阈值在 `config: status.first_board`，[需回测校准]）。
 
@@ -239,13 +240,14 @@ def first_board_grade(board: int,
     dev_hot = dev_red = False
     if dev10 is not None or dev30 is not None:
         try:
-            from src.factors.risk_filter import SEVERE_10D, SEVERE_30D, classify_deviation_level
+            from src.factors.risk_filter import classify_deviation_level, severe_thresholds
 
-            r10 = (float(dev10) / SEVERE_10D) if (dev10 is not None and SEVERE_10D) else None
-            r30 = (float(dev30) / SEVERE_30D) if (dev30 is not None and SEVERE_30D) else None
+            th = severe_thresholds(board_key)
+            r10 = (float(dev10) / th["up_10d"]) if (dev10 is not None and th["up_10d"]) else None
+            r30 = (float(dev30) / th["up_30d"]) if (dev30 is not None and th["up_30d"]) else None
             cands = [x for x in (r10, r30) if x is not None]
             dev_ratio = max(cands) if cands else None
-            dev_level = classify_deviation_level(dev10, dev30)
+            dev_level = classify_deviation_level(dev10, dev30, board=board_key)
             dev_hot = dev_ratio is not None and dev_ratio >= dev_warn
             dev_red = dev_ratio is not None and dev_ratio >= 1.0
         except Exception as e:  # noqa: BLE001

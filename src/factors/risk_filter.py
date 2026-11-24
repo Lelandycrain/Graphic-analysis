@@ -42,6 +42,18 @@ WARNING_LEVELS: Dict[str, float] = dict(
 )
 SEVERE_DROP_10D = float(CONFIG["risk"].get("severe_drop_10d", -0.50))
 SEVERE_DROP_30D = float(CONFIG["risk"].get("severe_drop_30d", -0.70))
+SEVERE_BY_BOARD: Dict[str, Dict[str, float]] = dict(CONFIG["risk"].get("severe_by_board") or {})
+
+
+def severe_thresholds(board: Optional[str] = None) -> Dict[str, float]:
+    """严重异动阈值（按板块）。官方原文：北交所 10 日 +150%（-60%）、30 日 +300%（-75%）。"""
+    th = {"up_10d": SEVERE_10D, "up_30d": SEVERE_30D,
+          "down_10d": SEVERE_DROP_10D, "down_30d": SEVERE_DROP_30D}
+    if board and board in SEVERE_BY_BOARD:
+        for k, v in (SEVERE_BY_BOARD[board] or {}).items():
+            if k in th:
+                th[k] = float(v)
+    return th
 DEVIATION_METHOD = str(CONFIG["risk"].get("deviation_method", "daily")).lower()
 ABNORMAL_3D: Dict[str, float] = dict(CONFIG["risk"].get("abnormal_deviation_3d") or {})
 ST_ABNORMAL_3D = float(CONFIG["risk"].get("st_abnormal_3d", 0.15))
@@ -202,14 +214,17 @@ def classify_deviation_level(
     dev10: Optional[float],
     dev30: Optional[float],
     levels: Optional[Dict[str, float]] = None,
+    board: Optional[str] = None,
 ) -> str:
     """预警区四级（doc 12.3.3）：GREEN / YELLOW / ORANGE / RED。
 
     只看 10 日 / 30 日（3 日不参与预警，否则天天误报）。
+    阈值按板块取（北交所 10/30 日分别为 150%/300%）。
     """
     lv = levels or WARNING_LEVELS
-    r10 = float(dev10 or 0.0) / SEVERE_10D if SEVERE_10D else 0.0
-    r30 = float(dev30 or 0.0) / SEVERE_30D if SEVERE_30D else 0.0
+    th = severe_thresholds(board)
+    r10 = float(dev10 or 0.0) / th["up_10d"] if th["up_10d"] else 0.0
+    r30 = float(dev30 or 0.0) / th["up_30d"] if th["up_30d"] else 0.0
     max_warn = max(r10, r30)
     if max_warn >= float(lv.get("red", 0.90)):
         return "RED"
@@ -291,6 +306,7 @@ def next_day_limit_down_score(
     break_count: int = 0,
     next_auction_gap: Optional[float] = None,
     cfg: Optional[Dict[str, float]] = None,
+    board: Optional[str] = None,
 ) -> float:
     """次日跌停风险分（0~1，doc 12.3.4）。
 
@@ -299,12 +315,13 @@ def next_day_limit_down_score(
     ⚠️ `next_auction_gap` 属于**次日数据**，只能用于盘前/盘中决策，回测严禁传入。
     """
     c = cfg or LIMIT_DOWN_CFG
+    th = severe_thresholds(board)
     w10 = float(c.get("warn_10d", 0.85))
     w30 = float(c.get("warn_30d", 0.85))
     score = 0.0
-    if dev10 is not None and dev10 >= SEVERE_10D * w10:
+    if dev10 is not None and dev10 >= th["up_10d"] * w10:
         score += 0.40
-    if dev30 is not None and dev30 >= SEVERE_30D * w30:
+    if dev30 is not None and dev30 >= th["up_30d"] * w30:
         score += 0.30
     if severe_announcement:
         score += 0.10
@@ -383,33 +400,38 @@ def check_severe_deviation(
     dev30 = result["dev30"] or 0.0
     dev3 = result["dev3"] or 0.0
 
-    severe_up = (dev10 >= SEVERE_10D) or (dev30 >= SEVERE_30D) or bool(abn and abn["severe_up"])
-    severe_down = (dev10 <= SEVERE_DROP_10D) or (dev30 <= SEVERE_DROP_30D) or bool(abn and abn["severe_down"])
+    th = severe_thresholds(board)
+    severe_up = ((dev10 >= th["up_10d"]) or (dev30 >= th["up_30d"])
+                 or bool(abn and abn["severe_up"]))
+    severe_down = ((dev10 <= th["down_10d"]) or (dev30 <= th["down_30d"])
+                   or bool(abn and abn["severe_down"]))
+    result["thresholds"] = th
     result["triggered"] = bool(severe_up or severe_down)
-    result["deviation_level"] = classify_deviation_level(result["dev10"], result["dev30"])
+    result["deviation_level"] = classify_deviation_level(result["dev10"], result["dev30"],
+                                                         board=board)
     result["info_abnormal_3d"] = bool(dev3 >= result["abnormal_3d_threshold"])
     result["risk_limit_down_next_day_score"] = next_day_limit_down_score(
-        result["dev10"], result["dev30"]
+        result["dev10"], result["dev30"], board=board
     )
 
     if result["triggered"]:
         result["level"] = "severe"
         result["block_open"] = True
-        if dev10 >= SEVERE_10D:
+        if dev10 >= th["up_10d"]:
             result["reasons"].append(
-                f"10日偏离值 {dev10:.1%} >= {SEVERE_10D:.0%}，严重异动，停牌核查风险"
+                f"10日偏离值 {dev10:.1%} >= {th['up_10d']:.0%}，严重异动，停牌核查风险"
             )
-        if dev30 >= SEVERE_30D:
+        if dev30 >= th["up_30d"]:
             result["reasons"].append(
-                f"30日偏离值 {dev30:.1%} >= {SEVERE_30D:.0%}，严重异动，停牌核查风险"
+                f"30日偏离值 {dev30:.1%} >= {th['up_30d']:.0%}，严重异动，停牌核查风险"
             )
-        if dev10 <= SEVERE_DROP_10D:
+        if dev10 <= th["down_10d"]:
             result["reasons"].append(
-                f"10日偏离值 {dev10:.1%} <= {SEVERE_DROP_10D:.0%}，严重异常下跌"
+                f"10日偏离值 {dev10:.1%} <= {th['down_10d']:.0%}，严重异常下跌"
             )
-        if dev30 <= SEVERE_DROP_30D:
+        if dev30 <= th["down_30d"]:
             result["reasons"].append(
-                f"30日偏离值 {dev30:.1%} <= {SEVERE_DROP_30D:.0%}，严重异常下跌"
+                f"30日偏离值 {dev30:.1%} <= {th['down_30d']:.0%}，严重异常下跌"
             )
         if abn is not None and abn["severe_up"]:
             result["reasons"].append(

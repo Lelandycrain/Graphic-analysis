@@ -193,11 +193,10 @@ for _p in glob.glob("data/cache/index_dev/*.csv"):
     except Exception:  # noqa: BLE001
         continue
 from src.factors.risk_filter import (  # noqa: E402
-    SEVERE_10D,
-    SEVERE_30D,
     abnormal_3d_threshold,
     abnormal_counts,
     compute_window_deviation,
+    severe_thresholds,
 )
 
 from src.utils import get_benchmark_index, get_board  # noqa: E402,E501
@@ -221,14 +220,15 @@ def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
     r30 = compute_window_deviation(dd, idx_df, 30)
     if r10 is None or r30 is None:
         return None, bcode
-    ratio = max(r10["deviation"] / SEVERE_10D, r30["deviation"] / SEVERE_30D)
+    th = severe_thresholds(get_board(code))
+    ratio = max(r10["deviation"] / th["up_10d"], r30["deviation"] / th["up_30d"])
     abn = abnormal_counts(dd, idx_df, threshold=abnormal_3d_threshold(code),
                           board=get_board(code))
     return {"code": code, "bench": bcode, "dev10": r10["deviation"],
             "dev30": r30["deviation"], "dev_ratio": ratio,
             "abn_up_10d": None if abn is None else abn["up_count"],
             "abn_severe": bool(abn and abn["severe_up"]),
-            "block_open": bool(abn and abn["severe_up"])}, bcode
+            "block_open": bool(abn and abn["severe_up"]) or ratio >= 1.0}, bcode
 
 for x in zt:
     c = str(x.get("c")).zfill(6)
@@ -257,7 +257,8 @@ for x in zt:
                           rec["lu20"], rec["hist_max_board"],
                           dev10=rec["dev10"], dev30=rec["dev30"],
                           abn_up_10d=rec.get("abn_up_10d"),
-                          abn_severe=bool(rec.get("abn_severe")))
+                          abn_severe=bool(rec.get("abn_severe")),
+                          board_key=get_board(c))
     rec.update({"grade": g["label"], "dev_ratio": g["dev_ratio"],
                 "dev_level": g["dev_level"], "block_open": g["block_open"]})
     info[c] = rec
