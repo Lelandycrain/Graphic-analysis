@@ -201,6 +201,8 @@ for x in zt:
            "hy": x.get("hybk"), "lu20": 0, "p20": None, "pos60": None, "hist_max_board": 0,
            "dev10": None, "dev30": None, "dev_ratio": None, "dev_level": None, "block_open": False}
     d = load(c)
+    rec["bar_last"] = (None if d is None or "date" not in d.columns
+                       else pd.to_datetime(d["date"], errors="coerce").max())
     idx_df = IDX_CACHE.get(BOARD_IDX.get(get_board(c), "000002"))
     feats = first_board_features(d, c, index_df=idx_df) if d is not None else {}
     if d is not None and "close" in d.columns:
@@ -401,8 +403,11 @@ L.append("  2) 概念只覆盖 %d 个（东财概念共 375），集中度是**�
 L.append("  3) 人气榜接口被封、北向停披、财务/估值未取 → C1~C4、I1/I3/I6、X5 全部 N/A")
 L.append("  4) 个股日线为腾讯前复权，今日行**无量能**（仅收盘/涨跌幅）→ 量比、换手不可算")
 L.append("  5) 跌停明细返回 0 条，跌停家数取接口 tc=%d" % hist[today]["dt_n"])
-L.append("  6) **首板分类覆盖率：%d/%d 有日线**；其余因腾讯 WAF（HTTP 501 反爬页）与东财 kline 断连未取，"
-         "冷却后重跑 `run_review_bars.py` 可断点续传" % (sum(1 for v in info.values() if v.get("pos60") is not None), len(info)))
+L.append("  6) **首板/位置口径的日线截至 %s**（覆盖 %d/%d）；其余因腾讯 WAF（HTTP 501 反爬页）与东财 kline 断连未取，"
+         "冷却后重跑 `run_review_bars.py` 可断点续传"
+         % (str(max([v["bar_last"] for v in info.values() if v.get("bar_last") is not None],
+                    default="n/a"))[:10],
+            sum(1 for v in info.values() if v.get("bar_last") is not None), len(info)))
 
 open("output/review_%s_v2.txt" % DATE, "w", encoding="utf-8", newline="").write("\n".join(L) + "\n")
 print("[report] 已写入 output/review_%s_v2.txt" % DATE)
