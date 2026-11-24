@@ -384,7 +384,8 @@ if _all_dev:
     abn_n = sum(1 for _, v, _z in _all_dev if v.get("abn_severe"))
     L.append("  **偏离红线（10/30 日·区间涨跌幅相减·含复利；严格基准，缺失即 N/A）**：")
     L.append("     可算 %d 只（今日涨停 %d + 近期涨停但今日未涨停 %d）→ ≥80%% 的 **%d 只**（禁隔夜）、"
-             "≥100%% 的 **%d 只**（X7 禁开仓）、**10 日内 3 次同向异常波动的 %d 只**（严重异动·重点监控）"
+             "≥100%% 的 **%d 只**（X7 禁开仓）、**达官方次数（主板 4 次 / 创业板·科创板 3 次）的 %d 只**"
+             "（严重异动·重点监控）"
              % (len(_all_dev), sum(1 for _, _, z in _all_dev if z),
                 sum(1 for _, _, z in _all_dev if not z), hot, red, abn_n))
     _top = sorted(_all_dev, key=lambda kv: (-int(bool(kv[1].get("abn_severe"))),
@@ -393,10 +394,10 @@ if _all_dev:
               if getattr(_v.get("bar_last"), "date", None) is not None
               and str(_v["bar_last"].date()) < DATE_CN]
     if _stale:
-        L.append("     ⚠️ 日线未到 %s（下列偏离值为前一交易日口径，不是当日）：%s"
-                 % (DATE_CN, "、".join("%s %s(%s)" % (_c, _v.get("name") or "",
-                                                      _v["bar_last"].date())
-                                       for _c, _v in _stale)))
+        _names = "、".join("%s(%s)" % (_c, _v["bar_last"].date()) for _c, _v in _stale[:10])
+        L.append("     ⚠️ 日线未到 %s（这些票的偏离值是前一交易日口径，不是当日）：共 **%d 只**；"
+                 % (DATE_CN, len(_stale)) + _names +
+                 ("…等" if len(_stale) > 10 else ""))
     for c, v, z in _top:
         abn = v.get("abn_up_10d")
         abn_s = ("｜10日内 %d 次同向异动★严重异动/重点监控" % abn) if v.get("abn_severe") else (
