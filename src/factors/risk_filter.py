@@ -26,7 +26,7 @@ import pandas as pd
 
 from src.config import CONFIG, DEVIATION_BENCHMARK
 from src.data.cleaner import standardize_daily, standardize_index_daily
-from src.utils import get_benchmark_index, get_board, get_board_name, is_st
+from src.utils import get_benchmark_index, get_board, get_board_name, get_limit_pct, is_st
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +242,85 @@ def abnormal_3d_threshold(stock_code: str, stock_name: str = "") -> float:
     return float(ABNORMAL_3D.get(get_board(stock_code), 0.20))
 
 
+# ---- 无涨跌幅限制（原文：上交所 5.4.5、深交所 5.4.5、北交所 5.4.5：
+#      「无价格涨跌幅限制的股票不纳入异常波动指标和严重异常波动指标的计算」）
+NO_LIMIT_FIRST_DAYS: Dict[str, int] = dict(
+    (CONFIG["risk"].get("no_price_limit") or {}).get("first_days")
+    or {"sh_main": 1, "sz_main": 1, "chinext": 5, "star": 5, "bse": 1}
+)
+NO_LIMIT_TOL = float((CONFIG["risk"].get("no_price_limit") or {}).get("excess_tolerance", 0.005))
+
+
+def is_price_limited(
+    stock_code: str,
+    stock_name: str = "",
+    pct_chg: Optional[float] = None,
+    bars_since_list: Optional[int] = None,
+    board: Optional[str] = None,
+) -> bool:
+    """是否属于「有价格涨跌幅限制」的股票（原文：三所均规定无限制者不纳入计算）。
+
+    判定依据（按可靠性排序）：
+      1) `bars_since_list`：上市以来第几个交易日（0 = 上市首日）< 板块免限天数 → 无限制
+         （主板/北交所首日无限制；创业板、科创板前 5 个交易日无限制）
+      2) `pct_chg`：当日涨跌幅超过板块限制 + 容差 → 已是"无限制"状态（数据旁证）
+      3) 退市整理期：名称含「退市」且当日涨跌幅超限 → 视为无限制
+    数据不足时**默认按有限制处理**（宁可算，不静默放过）。
+    """
+    b = board or get_board(stock_code)
+    if bars_since_list is not None:
+        if int(bars_since_list) < int(NO_LIMIT_FIRST_DAYS.get(b, 1)):
+            return False
+    if pct_chg is not None:
+        try:
+            lim = float(get_limit_pct(stock_code))          # 0.10 / 0.20 / 0.30
+            if abs(float(pct_chg)) / 100.0 > lim + NO_LIMIT_TOL:
+                return False
+        except Exception:  # noqa: BLE001
+            pass
+    if "退市" in (stock_name or "") and pct_chg is not None and abs(float(pct_chg)) / 100.0 > 0.055:
+        return False
+    return True
+
+
+def turnover_abnormal(
+    stock_daily: pd.DataFrame,
+    window: int = 3,
+    prior: int = 5,
+    ratio: Optional[float] = None,
+    cum: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """换手率异常（原文：上交所 5.4.2(二)、深交所 5.4.3(二)）：
+
+    连续 3 个交易日日均换手率 / 前 5 个交易日日均换手率 ≥ **30 倍**，
+    且该 3 个交易日累计换手率 ≥ **20%** → 属于**异常波动**。
+
+    ⚠️ 需要 `turnover` 列（换手率）。本地 `bulk_hist/*.pkl` 的 turnover 目前多为 None
+    （数据缺口），此时返回 None（**不猜测、不误报**）。
+    """
+    c = CONFIG["risk"].get("turnover_abnormal") or {}
+    r_th = float(ratio if ratio is not None else c.get("ratio", 30.0))
+    c_th = float(cum if cum is not None else c.get("cum", 0.20))
+    d = standardize_daily(stock_daily)
+    if d.empty or "turnover" not in d.columns:
+        return None
+    t = pd.to_numeric(d["turnover"], errors="coerce").dropna()
+    if len(t) < window + prior:
+        return None
+    seg = t.tail(window + prior)
+    if float(seg.max()) > 1.5:          # 百分数口径 → 转小数
+        seg = seg / 100.0
+    recent = seg.tail(window)
+    base = seg.iloc[:prior]
+    if float(base.mean()) <= 0:
+        return None
+    r = float(recent.mean() / base.mean())
+    csum = float(recent.sum())
+    return {"window": window, "prior": prior, "ratio": r, "cum": csum,
+            "ratio_threshold": r_th, "cum_threshold": c_th,
+            "triggered": bool(r >= r_th and csum >= c_th)}
+
+
 def abnormal_counts(
     stock_daily: pd.DataFrame,
     index_daily: pd.DataFrame,
@@ -341,6 +420,8 @@ def check_severe_deviation(
     index_daily: pd.DataFrame,
     stock_name: str = "",
     method: Optional[str] = None,
+    reset_date: Optional[Any] = None,
+    bars_since_list: Optional[int] = None,
 ) -> Dict[str, Any]:
     """检查异常波动 / 严重异常波动。
 
@@ -355,11 +436,21 @@ def check_severe_deviation(
         reasons                   : 说明
     """
     board = get_board(stock_code)
+    last_pct = None
+    try:
+        _p = pd.to_numeric(stock_daily["pct_chg"], errors="coerce").dropna()
+        last_pct = float(_p.iloc[-1]) if len(_p) else None
+    except Exception:  # noqa: BLE001
+        last_pct = None
+    limited = is_price_limited(stock_code, stock_name, pct_chg=last_pct,
+                               bars_since_list=bars_since_list, board=board)
     result: Dict[str, Any] = {
         "board": board,
         "board_name": get_board_name(stock_code),
         "benchmark": get_benchmark_index(stock_code),
         "method": (method or DEVIATION_METHOD).lower(),
+        "excluded": not limited,
+        "reset_date": None if reset_date is None else str(pd.Timestamp(reset_date).date()),
         "dev3": None,
         "dev10": None,
         "dev30": None,
@@ -373,9 +464,27 @@ def check_severe_deviation(
         "abn_down_count_10d": None,
         "abn_times": None,
         "abn_severe": False,
+        "turnover_abnormal": None,
         "risk_limit_down_next_day_score": 0.0,
         "reasons": [],
     }
+    if not limited:
+        result["level"] = "excluded"
+        result["reasons"].append(
+            "无价格涨跌幅限制的股票不纳入异常波动 / 严重异常波动指标计算"
+            "（上交所 5.4.5、深交所 5.4.5、北交所 5.4.5）"
+        )
+        return result
+
+    # 原文：异常波动指标/严重异常波动指标自公布次一交易日或复牌之日起重新计算（三所同款）
+    if reset_date is not None:
+        rd = pd.Timestamp(reset_date)
+        try:
+            stock_daily = stock_daily[pd.to_datetime(stock_daily["date"]) > rd]
+            index_daily = index_daily[pd.to_datetime(index_daily["date"]) > rd]
+        except Exception:  # noqa: BLE001
+            pass
+
     d3 = compute_window_deviation(stock_daily, index_daily, 3, method=method)
     d10 = compute_window_deviation(stock_daily, index_daily, 10, method=method)
     d30 = compute_window_deviation(stock_daily, index_daily, 30, method=method)
@@ -462,6 +571,15 @@ def check_severe_deviation(
         result["reasons"].append(
             f"3日偏离值 {dev3:.1%} >= {result['abnormal_3d_threshold']:.0%}（异常波动，仅提示）"
         )
+    tv = turnover_abnormal(stock_daily)
+    if tv is not None:
+        result["turnover_abnormal"] = tv
+        if tv["triggered"]:
+            result["reasons"].append(
+                f"换手率异常：3日均换手/前5日均换手 = {tv['ratio']:.1f} 倍 "
+                f"(≥{tv['ratio_threshold']:.0f})，3日累计换手 {tv['cum']:.1%} (≥{tv['cum_threshold']:.0%})"
+                "（异常波动，见上交所 5.4.2(二)/深交所 5.4.3(二)）"
+            )
     return result
 
 

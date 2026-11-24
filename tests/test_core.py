@@ -69,7 +69,7 @@ def test_deviation_severe():
     d = compute_window_deviation(stock, index, 10, method="interval")
     assert d["deviation"] == d["stock_ret"] - d["index_ret"]
     # 默认改为逐日差值累加（交易所口径），与区间法不再严格相等
-    d_daily = compute_window_deviation(stock, index, 10)
+    d_daily = compute_window_deviation(stock, index, 10, method="daily")
     assert d_daily["method"] == "daily"
     assert d_daily["deviation"] is not None
 

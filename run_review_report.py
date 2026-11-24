@@ -199,7 +199,7 @@ from src.factors.risk_filter import (  # noqa: E402
     severe_thresholds,
 )
 
-from src.utils import get_benchmark_index, get_board  # noqa: E402,E501
+from src.utils import get_benchmark_index, get_board, get_limit_pct  # noqa: E402,E501
 
 
 def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
@@ -220,6 +220,17 @@ def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
     r30 = compute_window_deviation(dd, idx_df, 30)
     if r10 is None or r30 is None:
         return None, bcode
+    # 无涨跌幅限制（原文 5.4.5）：窗口内出现过超板块限制的涨跌幅 → 不纳入
+    try:
+        _lim = float(get_limit_pct(code))
+        _pct = pd.to_numeric(dd.get("pct_chg"), errors="coerce").dropna().tail(30)
+        if len(_pct) and float(_pct.abs().max()) / 100.0 > _lim + 0.005:
+            return {"code": code, "bench": bcode, "excluded": True,
+                    "dev10": None, "dev30": None, "dev_ratio": None,
+                    "abn_up_10d": None, "abn_severe": False, "block_open": False,
+                    "bar_last": pd.to_datetime(dd["date"], errors="coerce").max()}, bcode
+    except Exception:  # noqa: BLE001
+        pass
     th = severe_thresholds(get_board(code))
     ratio = max(r10["deviation"] / th["up_10d"], r30["deviation"] / th["up_30d"])
     abn = abnormal_counts(dd, idx_df, threshold=abnormal_3d_threshold(code),
@@ -383,12 +394,16 @@ if _all_dev:
     red = sum(1 for _, v, _z in _all_dev
               if (v.get("dev_ratio") or 0) >= 1.0 or (v.get("block_open") and not v.get("abn_severe")))
     abn_n = sum(1 for _, v, _z in _all_dev if v.get("abn_severe"))
+    excl_n = sum(1 for _, v, _z in _all_dev if v.get("excluded"))
     L.append("  **偏离红线（10/30 日·区间涨跌幅相减·含复利；严格基准，缺失即 N/A）**：")
-    L.append("     可算 %d 只（今日涨停 %d + 近期涨停但今日未涨停 %d）→ ≥80%% 的 **%d 只**（禁隔夜）、"
+    L.append("     可算 %d 只（今日涨停 %d + 近期涨停但今日未涨停 %d；另 **%d 只因无涨跌幅限制不纳入**）→ "
+             "≥80%% 的 **%d 只**（禁隔夜）、"
              "≥100%% 的 **%d 只**（X7 禁开仓）、**达官方次数（主板 4 次 / 创业板·科创板 3 次）的 %d 只**"
              "（严重异动·重点监控）"
-             % (len(_all_dev), sum(1 for _, _, z in _all_dev if z),
-                sum(1 for _, _, z in _all_dev if not z), hot, red, abn_n))
+             % (len(_all_dev) - excl_n,
+                sum(1 for _, v, z in _all_dev if z and not v.get("excluded")),
+                sum(1 for _, v, z in _all_dev if (not z) and not v.get("excluded")),
+                excl_n, hot, red, abn_n))
     _top = sorted(_all_dev, key=lambda kv: (-int(bool(kv[1].get("abn_severe"))),
                                             -kv[1]["dev_ratio"]))[:5]
     _stale = [(_c, _v) for _c, _v, _z in _all_dev
