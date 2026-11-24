@@ -9,7 +9,7 @@ import requests
 
 UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://quote.eastmoney.com/"}
 UT = "7eea3edcaed734bea9cbfc24409ed989"
-TODAY = sys.argv[1] if len(sys.argv) > 1 else "20261123"
+TODAY = sys.argv[1] if len(sys.argv) > 1 else pd.Timestamp.today().strftime("%Y%m%d")
 TAG = TODAY
 
 

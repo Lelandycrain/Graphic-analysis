@@ -1,6 +1,12 @@
 # -*- coding: utf-8 -*-
-"""2026-11-23 复盘：按因素专项（M/I/C/X）组织输出。"""
+"""复盘报告：按因素专项（M/I/C/X）组织输出。
+
+用法：py run_review_report.py [YYYYMMDD]      # 默认 20261123
+依赖：_rv_data.json / _rv_aux.json（先跑 run_review_fetch.py、run_review_bars.py）
+产物：output/review_<date>_v2.txt（只写当日文件，不覆盖历史）
+"""
 import json
+import sys
 import time
 from collections import Counter
 
@@ -9,6 +15,17 @@ import requests
 
 from src.factors.concept_heat import chain_union, concept_hits
 from src.factors.status import first_board_features, first_board_grade
+from src.strategy.emotion_cycle import (
+    advice as cycle_advice,
+    allowed_modes,
+    cycle_cap,
+    label as cycle_label,
+)
+
+DATE = sys.argv[1] if len(sys.argv) > 1 else "20261123"
+DATE_CN = "%s-%s-%s" % (DATE[:4], DATE[4:6], DATE[6:])
+WEEKDAY_CN = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[
+    pd.Timestamp(DATE).weekday()]
 
 raw = json.load(open("_rv_data.json", encoding="utf-8"))
 hist, members, board = raw["hist"], raw["members"], raw["board"]
@@ -46,11 +63,21 @@ for name, secid in (("上证指数", "1.000001"), ("深证成指", "0.399001"), 
         idx[name] = {"close": d["f43"] / 100.0, "pct": (d.get("f170") or 0) / 100.0}
     time.sleep(0.15)
 
-# 指数兜底：从第一版报告（同日抓取）解析
+# 指数兜底 1：ulist.np 批量报价（stock/get 的 f43 常被限流）
+if not idx:
+    js = getj("https://push2.eastmoney.com/api/qt/ulist.np/get",
+              {"fltt": "2", "fields": "f2,f3,f12,f14",
+               "secids": "1.000001,0.399001,0.399006"})
+    for r in (((js or {}).get("data") or {}).get("diff") or []):
+        if isinstance(r.get("f2"), (int, float)):
+            idx[str(r.get("f14"))] = {"close": float(r["f2"]),
+                                      "pct": float(r.get("f3") or 0)}
+
+# 指数兜底 2：从简版报告（同日抓取）解析
 if not idx:
     import re
     try:
-        for line in open("output/review_20261123.txt", encoding="utf-8"):
+        for line in open("output/review_%s.txt" % DATE, encoding="utf-8"):
             m = re.search(r"(上证指数|深证成指|创业板指)\s+收\s+([\d.]+)\s+涨跌\s+([+-][\d.]+)%", line)
             if m:
                 idx[m.group(1)] = {"close": float(m.group(2)), "pct": float(m.group(3))}
@@ -76,7 +103,7 @@ rows = []
 for d in dates:
     h = hist[d]
     z, zb, dt = h["zt_n"], h["zb_n"], h["dt_n"]
-    rows.append({"date": d, "zt": z, "maxb": h["max_board"], "lian": h["lianban_n"],
+    rows.append({"date": d, "zt": z, "dt": dt, "maxb": h["max_board"], "lian": h["lianban_n"],
                  "zbr": zb / max(1, z + zb), "ratio": z / max(1, dt)})
 df = pd.DataFrame(rows)
 df_all = df.copy()
@@ -131,7 +158,7 @@ if not board:
         time.sleep(0.5)
 
 n_valid = int((df["zt"] > 0).sum())
-LOAD_TAGS = ("20240101_20261123", "20240101_20261120")
+LOAD_TAGS = ("20240101_%s" % DATE, "20240101_20261123", "20240101_20261120")
 
 
 def load(code):
@@ -176,7 +203,8 @@ cls = Counter(v["grade"] for v in info.values())
 
 L = []
 L.append("=" * 80)
-L.append("A股复盘 2026-11-23｜按《A股短线交易知识问答》因素专项（M/I/C/X）组织")
+L.append("A股复盘 %s（%s）｜按《A股短线交易知识问答》因素专项（M/I/C/X）组织"
+         % (DATE_CN, WEEKDAY_CN))
 L.append("=" * 80)
 L.append("数据：东财涨停/炸板/跌停池（当日）+ 概念成分/涨幅榜 + 个股前复权日线（腾讯）；"
          "涨停池历史仅保留近 %d 个有效交易日" % n_valid)
@@ -186,14 +214,20 @@ L.append("  M1 全球流动性：N/A（DXY/VIX/美债未取）")
 L.append("  M2 货币信用：N/A（LPR/FR007/社融未取）")
 L.append("  M3 政策与制度：T+1 + 涨跌停（主板10/创业科创20/北交30/沪深主板ST5）恒定；今日无规则变更")
 L.append("  M4 经济周期：N/A")
-L.append("  M5 时间日历：周一；距月末资金考核 5 个交易日；无长假/交割")
+L.append("  M5 时间日历：%s；距月末资金考核 %d 个交易日；无长假/交割"
+         % (WEEKDAY_CN, len(pd.bdate_range(pd.Timestamp(DATE) + pd.Timedelta(days=1),
+                                          pd.Timestamp(DATE).to_period("M").end_time.normalize()))))
 L.append("  M6 事件：N/A")
 L.append("  → **M 层今日无否决信号，也不提供加仓理由**（全部 N/A 或硬约束）")
 
 L.append("\n## I 层（中观：做哪个方向）")
 if idx:
     L.append("  I4 指数相对强度：" + " ｜ ".join("%s %+.2f%%" % (k, v["pct"]) for k, v in idx.items()))
-    L.append("     → 创业板 > 深成 > 上证：**成长/小盘占优**")
+    rank_idx = sorted(idx.items(), key=lambda kv: -kv[1]["pct"])
+    L.append("     → 强弱：%s → **%s**"
+             % (" > ".join(k for k, _ in rank_idx),
+                "成长/小盘占优" if rank_idx[0][0] == "创业板指" else
+                "大盘/权重占优" if rank_idx[0][0] == "上证指数" else "深市占优（中盘）"))
 if board:
     L.append("  I2 概念强度榜（Top8，剔除“昨日xx”类回溯概念）：")
     shown = 0
@@ -212,8 +246,8 @@ else:
         hit = len(zt_codes & set(m["codes"]))
         L.append("     %-10s 涨停 %2d / 成分 %3d = **%.0f%%**"
                  % (m["name"], hit, m["n"], 100.0 * hit / m["n"]))
-L.append("     → **机器人链（执行器+人形+减速器+物理AI）合计命中 %d 家 / 146 = %.0f%%**（去重）"
-         % (n_robot, 100.0 * n_robot / len(zt)))
+L.append("     → **机器人链（执行器+人形+减速器+物理AI）合计命中 %d 家 / %d = %.0f%%**（去重）"
+         % (n_robot, len(zt), 100.0 * n_robot / len(zt)))
 L.append("  I5 概念集中度（今日 %d 家涨停 → 概念命中家数；仅覆盖 %d 个概念，是下界）："
          % (len(zt), len(hits)))
 for h in hits[:8]:
@@ -256,14 +290,36 @@ if len(df) >= 2:
     L.append("     **前 5 日均值：涨停 %.0f / 跌停 %.0f / 最高 %.1f 板 → 今日 %d / %d / %d**"
              % (prev5["zt"].mean(), prev5["dt"].mean(), prev5["maxb"].mean(),
                 hist[today]["zt_n"], hist[today]["dt_n"], hist[today]["max_board"]))
-    L.append("     → 上周为**跌停潮**（11-19/11-20 跌停 %d/%d 家），今日涨停 %d、跌停 %d：这是**冰点反转**，不是单纯高潮"
-             % (int(hist.get("20261119", {}).get("dt_n", 0) or 0),
-                int(hist.get("20261120", {}).get("dt_n", 0) or 0),
-                hist[today]["zt_n"], hist[today]["dt_n"]))
+    L.append("     → 今日涨停 %d 家（前 5 日均值 %.0f，%s）｜跌停 %d 家（前 5 日均值 %.0f）"
+             "｜最高 %d 板（前 5 日均值 %.1f）"
+             % (hist[today]["zt_n"], prev5["zt"].mean(),
+                "放量升温" if hist[today]["zt_n"] > prev5["zt"].mean() + 0.5 else
+                "缩量降温" if hist[today]["zt_n"] < prev5["zt"].mean() - 0.5 else "量能持平",
+                hist[today]["dt_n"], prev5["dt"].mean(),
+                hist[today]["max_board"], prev5["maxb"].mean()))
+    hot = prev5.loc[prev5["dt"].idxmax()]
+    L.append("     → 前 5 日跌停最重的一天是 %s（%d 家），今日跌停 %d 家；"
+             "涨停 %d 家 vs 前 5 日均值 %.0f → 情绪%s"
+             % (hot["date"], int(hot["dt"]), hist[today]["dt_n"], hist[today]["zt_n"],
+                prev5["zt"].mean(),
+                "较上周抬升" if hist[today]["zt_n"] > prev5["zt"].mean() + 0.5 else
+                "较上周回落" if hist[today]["zt_n"] < prev5["zt"].mean() - 0.5 else "与前 5 日持平"))
 if prem:
     L.append("     昨涨停(%s) %d 家 → 今日 %+.2f%%，上涨 %.0f%% / 下跌 %.0f%%"
              % (dates[-2], prem["n"], prem["mean"], 100 * prem["up"], 100 * prem["dn"]))
-    L.append("     （接口两次抓取返回 23~28 条，分页差异；均值一致）")
+    L.append("     （接口分页偶有差异：明细条数可能少于池内家数，均值按返回样本计）")
+
+# 晋级率（口径：不用 zttj.days>=2，它含“3天2板”等非连续口径会虚高）
+lian_n = int(hist[today]["lianban_n"])
+if prev_pool:
+    L.append("     晋级率（昨涨停 %d 家 → 今连板 %d 家）= %.0f%%"
+             % (len(prev_pool), lian_n, 100.0 * lian_n / len(prev_pool)))
+    if prem and prem["n"] < len(prev_pool):
+        L.append("     （溢价样本 %d 家：%d 只未返回报价，未计入均值）"
+                 % (prem["n"], len(prev_pool) - prem["n"]))
+if zbr >= 0.40:
+    L.append("     ⚠️ 炸板率 %.1f%% ≥40%%：**分歧特征**（封板不稳、次日兑现压力大）；"
+             "该读数不参与阶段标签，只作执行提示" % (100 * zbr))
 
 
 def slot(t):
@@ -276,12 +332,17 @@ sc = Counter(slot(x.get("fbt")) for x in zt)
 L.append("  X2 买点（首封时间分布 → 打板可成交性）：")
 for k, v in sc.most_common():
     L.append("     %-12s %d 家（%.0f%%）" % (k, v, 100.0 * v / len(zt)))
-L.append("     → 午后封板 %.0f%%，次日高开兑现压力大；早盘封板仅 %.0f%%"
-         % (100.0 * (sc.get("13:00-14:00", 0) + sc.get("14:00后", 0)) / len(zt),
-            100.0 * (sc.get("09:25竞价", 0) + sc.get("09:30-10:00", 0)) / len(zt)))
-L.append("  X3 卖出：阶段=%s；T 高位且 ΔT=%+.1f → 次日冲高先减，不追隔夜" % (stage, dT))
-L.append("  X4 仓位：cycle_cap=%s → 单票 ≤30%%、单笔风险 ≤1%%（高潮区只减不加）"
-         % ("0.80" if stage == "climax" else "见 config"))
+L.append("     → 早盘封板（含竞价）%.0f%%：接力资金集中在开盘 30 分钟；午后封板 %.0f%%：尾盘偷袭，次日兑现压力更大"
+         % (100.0 * (sc.get("09:25竞价", 0) + sc.get("09:30-10:00", 0)) / len(zt),
+            100.0 * (sc.get("13:00-14:00", 0) + sc.get("14:00后", 0)) / len(zt)))
+cap = cycle_cap(stage)
+L.append("  X3 卖出：阶段=%s（%s）；T=%.1f、ΔT=%+.1f → %s"
+         % (stage, cycle_label(stage), T, dT,
+            "次日冲高先减、不追隔夜" if (T >= 70 or dT >= 10)
+            else "按 3 日/止损 3% 执行，不主动加仓"))
+L.append("  X4 仓位：cycle_cap=%.2f → 单票 ≤30%%、单笔风险 ≤1%%；允许模式：%s"
+         % (cap, "、".join(k for k, v in allowed_modes(stage).items() if v) or "无（空仓）"))
+L.append("     策略提示：%s" % cycle_advice(stage))
 L.append("  X5 成本：N/A（未计当日换手/滑点）")
 L.append("  X6 可成交：竞价一字 %d 家（%.0f%%）；封单/流通中位数 %.2f%%"
          % (sc.get("09:25竞价", 0), 100.0 * sc.get("09:25竞价", 0) / len(zt),
@@ -299,4 +360,5 @@ L.append("  5) 跌停明细返回 0 条，跌停家数取接口 tc=%d" % hist[to
 L.append("  6) **首板分类覆盖率：%d/%d 有日线**；其余因腾讯 WAF（HTTP 501 反爬页）与东财 kline 断连未取，"
          "冷却后重跑 `run_review_bars.py` 可断点续传" % (sum(1 for v in info.values() if v.get("pos60") is not None), len(info)))
 
-open("output/review_20261123_v2.txt", "w", encoding="utf-8", newline="").write("\n".join(L) + "\n")
+open("output/review_%s_v2.txt" % DATE, "w", encoding="utf-8", newline="").write("\n".join(L) + "\n")
+print("[report] 已写入 output/review_%s_v2.txt" % DATE)
