@@ -192,7 +192,14 @@ for _p in glob.glob("data/cache/index_dev/*.csv"):
         IDX_CACHE[_code] = pd.read_csv(_p, parse_dates=["date"])
     except Exception:  # noqa: BLE001
         continue
-from src.factors.risk_filter import SEVERE_10D, SEVERE_30D, compute_daily_deviation  # noqa: E402
+from src.factors.risk_filter import (  # noqa: E402
+    SEVERE_10D,
+    SEVERE_30D,
+    abnormal_3d_threshold,
+    abnormal_counts,
+    compute_daily_deviation,
+)
+
 from src.utils import get_benchmark_index  # noqa: E402,E501
 
 
@@ -215,8 +222,12 @@ def _dev_of(code: str, d: pd.DataFrame, px=None, pct=None):
     if r10 is None or r30 is None:
         return None, bcode
     ratio = max(r10["deviation"] / SEVERE_10D, r30["deviation"] / SEVERE_30D)
+    abn = abnormal_counts(dd, idx_df, threshold=abnormal_3d_threshold(code), method="daily")
     return {"code": code, "bench": bcode, "dev10": r10["deviation"],
-            "dev30": r30["deviation"], "dev_ratio": ratio}, bcode
+            "dev30": r30["deviation"], "dev_ratio": ratio,
+            "abn_up_10d": None if abn is None else abn["up_count"],
+            "abn_severe": bool(abn and abn["severe_up"]),
+            "block_open": bool(abn and abn["severe_up"])}, bcode
 
 for x in zt:
     c = str(x.get("c")).zfill(6)
@@ -237,12 +248,15 @@ for x in zt:
             rec["p20"] = float(cl.iloc[-1] / cl.iloc[-21] - 1)   # 20 日涨幅（不依赖 features 键名）
     for k_src, k_dst in (("pos60", "pos60"), ("lu20", "lu20"),
                          ("hist_max_board", "hist_max_board"),
-                         ("dev10", "dev10"), ("dev30", "dev30")):
+                         ("dev10", "dev10"), ("dev30", "dev30"),
+                         ("abn_up_10d", "abn_up_10d"), ("abn_severe", "abn_severe")):
         if k_src in feats and feats[k_src] is not None:
             rec[k_dst] = feats[k_src]
     g = first_board_grade(rec["lbc"], rec["pos60"], rec["p20"],
                           rec["lu20"], rec["hist_max_board"],
-                          dev10=rec["dev10"], dev30=rec["dev30"])
+                          dev10=rec["dev10"], dev30=rec["dev30"],
+                          abn_up_10d=rec.get("abn_up_10d"),
+                          abn_severe=bool(rec.get("abn_severe")))
     rec.update({"grade": g["label"], "dev_ratio": g["dev_ratio"],
                 "dev_level": g["dev_level"], "block_open": g["block_open"]})
     info[c] = rec
@@ -362,20 +376,26 @@ _all_dev = [(c, v, True) for c, v in info.items() if v.get("dev_ratio") is not N
 _all_dev += [(v["code"], v, False) for v in _watch]
 if _all_dev:
     hot = sum(1 for _, v, _z in _all_dev if v.get("dev_ratio") is not None and v["dev_ratio"] >= 0.80)
-    red = sum(1 for _, v, _z in _all_dev if v.get("block_open"))
+    red = sum(1 for _, v, _z in _all_dev
+              if (v.get("dev_ratio") or 0) >= 1.0 or (v.get("block_open") and not v.get("abn_severe")))
+    abn_n = sum(1 for _, v, _z in _all_dev if v.get("abn_severe"))
     L.append("  **偏离红线（10/30 日累计·板块综指·逐日累加；严格基准，缺失即 N/A）**：")
     L.append("     可算 %d 只（今日涨停 %d + 近期涨停但今日未涨停 %d）→ ≥80%% 的 **%d 只**（禁隔夜）、"
-             "≥100%% 的 **%d 只**（X7 禁开仓）"
+             "≥100%% 的 **%d 只**（X7 禁开仓）、**10 日内 3 次同向异常波动的 %d 只**（严重异动·重点监控）"
              % (len(_all_dev), sum(1 for _, _, z in _all_dev if z),
-                sum(1 for _, _, z in _all_dev if not z), hot, red))
-    _top = sorted(_all_dev, key=lambda kv: -kv[1]["dev_ratio"])[:5]
+                sum(1 for _, _, z in _all_dev if not z), hot, red, abn_n))
+    _top = sorted(_all_dev, key=lambda kv: (-int(bool(kv[1].get("abn_severe"))),
+                                            -kv[1]["dev_ratio"]))[:5]
     for c, v, z in _top:
-        L.append("     %s %-6s %s dev10 %s / dev30 %s（红线 %0.0f%%）"
+        abn = v.get("abn_up_10d")
+        abn_s = ("｜10日内 %d 次同向异动★严重异动/重点监控" % abn) if v.get("abn_severe") else (
+            "｜10日内 %d 次同向异动" % abn if abn is not None else "")
+        L.append("     %s %-6s %s dev10 %s / dev30 %s（红线 %0.0f%%）%s"
                  % (c, v.get("name") or "",
                     "涨停  " if z else "未涨停",
                     "n/a" if v.get("dev10") is None else "%+.1f%%" % (100 * v["dev10"]),
                     "n/a" if v.get("dev30") is None else "%+.1f%%" % (100 * v["dev30"]),
-                    100 * v["dev_ratio"]))
+                    100 * v["dev_ratio"], abn_s))
 else:
     L.append("  **偏离红线**：N/A（缺板块基准指数历史 → 先跑 `py run_review_index.py`；不做指数替代）")
 L.append("  C1~C4：N/A（财务/治理/估值未取）")

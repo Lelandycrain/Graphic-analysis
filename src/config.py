@@ -78,6 +78,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
             "bse": 0.40,
         },
         "st_abnormal_3d": 0.15,
+        # 严重异动的第 3 条触发线（doc 12.2）：连续 lookback 个交易日内出现 times 次同向异常波动
+        "severe_abnormal": {"lookback": 10, "times": 3},
         # 次日跌停风险分（doc 12.3.4）
         "limit_down_score": {"warn_10d": 0.85, "warn_30d": 0.85, "block": 0.60, "reduce": 0.40},
         # 四事件排雷（doc 12.1；减持/质押沿用 governance.*，此处只定义解禁与商誉）

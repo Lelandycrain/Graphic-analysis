@@ -10,7 +10,9 @@
 
 严重异动（[硬约束]）:
     10 日偏离 >= +100% 或 <= -50%；30 日偏离 >= +200% 或 <= -70%
-    3 日异动（异常波动）只作 INFO 提示，**不否决开仓**（doc 12.2.1）
+    **连续 10 个交易日内出现 3 次同向异常波动**（每次=3 日偏离 ≥ 板块阈值）亦构成严重异动
+    单次 3 日异动（异常波动）只作 INFO 提示，**不否决开仓**（doc 12.2.1）；
+    但 10 日内累计 3 次同向 → 升级为严重异动，一票否决（doc 12.2 第 3 条）
 """
 from __future__ import annotations
 
@@ -40,6 +42,9 @@ SEVERE_DROP_30D = float(CONFIG["risk"].get("severe_drop_30d", -0.70))
 DEVIATION_METHOD = str(CONFIG["risk"].get("deviation_method", "daily")).lower()
 ABNORMAL_3D: Dict[str, float] = dict(CONFIG["risk"].get("abnormal_deviation_3d") or {})
 ST_ABNORMAL_3D = float(CONFIG["risk"].get("st_abnormal_3d", 0.15))
+SEVERE_ABNORMAL: Dict[str, int] = dict(
+    CONFIG["risk"].get("severe_abnormal") or {"lookback": 10, "times": 3}
+)
 LIMIT_DOWN_CFG: Dict[str, float] = dict(
     CONFIG["risk"].get("limit_down_score") or {"warn_10d": 0.85, "warn_30d": 0.85, "block": 0.60, "reduce": 0.40}
 )
@@ -200,6 +205,47 @@ def abnormal_3d_threshold(stock_code: str, stock_name: str = "") -> float:
     return float(ABNORMAL_3D.get(get_board(stock_code), 0.20))
 
 
+def abnormal_counts(
+    stock_daily: pd.DataFrame,
+    index_daily: pd.DataFrame,
+    threshold: float = 0.20,
+    lookback: Optional[int] = None,
+    times: Optional[int] = None,
+    method: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """连续 3 日偏离 ≥ 阈值 = 一次「异常波动」；统计最近 lookback 个交易日内的同向次数。
+
+    doc 12.2 第 3 条：**连续 10 个交易日内出现 3 次同向异常波动 → 严重异动**
+    （即使 10 日累计偏离不足 +100%，也构成严重异常波动、进入重点监控）。
+
+    返回 up_count / down_count / severe_up / severe_down / dates（触发日）。
+    """
+    lb = int(lookback if lookback is not None else SEVERE_ABNORMAL.get("lookback", 10))
+    tm = int(times if times is not None else SEVERE_ABNORMAL.get("times", 3))
+    if str(method or DEVIATION_METHOD).lower() == "interval":
+        return None
+    df = _aligned_returns(stock_daily, index_daily)
+    if df is None or len(df) < 3:
+        return None
+    dev3 = df["dev_daily"].rolling(3).sum()
+    tail = df.assign(dev3=dev3).dropna(subset=["dev3"]).tail(lb)
+    if tail.empty:
+        return None
+    up = tail[tail["dev3"] >= threshold]
+    down = tail[tail["dev3"] <= -threshold]
+    return {
+        "window": 3,
+        "lookback": lb,
+        "times": tm,
+        "threshold": float(threshold),
+        "up_count": int(len(up)),
+        "down_count": int(len(down)),
+        "severe_up": bool(len(up) >= tm),
+        "severe_down": bool(len(down) >= tm),
+        "dates": [str(pd.Timestamp(x).date()) for x in up["date"].tolist()],
+    }
+
+
 def next_day_limit_down_score(
     dev10: Optional[float] = None,
     dev30: Optional[float] = None,
@@ -272,6 +318,9 @@ def check_severe_deviation(
         "block_open": False,
         "info_abnormal_3d": False,
         "abnormal_3d_threshold": abnormal_3d_threshold(stock_code, stock_name),
+        "abn_up_count_10d": None,
+        "abn_down_count_10d": None,
+        "abn_severe": False,
         "risk_limit_down_next_day_score": 0.0,
         "reasons": [],
     }
@@ -287,12 +336,19 @@ def check_severe_deviation(
         result["reasons"].append("数据不足，无法计算偏离值")
         return result
 
+    abn = abnormal_counts(stock_daily, index_daily, threshold=result["abnormal_3d_threshold"],
+                          method=method)
+    if abn is not None:
+        result["abn_up_count_10d"] = abn["up_count"]
+        result["abn_down_count_10d"] = abn["down_count"]
+        result["abn_severe"] = bool(abn["severe_up"] or abn["severe_down"])
+
     dev10 = result["dev10"] or 0.0
     dev30 = result["dev30"] or 0.0
     dev3 = result["dev3"] or 0.0
 
-    severe_up = (dev10 >= SEVERE_10D) or (dev30 >= SEVERE_30D)
-    severe_down = (dev10 <= SEVERE_DROP_10D) or (dev30 <= SEVERE_DROP_30D)
+    severe_up = (dev10 >= SEVERE_10D) or (dev30 >= SEVERE_30D) or bool(abn and abn["severe_up"])
+    severe_down = (dev10 <= SEVERE_DROP_10D) or (dev30 <= SEVERE_DROP_30D) or bool(abn and abn["severe_down"])
     result["triggered"] = bool(severe_up or severe_down)
     result["deviation_level"] = classify_deviation_level(result["dev10"], result["dev30"])
     result["info_abnormal_3d"] = bool(dev3 >= result["abnormal_3d_threshold"])
@@ -318,6 +374,16 @@ def check_severe_deviation(
         if dev30 <= SEVERE_DROP_30D:
             result["reasons"].append(
                 f"30日偏离值 {dev30:.1%} <= {SEVERE_DROP_30D:.0%}，严重异常下跌"
+            )
+        if abn is not None and abn["severe_up"]:
+            result["reasons"].append(
+                f"连续 {abn['lookback']} 个交易日内出现 {abn['up_count']} 次同向异常波动"
+                f"（3日偏离 ≥ {abn['threshold']:.0%}），构成严重异常波动 → 重点监控"
+            )
+        if abn is not None and abn["severe_down"]:
+            result["reasons"].append(
+                f"连续 {abn['lookback']} 个交易日内出现 {abn['down_count']} 次同向异常下跌"
+                f"（3日偏离 ≤ -{abn['threshold']:.0%}），构成严重异常波动 → 重点监控"
             )
     elif result["deviation_level"] in LEVEL_BLOCK:
         result["level"] = "warning"

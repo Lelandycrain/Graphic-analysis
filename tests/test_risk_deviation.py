@@ -96,17 +96,26 @@ def test_three_day_info_does_not_block():
 
 def test_warning_levels_and_severe():
     index = _flat_index(40)
-    # 7 天 +10% -> dev10 = 70% -> YELLOW：提示但不否决
-    y = check_severe_deviation("600000", _jump(k=7), index)
+    # 创业板（3 日异动阈值 30%）：10 天 +7% -> dev10 = 70% -> YELLOW，且无 3 次同向异动
+    y = check_severe_deviation("300750", _jump(k=10, rate=0.07), index)
     assert y["deviation_level"] == "YELLOW"
+    assert y["abn_up_count_10d"] == 0
     assert y["level"] == "watch" and y["block_open"] is False
-    # 8 天 -> 80% -> ORANGE：禁止开仓
-    o = check_severe_deviation("600000", _jump(k=8), index)
+    # 10 天 +8.5% -> 85% -> ORANGE：禁止开仓
+    o = check_severe_deviation("300750", _jump(k=10, rate=0.085), index)
     assert o["deviation_level"] == "ORANGE"
     assert o["level"] == "warning" and o["block_open"] is True
-    # 10 天 -> 100% -> 触发严重异动
+    # 主板 10 天 +10% -> dev10 = 100% -> 触发严重异动（累计偏离这条线）
     s = check_severe_deviation("600000", _jump(k=10), index)
     assert s["level"] == "severe" and s["triggered"] is True and s["block_open"] is True
+
+
+def test_main_board_yellow_but_three_abnormals_is_severe():
+    """主板 +10%×7：dev10 = 70%（YELLOW 区），但 10 日内已 5 次同向异动 → 升级严重异动（v6.18）。"""
+    r = check_severe_deviation("600000", _jump(k=7), _flat_index(40))
+    assert r["deviation_level"] == "YELLOW"
+    assert r["abn_up_count_10d"] >= 3 and r["abn_severe"] is True
+    assert r["level"] == "severe" and r["block_open"] is True
 
 
 def test_downside_severe():

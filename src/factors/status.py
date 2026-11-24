@@ -182,11 +182,22 @@ def first_board_features(df: pd.DataFrame, code: str,
     out["hist_max_board"] = int(best)
     if index_df is not None and not getattr(index_df, "empty", True):
         try:
-            from src.factors.risk_filter import compute_daily_deviation
+            from src.factors.risk_filter import (
+                abnormal_3d_threshold,
+                abnormal_counts,
+                compute_daily_deviation,
+            )
 
             for w in (10, 30):
                 r = compute_daily_deviation(df, index_df, w)
                 out[f"dev{w}"] = None if r is None else r["deviation"]
+            abn = abnormal_counts(df, index_df,
+                                  threshold=abnormal_3d_threshold(code),
+                                  method="daily")
+            if abn is not None:
+                out["abn_up_10d"] = abn["up_count"]
+                out["abn_down_10d"] = abn["down_count"]
+                out["abn_severe"] = bool(abn["severe_up"] or abn["severe_down"])
         except Exception as e:  # noqa: BLE001
             logger.debug("首板偏离值计算失败: %s", e)
     return out
@@ -199,6 +210,8 @@ def first_board_grade(board: int,
                       hist_max_board: int = 0,
                       dev10: Optional[float] = None,
                       dev30: Optional[float] = None,
+                      abn_up_10d: Optional[int] = None,
+                      abn_severe: bool = False,
                       config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """首板分档（阈值在 `config: status.first_board`，[需回测校准]）。
 
@@ -247,6 +260,12 @@ def first_board_grade(board: int,
             red.append(f"预警区 {dev_level}")
         if dev_red:
             red.append("已达严重异动阈值（X7 禁开仓）")
+    if abn_severe:
+        red.append(f"10 日内 {abn_up_10d} 次同向异常波动 → 严重异动/重点监控（X7 禁开仓）")
+    elif abn_up_10d is not None and abn_up_10d >= 2:
+        red.append(f"10 日内已 {abn_up_10d} 次同向异常波动（3 次即严重异动）")
+    dev_hot = dev_hot or bool(abn_severe)
+    dev_red = dev_red or bool(abn_severe)
 
     b = int(board or 0)
     if b >= 2:
@@ -281,6 +300,7 @@ def first_board_grade(board: int,
     return {"label": label, "board": b, "pos60": pos60, "pct20": pct20,
             "limit_up_20d": int(limit_up_20d), "hist_max_board": int(hist_max_board),
             "dev10": dev10, "dev30": dev30, "dev_ratio": dev_ratio, "dev_level": dev_level,
+            "abn_up_10d": abn_up_10d, "abn_severe": bool(abn_severe),
             "dev_hot": bool(dev_hot), "block_open": bool(dev_red),
             "reasons": reasons, "cap_mult": 1.0, **play}
 
@@ -292,6 +312,10 @@ def format_first_board_line(res: Mapping[str, Any]) -> str:
     dev = ""
     if res.get("dev_ratio") is not None:
         dev = f"｜偏离 {res['dev_ratio']:.0%} 阈值（{res.get('dev_level')}）"
+    if res.get("abn_severe"):
+        dev += f"｜10 日内 {res.get('abn_up_10d')} 次同向异常波动（严重异动）"
+    elif res.get("abn_up_10d") is not None:
+        dev += f"｜10 日内 {res.get('abn_up_10d')} 次同向异常波动"
     return (f"C6 首板: {res.get('label')}｜{'；'.join(res.get('reasons') or [])}{dev}"
             f"｜最长持 {res.get('max_hold_days')} 日｜隔夜 {res.get('overnight')}")
 

@@ -1007,7 +1007,7 @@ risk_limit_down_next_day_score >= 0.6    # 次日跌停高风险
 |---|---|
 | 连续 10 个交易日偏离值累计 | +100%（或 −50%） |
 | 连续 30 个交易日偏离值累计 | +200%（或 −70%） |
-| 连续 10 个交易日内 3 次异常波动 | 亦构成严重异动 |
+| 连续 10 个交易日内 **3 次同向异常波动** | 亦构成严重异动（每次 = 3 日偏离 ≥ 板块阈值）｜✅ 已落地 v6.18：`risk_filter.abnormal_counts()`；**即使 10 日累计偏离 < +100%，达到 3 次即严重异动** |
 
 **异常波动（连续 3 日偏离值累计）按板块区分，[硬约束]：**
 
@@ -1029,6 +1029,7 @@ dev_daily_t = 个股当日涨跌幅 − 基准指数当日涨跌幅      # 逐�
 偏离值(近30日) = Σ dev_daily（最近 30 个交易日）
 若 偏离值(近10日) >= +100%  -> 严重异动风险，禁买（[硬约束]）
 若 偏离值(近30日) >= +200%  -> 严重异动风险，禁买（[硬约束]）
+若 最近10个交易日内 count(3日偏离 >= 板块阈值) >= 3 -> 严重异动（重点监控），禁买（[硬约束]）
 若 max(偏离值/阈值) >= 80%  -> 预警，避免开仓（[需回测校准]）
 ```
 
@@ -1043,7 +1044,7 @@ dev_daily_t = 个股当日涨跌幅 − 基准指数当日涨跌幅      # 逐�
 | 监管动作 | 公司自查 + 发公告（可能停牌 1 天） | 交易所重点监控 + 账户限制 |
 | 复牌表现 | 通常**不跌停**，甚至继续涨 | 大概率**跌停开盘** |
 | 对短线影响 | 小，甚至"利空出尽"是买点 | **致命（无法卖出）** |
-| 排雷处理 | **INFO 提示，不否决** | **硬约束，一票否决** |
+| 排雷处理 | **单次只作 INFO 提示，不否决**；但 **10 日内累计 3 次同向 → 升级为严重异动，一票否决** | **硬约束，一票否决** |
 
 **结论**：排雷权重**完全倾斜到 10 日/30 日**；3 日只记录为 `info_abnormal_3d`，不参与否决。
 
@@ -1538,7 +1539,7 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | 个股 `stk_` | `seal_ratio` / `theme_purity` / `main_net_inflow_5d` / `popularity_rank` / `break_key_level`（A7~A11 输入名） | 封板质量 / 题材纯度 / 5 日主力净额 / 人气排名 / 突破关键位（权重合计 0.25） | ✅ 输入+打分 | `strong_score.stock_score` 参数；解析见 `seal_ratio_from_row` / `theme_purity` / `inflow_5d_from_df` / `hot_rank_map` / `break_key_level_series`（详见 13.1） |
 | 龙头 `ldr_` | `board_count` / `seal_fund` / `first_seal_time` | 连板、封单额、首封时间 | 部分 | `leader.leader_score`（有首封时间，封单只有绝对额、无封成比） |
 | 龙头 `ldr_` | `leader_score`（0~100）/ `leader_score_v2`（返回 `score` / `veto` / `reasons`） | 龙头排序分；角色 leader/mid/follow 由 `status_rank` 给出 | 部分 | `factors/leader.py` / `strategy/leader_gate.py` / `factors/status.py` |
-| 排雷 `risk_` | `dev3` / `dev10` / `dev30` / `deviation_level` / `info_abnormal_3d` / `risk_limit_down_next_day_score` | 见第 12 章；偏离值**逐日累加**（`deviation_method=daily`） | ✅ | `risk_filter.py` / `tail_risk.py` |
+| 排雷 `risk_` | `dev3` / `dev10` / `dev30` / `deviation_level` / `info_abnormal_3d` / `abn_up_10d` / `abn_severe` / `risk_limit_down_next_day_score` | 见第 12 章；偏离值**逐日累加**（`deviation_method=daily`） | ✅ | `risk_filter.py` / `tail_risk.py` |
 | 排雷 `risk_` | `unlock_ratio_30d()` / `reduce_plan_ratio()` / `pledge_ratio()` / `goodwill_ratio()` | 解禁/减持/质押/商誉比例（0~1） | ✅ 计算+闸门 | `src/factors/risk_events.py`（`risk_event_gate`；取数由调用方提供） |
 | 排雷 `risk_` | `deviation_level`（四级）/ `risk_limit_down_next_day_score` | 第 12.3.3 / 12.3.4 节 | ✅ | `risk_filter.py` |
 | 事件 `evt_` | `shock_level`（none/euphoria/minor/major/crisis） | QVIX/人民币/美债 1·5 日跳变 + 指数方向 | ✅ | `src/factors/events.py` |
@@ -1698,6 +1699,7 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | **v6.15** | 2026-11-23 | **偏离值判据接通真实指数源（此前为 N/A）**：① 新增 `run_review_index.py`（baostock，指数不复权）取 000002 / 399107 / 399102 日线，（000688 科创板50 本机返回 0 行，科创板票暂缺 dev）；② `run_review_report.py` 自动加载 `data/cache/index_dev/*.csv`，按板块映射基准指数，对每只涨停股算 **10/30 日累计偏离**（`risk_filter.compute_daily_deviation`，逐日累加）并送入 `first_board_grade`；C6 新增「偏离红线」统计行（≥80% 禁隔夜、≥100% 禁开仓）；③ 修 report 的日期取值：**标题/数据一律以 `hist` 最后一天为准**（此前标题硬编码 11-23，而数据已更新到 11-24，出现标题与内容错位）；④ `run_review.py` 流程插入指数取数步骤。**实测（11-23，95 只可算）**：4 只被点名股 dev10/dev30 = 冰山冷热 +45%/+120%、九阳 +30%/+86%、华东重机 +66%/+66%、北纬科技 +76%/+78%（红线 76%，最接近）；**0/95 越过 80% 红线** |
 | **v6.16** | 2026-11-24 | **复盘流水线“日期化” + 简版脚本（首次跑 11-24）**：① `run_review.py` / `run_review_fetch.py` / `run_review_report.py` 全部接受 `[YYYYMMDD]`、**默认今天**；标题/星期/距月末交易日/输出文件名/日线缓存 tag 由日期推导，**不再写死 11-23、不再覆盖历史报告**。② 修 `run_review_report.py` 的 **`KeyError: 'dt'`**（分位面板缺 `dt` 列，导致“前 5 日均值 vs 今日”整段从未生效），并新增 **晋级率（昨涨停→今连板）** 与 **炸板率 ≥40% 的分歧提示**（只作读数，不改阶段标签）。③ 指数 `qt/stock/get` 的 f43 常空 → 加 **`ulist.np` 批量报价兜底**；I4 的“创业板>深成>上证”改为按当日实际强弱排序（11-24 实测为 **上证>创业板>深成**）。④ X3/X4 改为调用 `src/strategy/emotion_cycle`（`cycle_cap`/`allowed_modes`/`advice`），不再手写 0.80 或“见 config”。⑤ 新增 `run_review_brief.py` → `output/review_<date>.txt`（此前简版是手写的，现为脚本可复现）。⑥ 11-24 实测：涨停 **55**／炸板 **68（率 55.3%）**／跌停 2／最高 4 板／连板 30；昨涨停溢价 **+4.24%**（上涨 74%）、晋级率 **21%**；T=52.4（16 日分位）、ΔT=+41.9 → 阶段 **fermentation**，配合炸板率提示按“高位分歧”执行 |
 | **v6.17** | 2026-11-24 | **偏离值严格基准 + 红线监控覆盖非涨停（用户指正）**：① **禁止指数替代**：删除 `BOARD_IDX` 的 `bse→000002` 代理与 `get_board` 兜底，统一走 `src/utils.get_benchmark_index()`；该板块基准取不到 → dev = **N/A**（不拿上证代替北交所/科创板）。② `run_review_index.py` 增 **899050 北证50**，并把"有缓存即跳过"改为**未到当日就重取**（此前 000688 因缓存为空长期 N/A）。③ **红线监控扩大候选池**：从"仅今日涨停"改为「今日涨停 ∪ 近 6 个交易日涨停（含今日未涨停）」，用快照补当日收盘后算 dev10/dev30 → **修掉"昨日接近红线、今日未涨停"被漏算的口径 bug**。④ 报告「偏离红线」段列 top5 并标 **涨停/未涨停**；⑤ 12.3.2 补"代码严格按板块基准、缺失即 N/A"，附录E 指数行同步（000688/899050 取不到 → 对应板块 N/A，不替代）。**11-24 实测**：可算 **122 只**（今日涨停 55 + 近期涨停未涨停 67）→ **≥80% 为 0、≥100% 为 0**；北纬科技 **dev10 +77.6%（78%）**、华东重机 74%、凡拓数创 dev30 +130.6%（65%） |
+| **v6.18** | 2026-11-24 | **补上严重异动的第 3 条触发线（用户指正：北纬科技已进重点监控）**：① 新增 `risk_filter.abnormal_counts()`：连续 3 日偏离 ≥ 板块阈值记一次「异常波动」，统计最近 `lookback`（默认 10）个交易日内的**同向次数**，≥ `times`（默认 3）即判严重异动；阈值复用 `risk.abnormal_deviation_3d`（主板 20%/创业板·科创板 30%/北交所 40%/ST 15%），新增配置 `risk.severe_abnormal: {lookback: 10, times: 3}`。② `check_severe_deviation()` 把它并入 `triggered` / `block_open`，新增返回 `abn_up_count_10d` / `abn_down_count_10d` / `abn_severe`，reasons 写明“构成严重异常波动 → 重点监控”。③ `first_board_features()` 增 `abn_up_10d` / `abn_severe`；`first_board_grade()` 新增同名入参，严重异动 → `block_open=True`、持有期 0、禁隔夜。④ 复盘“偏离红线”段增统计「10 日内 3 次同向异常波动的 N 只」，并把该类个股排到 top5 之前。**实测（2026-11-24）**：北纬科技 10 日累计偏离仅 **+77.6%（< +100%）**，但近 10 个交易日3 日偏离 ≥ +20% 出现 **6 次**（11-12/13/16/20/23/24）→ **构成严重异动、重点监控**；旧实现只判累计偏离 → 漏判。⑤ 新增测试 `tests/test_severe_abnormal.py`（5 项）：<100% 但 3 次同向 → 触发；温和上涨不触发；涨跌互现不算同向；C6 分档 block_open / 2 次预警 |
 
 ---
 
@@ -1764,7 +1766,7 @@ dev_daily_t = 个股当日涨跌幅 - 基准指数当日涨跌幅
 | 日报输出 | `src/output/signal_report.py` | 情绪 + **大盘形态** + **板块阶段** + 龙头 + 候选 + **13.2 强势分（候选首票，带方向标记）** + **7.7 情绪拐点** |
 | 因子方向体检 | `src/research/factor_sign.py`、`main.py factor-sign` | IC + 分层单调性 → 正向/反向/剔除 |
 | 第 9 章（开仓） | `src/strategy/entry_rules.py`、`entry_scan.py` | 四型买点 + 盈亏比闸门 + 节点检查 |
-| 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值逐日累加 + 四级预警 + 次日跌停分 |
+| 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值逐日累加 + 四级预警 + **10 日内 3 次同向异常波动（`abnormal_counts`）** + 次日跌停分 |
 | 第 13 章（强势股） | `src/factors/technical.py`、**`src/factors/strong_score.py`**、`selection` 配置 | 11 因子评分（A1~A11）+ 分级；缺失因子自动归一 |
 | **G4/13.2 验证** | `run_pullback_study.py` | 缩量回踩期望（vs 基准）+ 6 因子分数五分组 / 时序 IC（**原分与反向分并列**），**分全样本 / 2019-2023 / 2024-2026 三段**，均按日 cluster |
 | **每日复盘（M/I/C/X）** | `run_review.py` + `run_review_fetch.py` / `run_review_bars.py` / `run_review_report.py` | 涨停池/炸板池 → 概念成分 → 个股日线（可断点续传）→ 按**因素专项**出报告（`output/review_<date>_v2.txt`）；**支持 `[YYYYMMDD]` 参数，默认今天，只写当日文件不覆盖历史** |
