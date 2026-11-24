@@ -338,9 +338,9 @@ for c in ("000530", "002242", "002685", "002148"):
         continue
     dev = ""
     if v.get("dev_ratio") is not None:
-        dev = "｜dev10 %s / dev30 %s（红线 %.0f%%）" % (
-            "n/a" if v.get("dev10") is None else "%+.1f%%" % (100 * v["dev10"]),
-            "n/a" if v.get("dev30") is None else "%+.1f%%" % (100 * v["dev30"]),
+        dev = "｜dev10 %s / dev30 %s（红线 %.1f%%）" % (
+            "n/a" if v.get("dev10") is None else "%+.2f%%" % (100 * v["dev10"]),
+            "n/a" if v.get("dev30") is None else "%+.2f%%" % (100 * v["dev30"]),
             100 * v["dev_ratio"])
     L.append("     %s %-6s %d板 位置%s 20日%s 20日涨停%d次 历史最高%d板%s → **%s**"
              % (c, v["name"], v["lbc"],
@@ -390,11 +390,11 @@ if _all_dev:
         abn = v.get("abn_up_10d")
         abn_s = ("｜10日内 %d 次同向异动★严重异动/重点监控" % abn) if v.get("abn_severe") else (
             "｜10日内 %d 次同向异动" % abn if abn is not None else "")
-        L.append("     %s %-6s %s dev10 %s / dev30 %s（红线 %0.0f%%）%s"
+        L.append("     %s %-6s %s dev10 %s / dev30 %s（红线 %0.1f%%）%s"
                  % (c, v.get("name") or "",
                     "涨停  " if z else "未涨停",
-                    "n/a" if v.get("dev10") is None else "%+.1f%%" % (100 * v["dev10"]),
-                    "n/a" if v.get("dev30") is None else "%+.1f%%" % (100 * v["dev30"]),
+                    "n/a" if v.get("dev10") is None else "%+.2f%%" % (100 * v["dev10"]),
+                    "n/a" if v.get("dev30") is None else "%+.2f%%" % (100 * v["dev30"]),
                     100 * v["dev_ratio"], abn_s))
 else:
     L.append("  **偏离红线**：N/A（缺板块基准指数历史 → 先跑 `py run_review_index.py`；不做指数替代）")
