@@ -145,6 +145,21 @@ def test_tag_coverage_and_sina_parse():
     assert mod.parse_sina_class("garbage") == {}
 
 
+def test_auto_per_segment_fallback():
+    """tag_field="auto"：概念命中用概念，概念缺失退该环节 ind_tags，并标注 source。"""
+    zt = [{"code": "000010", "name": "整机H", "lbc": 2}]
+    r = chain_strength("T", zt, IND, chain=CHAIN, tag_field="auto")
+    assert r["rows"][0]["source"] == "industry" and r["rows"][0]["n_zt"] == 1
+    assert r["n_ind_seg"] >= 1
+    # 概念可用时优先概念
+    r2 = chain_strength("T", [{"code": "000001", "name": "整机A"}], MEMBERS,
+                        chain=CHAIN, tag_field="auto")
+    assert r2["rows"][0]["source"] == "concept"
+    # 两边都没有 → none
+    r3 = chain_strength("T", [{"code": "000010"}], {}, chain=CHAIN, tag_field="auto")
+    assert r3["n_none_seg"] == len(r3["rows"])
+
+
 def test_industry_members_loader(tmp_path):
     """本地 code_industry.json → {行业名: codes}（三层行业都收录）。"""
     import json

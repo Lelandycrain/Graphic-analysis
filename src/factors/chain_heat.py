@@ -160,10 +160,12 @@ def chain_strength(theme: str,
                    tag_field: str = "tags") -> Dict[str, Any]:
     """算一条链各环节的当日强度（涨停 + 炸板）。
 
-    `zb_rows`：炸板池行（同样需 code，可选 name）。给了就额外算
-    `n_zb` 与 `zb_rate = n_zb / (n_zt + n_zb)`（环节内分歧度）。
-    `tag_field`：用哪一列标签匹配 —— "tags"（东财概念，默认）/ "ind_tags"（行业兜底，
-    仅在概念成分不可得时使用，避免行业宽口径把比例冲淡）。
+    `zb_rows`：炸板池行（同样需 code，可选 name）。
+    `tag_field`：
+      · "tags"     只用概念标签（最准，但概念不可得时该环节为空）
+      · "ind_tags" 只用行业兜底
+      · "auto"（推荐）**逐环节**：先用概念标签，匹配不到再用该环节的 ind_tags，
+                    每行标注 `source` = concept / industry / none
     """
     cmap = dict(chain) if chain is not None else load_chain_map(config)
     if theme not in cmap:
@@ -190,8 +192,20 @@ def chain_strength(theme: str,
     theme_codes: set = set()
     for role in ROLE_ORDER:
         for seg in (spec.get(role) or []):
-            tags = list(seg.get(tag_field) or ([] if tag_field != "tags" else seg.get("tags")) or [])
+            if tag_field == "auto":
+                tags = list(seg.get("tags") or [])
+                src = "concept"
+            else:
+                tags = list(seg.get(tag_field) or ([] if tag_field != "tags" else seg.get("tags")) or [])
+                src = "concept" if tag_field == "tags" else "industry"
             m = _match_tags(tags, index)
+            if tag_field == "auto" and not m["codes"]:
+                ind = list(seg.get("ind_tags") or [])
+                if ind:
+                    m = _match_tags(ind, index)
+                    src = "industry" if m["codes"] else "none"
+                else:
+                    src = "none"
             seg_codes = m["codes"]
             theme_codes |= seg_codes
             hit = sorted(((zt_map[c]["lbc"], c, zt_map[c]["name"])
@@ -202,6 +216,7 @@ def chain_strength(theme: str,
                 "role": role, "role_cn": ROLE_CN.get(role, role),
                 "segment": seg.get("name") or "/".join(tags[:2]),
                 "tags": tags, "matched": m["matched"], "missing_tags": m["missing"],
+                "source": src if seg_codes else "none",
                 "n_member": len(seg_codes), "n_zt": n_zt, "n_zb": n_zb,
                 "ratio_of_member": (n_zt / len(seg_codes)) if seg_codes else None,
                 "zb_rate": (n_zb / (n_zt + n_zb)) if (n_zt + n_zb) else None,
@@ -239,6 +254,9 @@ def chain_strength(theme: str,
         "idle": [f"{r['role_cn']}·{r['segment']}" for r in idle],
         "position": position,
         "missing_tags": sorted({t for r in rows for t in r["missing_tags"]}),
+        "n_concept_seg": sum(1 for r in rows if r.get("source") == "concept"),
+        "n_ind_seg": sum(1 for r in rows if r.get("source") == "industry"),
+        "n_none_seg": sum(1 for r in rows if r.get("source") == "none"),
     }
 
 

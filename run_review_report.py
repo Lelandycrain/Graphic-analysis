@@ -361,11 +361,17 @@ try:
                          (_cached.get("_meta") or {}).get("source") or "?",
                          len([k for k in _cached if not k.startswith("_")]))
                       if _cached else "未抓链成分缓存（跑 `py run_chain_fetch.py`）")
-        # 口径选择：概念标签覆盖率 ≥50% 才用概念口径，否则退行业兜底（避免少量概念把口径带偏）
-        _cov = tag_coverage(_members_all, tag_field="tags")
-        _tf = "tags" if _cov >= 0.5 else "ind_tags"
-        _mode = (f"概念口径（标签覆盖 {_cov:.0%}）" if _tf == "tags"
-                 else f"**行业兜底口径（概念标签仅覆盖 {_cov:.0%}，粒度偏粗）**")
+        # 口径：逐环节自动（概念优先，缺失退行业），并统计各来源环节数
+        _tf = "auto"
+        _rank = []
+        for _t in _themes:
+            _r = chain_strength(_t, _zt_rows, _members_all, zb_rows=_zb_rows, tag_field=_tf)
+            _rank.append((_r.get("n_chain_zt") or 0, _t, _r))
+        _rank.sort(reverse=True, key=lambda x: x[0])
+        _seg = _rank[0][2] if _rank else {}
+        _mode = ("混合口径（概念环节 %d / 行业兜底 %d / 无数据 %d）"
+                 % (_seg.get("n_concept_seg", 0), _seg.get("n_ind_seg", 0),
+                    _seg.get("n_none_seg", 0))) if _seg else "无数据"
         L.append("  I5 产业链传导（chain_map %d 条链；%s；%s；输入=涨停 %d + 炸板 %d）："
                  % (len(_themes), _cache_tag, _mode, len(_zt_rows), len(_zb_rows)))
         try:
@@ -373,19 +379,14 @@ try:
                 wind_summary(_zt_rows, _members_all, zb_rows=_zb_rows, tag_field=_tf)))
         except Exception:  # noqa: BLE001
             pass
-        _rank = []
-        for _t in _themes:
-            _r = chain_strength(_t, _zt_rows, _members_all, zb_rows=_zb_rows,
-                                tag_field=_tf)
-            _rank.append((_r.get("n_chain_zt") or 0, _t, _r))
-        _rank.sort(reverse=True, key=lambda x: x[0])
         for _n, _t, _r in _rank[:2]:
             L.append("     " + format_chain_line(_r))
             for _row in _r["rows"]:
                 if _row["n_zt"] == 0 and _row.get("n_zb", 0) == 0:
                     continue
-                L.append("       · %s·%s：涨停 %d/%d（%s）最高 %d 板｜炸板 %d（炸板率 %s）｜%s%s"
-                         % (_row["role_cn"], _row["segment"], _row["n_zt"],
+                L.append("       · [%s]%s·%s：涨停 %d/%d（%s）最高 %d 板｜炸板 %d（炸板率 %s）｜%s%s"
+                         % ("概念" if _row.get("source") == "concept" else "行业",
+                            _row["role_cn"], _row["segment"], _row["n_zt"],
                             _row["n_member"],
                             "n/a" if _row["ratio_of_member"] is None
                             else "%.0f%%" % (100 * _row["ratio_of_member"]),
