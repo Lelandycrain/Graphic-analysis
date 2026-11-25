@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""复盘简版（数据速览）：output/review_<date>.txt
+"""【历史版本·已并入主脚本】复盘简版（数据速览）：output/review_<date>.txt
+
+⚠️ 日常请用 `run_review_ths.py`（X 层已含梯队/封单/首封时间等绝对口径读数）。
 
 用法：py run_review_brief.py [YYYYMMDD]      # 默认今天
 依赖：_rv_data.json（先跑 run_review_fetch.py）

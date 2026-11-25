@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """每日情绪落盘（为 60 日温度累积样本）。
 
+⚠️ 已被 `run_pool_history.py` 取代（后者口径更全：含最高板/连板/封板率，且支持历史回补）。
+   保留仅为兼容旧的 review_history.csv 读者。
+
 为什么需要：涨停池接口只保留近 15 个交易日，单次复盘**永远凑不够 60 日分位**。
 本脚本每天落一行到 `data/cache/review_history.csv`，累积 60 个交易日后
 `run_review_report.py` 就能用与代码一致的 60 日口径算 T。

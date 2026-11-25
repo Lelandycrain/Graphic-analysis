@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-"""一键复盘（按《A股短线交易知识问答》M/I/C/X 因素专项输出）。
+"""【历史版本·已被取代】一键复盘（按《A股短线交易知识问答》M/I/C/X 因素专项输出）。
+
+⚠️ 日常请用：`py run_review_ths.py [YYYYMMDD]`（同花顺口径，见 docs/复盘脚本说明.md）
 
 用法：py run_review.py [YYYYMMDD]      # 默认今天
 流程：run_review_fetch.py → run_review_bars.py → run_review_report.py

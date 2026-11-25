@@ -184,6 +184,75 @@ def load_cache() -> Dict[str, Any]:
         return {}
 
 
+PE_HIST = os.path.join("data", "cache", "pe_history.csv")
+
+
+def append_pe_snapshot(date: str, val: Dict[str, Dict[str, Any]],
+                       path: str = PE_HIST) -> Dict[str, Any]:
+    """把当日 PE/PB 快照落盘（**每日一行，用于日后算 I3 估值分位**）。
+
+    返回当日全样本统计（样本数、PE 中位、PB 中位）；同日重复运行会**覆盖**该日行。
+    """
+    rows = []
+    for code, v in (val or {}).items():
+        if not isinstance(v, dict):
+            continue
+        pe, pb = v.get("pe_ttm"), v.get("pb")
+        if pe is None and pb is None:
+            continue
+        rows.append((code, pe, pb))
+    if not rows:
+        return {}
+    import statistics
+
+    pes = sorted(pe for _, pe, _ in rows if pe is not None and pe > 0)
+    pbs = sorted(pb for _, _, pb in rows if pb is not None)
+    header = "date,code,pe_ttm,pb\n"
+    lines = ["%s,%s,%s,%s" % (date, c, "" if pe is None else pe,
+                              "" if pb is None else pb) for c, pe, pb in rows]
+    # 读旧文件，剔除同日
+    old = []
+    try:
+        txt = io.open(path, encoding="utf-8").read().splitlines()
+        if txt and txt[0].startswith("date,"):
+            old = [ln for ln in txt[1:] if ln and not ln.startswith(date + ",")]
+    except Exception:  # noqa: BLE001
+        pass
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    io.open(path, "w", encoding="utf-8").write(
+        header + "\n".join(sorted(old) + lines) + "\n")
+    return {"n": len(rows), "pe_median": statistics.median(pes) if pes else None,
+            "pb_median": statistics.median(pbs) if pbs else None,
+            "pe_pos": len(pes)}
+
+
+def pe_percentile(value: float, date: str, path: str = PE_HIST,
+                  lookback: int = 60) -> Optional[Dict[str, Any]]:
+    """当日全样本 PE 中位在**历史各日 PE 中位**中的分位（0~100）。
+
+    历史不足 5 个交易日 → 返回 None（不假装有分位）。
+    """
+    try:
+        import pandas as pd
+
+        df = pd.read_csv(path, dtype={"date": str})
+    except Exception:  # noqa: BLE001
+        return None
+    if df.empty or "pe_ttm" not in df:
+        return None
+    df = df[df["pe_ttm"].notna() & (df["pe_ttm"] > 0)]
+    if df.empty:
+        return None
+    med = df.groupby("date")["pe_ttm"].median().sort_index()
+    hist = med[med.index < date].tail(lookback)
+    if len(hist) < 5:
+        return None
+    pct = (hist < value).sum() / len(hist) * 100
+    return {"pct": round(float(pct), 1), "days": int(len(hist)),
+            "median_now": float(value), "median_min": float(hist.min()),
+            "median_max": float(hist.max())}
+
+
 def save_cache(data: Dict[str, Any]) -> None:
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     io.open(CACHE, "w", encoding="utf-8").write(json.dumps(data, ensure_ascii=False))

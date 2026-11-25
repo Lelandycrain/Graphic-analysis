@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""复盘报告：按因素专项（M/I/C/X）组织输出。
+"""【历史版本·已被取代】复盘报告：按因素专项（M/I/C/X）组织输出。
+
+⚠️ 日常请用 `run_review_ths.py`（同花顺口径 + 26 因素 + 资金面/新闻面/主线支线）。
+   本脚本保留仅用于与旧结论对比；见 docs/复盘脚本说明.md。
 
 用法：py run_review_report.py [YYYYMMDD]      # 默认 20261123
 依赖：_rv_data.json / _rv_aux.json（先跑 run_review_fetch.py、run_review_bars.py）

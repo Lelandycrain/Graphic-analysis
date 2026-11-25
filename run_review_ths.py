@@ -465,6 +465,23 @@ try:
                ("%.2f" % pbs[len(pbs) // 2]) if pbs else "-",
                ("%.0f" % sorted(v["mktcap_yi"] for v in val.values()
                                 if v.get("mktcap_yi"))[max(0, len(val) // 2)]) if val else "-"))
+        try:                                     # I3 估值分位（需 pe_history.csv 累积）
+            from src.data.fin_metrics import pe_percentile
+
+            pes_pos = sorted(val[c]["pe_ttm"] for c in have
+                             if (val[c].get("pe_ttm") or 0) > 0)
+            if pes_pos:
+                med_pe = pes_pos[len(pes_pos) // 2]
+                pct = pe_percentile(med_pe, D)
+                if pct:
+                    log("     I3 估值分位：涨停池 PE 中位 %.1f → 近 %d 日历史分位 %.0f%%"
+                        "（区间 %.0f~%.0f）"
+                        % (med_pe, pct["days"], pct["pct"], pct["median_min"], pct["median_max"]))
+                else:
+                    log("     I3 估值分位：PE 中位 %.1f；历史不足 5 日（pe_history.csv 累积中）"
+                        % med_pe)
+        except Exception as e:  # noqa: BLE001
+            log("     I3 估值分位：N/A（%s）" % type(e).__name__)
         today_d = pd.Timestamp(D)
         near_unlock, recently_cut, abnormal = [], [], []
         for c in have:

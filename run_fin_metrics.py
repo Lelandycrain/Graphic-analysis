@@ -18,9 +18,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-from src.data.fin_metrics import (PARSE_VERSION, fetch_sina_fin, fetch_tencent,
-                                  fetch_ths_page, load_cache, parse_ths_events,
-                                  parse_ths_unlock, save_cache)
+from src.data.fin_metrics import (PARSE_VERSION, append_pe_snapshot, fetch_sina_fin,
+                                  fetch_tencent, fetch_ths_page, load_cache,
+                                  parse_ths_events, parse_ths_unlock, save_cache)
 
 UA_THS = {"User-Agent": "Mozilla/5.0", "Referer": "https://data.10jqka.com.cn/"}
 FIELDS = "199112,10,9001,330323,330324,330325,9002,330329"
@@ -72,12 +72,16 @@ def main() -> None:
     with ThreadPoolExecutor(max_workers=4) as ex:
         list(ex.map(one, codes))
     save_cache(cache)
+    snap = append_pe_snapshot(date, val)          # I3：每日 PE/PB 快照（日后算分位）
     ok_fin = sum(1 for c in codes if (cache.get(c) or {}).get("fin"))
     ok_val = sum(1 for c in codes if (cache.get(c) or {}).get("val"))
     ok_unl = sum(1 for c in codes if (cache.get(c) or {}).get("unlock"))
     print("完成：财务 %d/%d｜估值 %d/%d｜解禁表 %d/%d → %s"
           % (ok_fin, len(codes), ok_val, len(codes), ok_unl, len(codes),
              os.path.join("data", "cache", "fin_metrics.json")))
+    if snap:
+        print("PE 快照：%d 只｜PE 中位 %s｜PB 中位 %s → data/cache/pe_history.csv"
+              % (snap["n"], snap.get("pe_median"), snap.get("pb_median")))
 
 
 if __name__ == "__main__":

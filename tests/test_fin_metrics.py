@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """C1~C4 解析（新浪财务 / 腾讯估值 / THS 解禁与大事）。"""
+import io
+
 import pandas as pd
 
-from src.data.fin_metrics import (parse_sina_fin, parse_tencent_quotes,
-                                  parse_ths_events, parse_ths_unlock)
+from src.data.fin_metrics import (append_pe_snapshot, parse_sina_fin, parse_tencent_quotes,
+                                  parse_ths_events, parse_ths_unlock, pe_percentile)
 
 SINA = """
 <table><tr><th>报告期</th><th>2026-09-30</th><th>2026-06-30</th></tr>
@@ -58,6 +60,33 @@ def test_parse_ths_unlock_sorted_and_units():
     rows = parse_ths_unlock(html)
     assert [r["date"] for r in rows] == ["2011-05-06", "2027-04-21"]
     assert rows[1]["shares_wan"] == 4231.03
+
+
+def test_pe_snapshot_append_and_override(tmp_path):
+    p = str(tmp_path / "pe.csv")
+    val1 = {"000001": {"pe_ttm": 10.0, "pb": 1.0}, "000002": {"pe_ttm": 20.0, "pb": 2.0}}
+    s1 = append_pe_snapshot("20261124", val1, path=p)
+    assert s1["n"] == 2 and s1["pe_median"] == 15.0        # 只统计 PE>0，取中位 (10+20)/2
+    s2 = append_pe_snapshot("20261125", {"000001": {"pe_ttm": 12.0, "pb": 1.1}}, path=p)
+    assert s2["n"] == 1
+    # 同日重跑应覆盖，不重复
+    append_pe_snapshot("20261125", {"000001": {"pe_ttm": 13.0, "pb": 1.2}}, path=p)
+    txt = io.open(p, encoding="utf-8").read().strip().splitlines()
+    assert len(txt) == 4                                   # header + 2 只(11-24) + 1 只(11-25)
+    assert sum(1 for ln in txt if ln.startswith("20261125,")) == 1
+    assert not any("13.0" in ln and ln.startswith("20261124") for ln in txt)
+
+
+def test_pe_percentile_needs_history(tmp_path):
+    p = str(tmp_path / "pe.csv")
+    for d in ("20261120", "20261121", "20261124"):
+        append_pe_snapshot(d, {"000001": {"pe_ttm": 10.0 + int(d[-1]), "pb": 1.0}}, path=p)
+    assert pe_percentile(12.5, "20261125", path=p) is None   # 历史 < 5 日 → 不给分位
+    for i in range(6):
+        append_pe_snapshot("2026111%d" % i, {"000001": {"pe_ttm": 10.0 + i, "pb": 1.0}}, path=p)
+    r = pe_percentile(20.0, "20261125", path=p)
+    assert r is not None and r["pct"] == 100.0               # 高于所有历史
+    assert pe_percentile(1.0, "20261125", path=p)["pct"] == 0.0
 
 
 def test_parse_ths_events_clean_text():
