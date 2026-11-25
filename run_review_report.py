@@ -337,11 +337,14 @@ L.append("  I1/I3/I6：N/A（商品链/估值分位/北向·ETF 未取）")
 # ---- 产业链传导（chain_heat）：当日资金在「下游/中游/上游/配套」哪一段 ----
 try:
     from src.factors.chain_heat import (
+        board_heat,
         chain_strength,
+        format_board_line,
         format_chain_line,
         format_wind_line,
         list_themes,
         load_cached_members,
+        load_cached_regions,
         load_industry_members,
         merge_members,
         tag_coverage,
@@ -401,6 +404,13 @@ try:
             L.append("       ⚠️ chain_map 中未匹配到的概念标签（需按东财实际名称校正）：%s"
                      % "、".join(_miss[:8]))
         L.append("     → 位置读数只做**归因**（I1 已证产业景气对未来收益无解释力），不进打分")
+        # ---- 地域板块（题材炒作常按地域走）----
+        _regions = load_cached_regions()
+        if _regions:
+            L.append("  " + format_board_line(
+                board_heat(_regions, _zt_rows, _zb_rows, top=6), "I5 地域板块（涨停/炸板家数）"))
+        else:
+            L.append("  I5 地域板块：N/A（先跑 `py run_chain_fetch.py --with-regions` 抓一次）")
 except Exception as _e:  # noqa: BLE001
     L.append("  I5 产业链传导：N/A（%s）" % type(_e).__name__)
 

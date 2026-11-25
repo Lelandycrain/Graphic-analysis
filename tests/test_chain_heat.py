@@ -145,6 +145,31 @@ def test_tag_coverage_and_sina_parse():
     assert mod.parse_sina_class("garbage") == {}
 
 
+def test_board_heat_and_regions(tmp_path):
+    """地域板块排序：按涨停家数→炸板→占比；缓存读取。"""
+    import json
+
+    from src.factors.chain_heat import board_heat, format_board_line, load_cached_regions
+
+    regions = {"广东": {"name": "广东", "codes": ["000001", "000002", "000003", "000004", "000005"]},
+               "江苏": {"name": "江苏", "codes": ["000006", "000007", "000008", "000009", "000010"]},
+               "小板块": {"name": "小板块", "codes": ["000011"]}}
+    zt = [{"code": "000001", "name": "A"}, {"code": "000002", "name": "B"},
+          {"code": "000006", "name": "C"}]
+    zb = [{"code": "000003", "name": "D"}]
+    rows = board_heat(regions, zt, zb, top=3)
+    assert rows[0]["name"] == "广东" and rows[0]["n_zt"] == 2 and rows[0]["n_zb"] == 1
+    assert rows[1]["name"] == "江苏" and rows[1]["n_zt"] == 1
+    assert "小板块" not in [r["name"] for r in rows]      # min_member 过滤
+    line = format_board_line(rows)
+    assert "广东" in line and "涨停 2" in line
+
+    p = tmp_path / "chain_members.json"
+    p.write_text(json.dumps({"regions": {"广东": {"name": "广东", "codes": ["000001"]}}},
+                            ensure_ascii=False), encoding="utf-8")
+    assert load_cached_regions(str(p))["广东"]["codes"] == ["000001"]
+
+
 def test_auto_per_segment_fallback():
     """tag_field="auto"：概念命中用概念，概念缺失退该环节 ind_tags，并标注 source。"""
     zt = [{"code": "000010", "name": "整机H", "lbc": 2}]

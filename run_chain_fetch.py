@@ -140,7 +140,7 @@ def parse_ths_members(html: str) -> List[str]:
 
 
 def ths_get(u: str) -> str:
-    r = requests.get(u, headers=THS_UA, timeout=12)
+    r = requests.get(u, headers=THS_UA, timeout=8)
     r.encoding = "gbk"
     return r.text
 
@@ -150,21 +150,28 @@ def ths_boards() -> Dict[str, Dict[str, str]]:
     return {k: parse_ths_list(ths_get(u), seg) for k, (u, seg) in THS_LISTS.items()}
 
 
-def ths_members(kind: str, code: str, max_page: int = 30) -> List[str]:
+def ths_members(kind: str, code: str, max_page: int = 5) -> List[str]:
+    """抓 THS 板块成分（详情页服务端翻页）。
+
+    ⚠️ 未登录时详情页**最多 5 页**（实测 page6+ 返回 0 行），且每页行数不固定（10 或 20），
+    因此成分可能不全（概念 ≤100 只、地域 ≤100 只）→ 比例类指标是**下界**。
+    终止条件用"本页没有新增代码"，而不是"少于 20 行"（否则 10 行/页的板块会被截断）。
+    """
     tpl = THS_DETAIL[KIND2SEG.get(kind, kind)]
-    codes: List[str] = []
+    seen: set = set()
+    out: List[str] = []
     for p in range(1, max_page + 1):
         try:
             rows = parse_ths_members(ths_get(tpl.format(c=code, p=p)))
         except Exception:  # noqa: BLE001
             break
-        if not rows:
+        new = [c for c in rows if c not in seen]
+        if not new:
             break
-        codes += rows
-        if len(rows) < 20:      # THS 每页 20 行，不足一页说明到底
-            break
+        seen.update(new)
+        out.extend(new)
         time.sleep(0.12)
-    return list(dict.fromkeys(codes))
+    return out
 
 
 def fetch_ths(tags: List[str]) -> tuple:
@@ -291,14 +298,42 @@ def fetch_sina(tags: List[str]) -> tuple:
     return members, unresolved, resolved
 
 
-def main(source: str = "auto") -> int:
+def fetch_regions() -> Dict[str, Any]:
+    """抓 THS 全部地域板块成分（66 个）→ {name: {"name":..., "codes":[...]}}。"""
+    boards = parse_ths_list(ths_get(THS_LISTS["region"][0]), THS_LISTS["region"][1])
+    print(f"[chain] THS 地域 {len(boards)} 个，开始抓成分")
+    out: Dict[str, Any] = {}
+    for name, code in boards.items():
+        try:
+            codes = ths_members("region", code)
+        except Exception:  # noqa: BLE001
+            continue
+        if codes:
+            out[name] = {"name": name, "codes": codes}
+    print(f"[chain] 地域成分完成：{len(out)} 个板块")
+    return out
+
+
+def main(source: str = "auto", with_regions: bool = False) -> int:
     tags = chain_tags()
-    print(f"[chain] chain_map 标签 {len(tags)} 个｜source={source}")
+    print(f"[chain] chain_map 标签 {len(tags)} 个｜source={source}｜regions={with_regions}")
     members: Dict[str, Any] = {}
     unresolved: List[str] = []
     used = ""
 
-    if source in ("auto", "em"):
+    # ① 同花顺优先（概念 361 / 行业 140，最接近交易 App；无需 cookie）
+    if source in ("auto", "ths"):
+        print("[chain] 首选同花顺（概念 361/行业 140）")
+        try:
+            members, unresolved, _ = fetch_ths(tags)
+            if members:
+                used = "ths"
+        except Exception as e:  # noqa: BLE001
+            print(f"[chain] THS 失败：{type(e).__name__}")
+
+    # ② 东财（概念最全 375，但本机常被拦）
+    if (source in ("auto", "em")) and not members:
+        print("[chain] 切东财（概念列表 → 成分）")
         try:
             boards = concept_boards()
         except Exception as e:  # noqa: BLE001
@@ -306,57 +341,61 @@ def main(source: str = "auto") -> int:
             boards = {}
         if boards:
             used = "em"
-        else:
-            used = ""
+            for t in tags:
+                bk = KNOWN_BK.get(t) or boards.get(t)
+                if not bk:
+                    cand = [b for n, b in boards.items() if len(t) >= 3 and t in n]
+                    bk = cand[0] if cand else None
+                if not bk:
+                    unresolved.append(t)
+                    continue
+                try:
+                    codes = members_of(bk)
+                except Exception as e:  # noqa: BLE001
+                    print(f"[chain] {t}({bk}) 失败: {type(e).__name__}")
+                    unresolved.append(t)
+                    continue
+                if codes:
+                    members[bk] = {"name": t, "codes": codes}
+                    print(f"[chain] {t} -> {bk} 成分 {len(codes)}")
+                else:
+                    unresolved.append(t)
+                time.sleep(0.2)
 
-    if used == "em":
-        for t in tags:
-            bk = KNOWN_BK.get(t) or boards.get(t)
-            if not bk:
-                cand = [b for n, b in boards.items() if len(t) >= 3 and t in n]
-                bk = cand[0] if cand else None
-            if not bk:
-                unresolved.append(t)
-                continue
-            try:
-                codes = members_of(bk)
-            except Exception as e:  # noqa: BLE001
-                print(f"[chain] {t}({bk}) 失败: {type(e).__name__}")
-                unresolved.append(t)
-                continue
-            if codes:
-                members[bk] = {"name": t, "codes": codes}
-                print(f"[chain] {t} -> {bk} 成分 {len(codes)}")
-            else:
-                unresolved.append(t)
-            time.sleep(0.2)
-
-    if (source in ("auto", "ths")) and not members:
-        print("[chain] 切同花顺（概念 361/行业 140，最接近交易 App 口径）")
-        try:
-            members, unresolved, _ = fetch_ths(tags)
-            used = "ths"
-        except Exception as e:  # noqa: BLE001
-            print(f"[chain] THS 失败：{type(e).__name__}")
-
+    # ③ 新浪（仅最后兜底）
     if (source in ("auto", "sina")) and not members:
         print("[chain] 切新浪备选源（概念覆盖窄，仅兜底）")
         try:
             members, unresolved, _ = fetch_sina(tags)
-            used = "sina"
+            used = "sina" if members else ""
         except Exception as e:  # noqa: BLE001
             print(f"[chain] 新浪失败：{type(e).__name__}")
             members, unresolved, used = {}, tags, ""
 
-    if not members and os.path.exists(OUT):
+    regions: Dict[str, Any] = {}
+    if with_regions:
+        try:
+            regions = fetch_regions()
+        except Exception as e:  # noqa: BLE001
+            print(f"[chain] 地域抓取失败：{type(e).__name__}")
+
+    if not members and not regions and os.path.exists(OUT):
         print("[chain] 全部失败 → **保留旧缓存不覆盖**（网络/反爬？稍后重试）")
         return 2
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
+    old = {}
+    if os.path.exists(OUT):
+        try:
+            old = json.loads(open(OUT, encoding="utf-8").read())
+        except Exception:  # noqa: BLE001
+            old = {}
     payload = {"fetched": time.strftime("%Y%m%d"), "source": used or "none",
-               "members": members, "unresolved": unresolved}
+               "members": members or (old.get("members") or {}),
+               "unresolved": unresolved or (old.get("unresolved") or []),
+               "regions": regions or (old.get("regions") or {})}
     io.open(OUT, "w", encoding="utf-8").write(json.dumps(payload, ensure_ascii=False))
-    print(f"[chain] 完成：source={used or 'none'}，{len(members)} 个概念，"
-          f"未解析 {len(unresolved)} 个 → {OUT}")
+    print(f"[chain] 完成：source={used or 'none'}，概念 {len(payload['members'])} 个，"
+          f"地域 {len(payload['regions'])} 个，未解析 {len(payload['unresolved'])} 个 → {OUT}")
     return 0
 
 
@@ -366,4 +405,5 @@ if __name__ == "__main__":
         i = sys.argv.index("--source")
         if i + 1 < len(sys.argv):
             src = sys.argv[i + 1]
-    sys.exit(main(src))
+    reg = "--with-regions" in sys.argv
+    sys.exit(main(src, with_regions=reg))

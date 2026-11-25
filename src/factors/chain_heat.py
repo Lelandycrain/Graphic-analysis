@@ -287,6 +287,61 @@ def format_chain_line(res: Mapping[str, Any], top: int = 6) -> str:
     return head + "｜" + tail + ("｜" + "｜".join(extra) if extra else "")
 
 
+def board_heat(members: Mapping[str, Any],
+               zt_rows: Iterable[Mapping[str, Any]],
+               zb_rows: Optional[Iterable[Mapping[str, Any]]] = None,
+               top: int = 5,
+               min_member: int = 5) -> List[Dict[str, Any]]:
+    """通用板块热度排序（地域板块、行业板块等非产业链场景）。
+
+    按「涨停家数 → 炸板家数 → 涨停占成分比」排序，返回前 top 个板块。
+    """
+    zt = {_norm(r.get("code") or r.get("代码") or ""): (r.get("name") or r.get("名称") or "")
+          for r in (zt_rows or [])}
+    zb = {_norm(r.get("code") or r.get("代码") or ""): (r.get("name") or r.get("名称") or "")
+          for r in (zb_rows or [])}
+    rows: List[Dict[str, Any]] = []
+    for key, val in (members or {}).items():
+        if str(key).startswith("_"):
+            continue
+        m = _members_of({key: val})[key]
+        codes = m["codes"]
+        if len(codes) < min_member:
+            continue
+        hit = sorted(set(zt) & codes)
+        zhit = sorted(set(zb) & codes)
+        rows.append({"name": m["name"], "n_member": len(codes),
+                     "n_zt": len(hit), "n_zb": len(zhit),
+                     "ratio_of_member": (len(hit) / len(codes)) if codes else None,
+                     "zb_rate": (len(zhit) / (len(hit) + len(zhit)))
+                     if (len(hit) + len(zhit)) else None,
+                     "reps": [f"{c} {zt[c]}" for c in hit[:3]]})
+    rows.sort(key=lambda r: (-r["n_zt"], -r["n_zb"], -(r["ratio_of_member"] or 0)))
+    return rows[:top]
+
+
+def load_cached_regions(path: str = CACHE) -> Dict[str, Any]:
+    """读 run_chain_fetch.py 缓存的**地域板块**成分（payload["regions"]）。"""
+    try:
+        payload = json.loads(open(path, encoding="utf-8").read())
+    except Exception:  # noqa: BLE001
+        return {}
+    return dict(payload.get("regions") or {})
+
+
+def format_board_line(rows: Sequence[Mapping[str, Any]], title: str = "I5 地域板块") -> str:
+    if not rows:
+        return f"{title}: N/A（先跑 `py run_chain_fetch.py --with-regions`）"
+    parts = []
+    for r in rows:
+        if not r["n_zt"] and not r["n_zb"]:
+            continue
+        parts.append(f"{r['name']} 涨停 {r['n_zt']}"
+                     + (f"(/{r['n_member']}={r['ratio_of_member']:.0%})" if r["ratio_of_member"] else "")
+                     + (f"+炸{r['n_zb']}" if r["n_zb"] else ""))
+    return f"{title}: " + (" ｜ ".join(parts) if parts else "今日无涨停/炸板")
+
+
 def tag_coverage(members: Mapping[str, Any],
                  config: Optional[Mapping[str, Any]] = None,
                  tag_field: str = "tags") -> float:
