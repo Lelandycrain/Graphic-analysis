@@ -51,7 +51,7 @@ for d in dates:
     hist[d] = {"zt_n": zt_tc or len(zt), "zb_n": zb_tc or len(zb), "dt_n": dt_tc or len(dt),
                "max_board": max([int(x.get("lbc") or 1) for x in zt], default=0),
                "lianban_n": sum(1 for x in zt if int(x.get("lbc") or 1) >= 2),
-               "zt_pool": zt}
+               "zt_pool": zt, "zb_pool": zb, "dt_pool": dt}
 
 # 3) 概念成分
 CONCEPTS = [("BK1145", "机器人执行器"), ("BK1184", "人形机器人"), ("BK1100", "减速器"),

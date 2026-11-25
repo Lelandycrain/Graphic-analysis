@@ -124,12 +124,18 @@ def main() -> None:
             members[bk] = {"name": t, "codes": codes}
             print(f"[chain] {t} -> {bk} 成分 {len(codes)}")
         time.sleep(0.2)
+    if not members and os.path.exists(OUT):
+        print("[chain] 全部失败 → **保留旧缓存不覆盖**（网络/反爬？稍后重试）")
+        return 2
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     payload = {"fetched": time.strftime("%Y%m%d"), "members": members,
                "unresolved": unresolved}
     io.open(OUT, "w", encoding="utf-8").write(json.dumps(payload, ensure_ascii=False))
     print(f"[chain] 完成：{len(members)} 个概念，未解析 {len(unresolved)} 个 → {OUT}")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    sys.exit(main())

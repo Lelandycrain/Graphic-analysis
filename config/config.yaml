@@ -597,31 +597,31 @@ accounts:
 chain_map:
   机器人:
     downstream:
-      - {name: 整机/人形机器人, tags: [人形机器人, 机器人概念, 具身智能], watch: [出货量, 订单]}
-      - {name: 系统集成/自动化, tags: [自动化设备, 工业机器人], watch: [招标]}
+      - {name: 整机/人形机器人, tags: [人形机器人, 机器人概念, 具身智能], ind_tags: [机器人], watch: [出货量, 订单]}
+      - {name: 系统集成/自动化, tags: [自动化设备, 工业机器人], ind_tags: [自动化设备, 其他自动化设备, 电网自动化设备], watch: [招标]}
     midstream:
-      - {name: 减速器/丝杠, tags: [减速器, 丝杠, 精密齿轮], watch: [排产, 送样]}
-      - {name: 执行器/电机, tags: [执行器, 无框力矩电机, 空心杯电机], watch: [定点]}
-      - {name: 灵巧手/传感, tags: [灵巧手, 力传感器, 六维力], watch: [送样]}
+      - {name: 减速器/丝杠, tags: [减速器, 丝杠, 精密齿轮], ind_tags: [], watch: [排产, 送样]}
+      - {name: 执行器/电机, tags: [执行器, 无框力矩电机, 空心杯电机], ind_tags: [电机Ⅱ, 电机Ⅲ], watch: [定点]}
+      - {name: 灵巧手/传感, tags: [灵巧手, 力传感器, 六维力], ind_tags: [], watch: [送样]}
     upstream:
-      - {name: 稀土磁材, tags: [稀土永磁, 磁材], watch: [氧化镨钕价格]}
-      - {name: 轴承/材料, tags: [轴承, 特种钢], watch: [开工率]}
+      - {name: 稀土磁材, tags: [稀土永磁, 磁材], ind_tags: [稀土, 磁性材料], watch: [氧化镨钕价格]}
+      - {name: 轴承/材料, tags: [轴承, 特种钢], ind_tags: [特钢Ⅱ, 特钢Ⅲ], watch: [开工率]}
     supporting:
-      - {name: 物理AI/算法, tags: [物理AI, 具身智能模型], watch: [技术发布]}
-      - {name: 机器人ETF, tags: [机器人ETF], watch: [份额]}
+      - {name: 物理AI/算法, tags: [物理AI, 具身智能模型], ind_tags: [软件开发], watch: [技术发布]}
+      - {name: 机器人ETF, tags: [机器人ETF], ind_tags: [], watch: [份额]}
   AI算力:
     downstream:
-      - {name: 大模型/应用, tags: [AI应用, 大模型, 多模态], watch: [MAU, 付费率]}
+      - {name: 大模型/应用, tags: [AI应用, 大模型, 多模态], ind_tags: [软件开发, 垂直应用软件], watch: [MAU, 付费率]}
     midstream:
-      - {name: 服务器/交换, tags: [服务器, 交换机, 算力租赁, IDC], watch: [上架率, 招标]}
-      - {name: 光模块/光通信, tags: [光模块, CPO, 光通信], watch: [1.6T 出货]}
+      - {name: 服务器/交换, tags: [服务器, 交换机, 算力租赁, IDC], ind_tags: [计算机设备, 其他计算机设备], watch: [上架率, 招标]}
+      - {name: 光模块/光通信, tags: [光模块, CPO, 光通信], ind_tags: [光学元件, 通信网络设备及器件], watch: [1.6T 出货]}
     upstream:
-      - {name: 先进封装/HBM, tags: [先进封装, HBM, CoWoS, 存储芯片], watch: [产能, 交期]}
-      - {name: PCB/CCL/电子布, tags: [PCB, CCL, 覆铜板, 电子布], watch: [报价, 稼动率]}
-      - {name: 铜/连接器, tags: [铜缆高速连接, 连接器], watch: [铜价]}
+      - {name: 先进封装/HBM, tags: [先进封装, HBM, CoWoS, 存储芯片], ind_tags: [半导体材料, 半导体设备], watch: [产能, 交期]}
+      - {name: PCB/CCL/电子布, tags: [PCB, CCL, 覆铜板, 电子布], ind_tags: [印制电路板], watch: [报价, 稼动率]}
+      - {name: 铜/连接器, tags: [铜缆高速连接, 连接器], ind_tags: [铜], watch: [铜价]}
     supporting:
-      - {name: 电力设备/变压器, tags: [变压器, 数据中心电源, 备用电源, 液冷], watch: [电网招标]}
-      - {name: 算力ETF, tags: [算力ETF], watch: [份额]}
+      - {name: 电力设备/变压器, tags: [变压器, 数据中心电源, 备用电源, 液冷], ind_tags: [输变电设备, 电网设备, 其他电源设备Ⅲ, 制冷空调设备], watch: [电网招标]}
+      - {name: 算力ETF, tags: [算力ETF], ind_tags: [], watch: [份额]}
 
 
 

@@ -339,38 +339,61 @@ try:
     from src.factors.chain_heat import (
         chain_strength,
         format_chain_line,
+        format_wind_line,
         list_themes,
         load_cached_members,
+        load_industry_members,
         merge_members,
+        wind_summary,
     )
 
     _zt_rows = [{"code": x.get("c"), "name": x.get("n"), "lbc": x.get("lbc")} for x in zt]
+    _zb_rows = [{"code": x.get("c"), "name": x.get("n")}
+                for x in (hist[today].get("zb_pool") or [])]
     _themes = list_themes()
     _cached = load_cached_members()
-    _members_all = merge_members(members, _cached)
+    _ind = load_industry_members()
+    _members_all = merge_members(members, _cached, industry=_ind)
     if _themes and _zt_rows:
-        _rank = []
-        for _t in _themes:
-            _r = chain_strength(_t, _zt_rows, _members_all)
-            _rank.append((_r.get("n_chain_zt") or 0, _t, _r))
-        _rank.sort(reverse=True, key=lambda x: x[0])
         _cache_tag = ("链成分缓存 %s（%d 个概念）"
                       % ((_cached.get("_meta") or {}).get("fetched"),
                          len([k for k in _cached if not k.startswith("_")]))
                       if _cached else "未抓链成分缓存（跑 `py run_chain_fetch.py`）")
-        L.append("  I5 产业链传导（chain_map %d 条链；%s）：" % (len(_themes), _cache_tag))
+        # 概念成分不可得（东财 clist 被拦；members 里 BK 的 codes 可能为空）→ 用行业兜底口径
+        _has_concept = any(
+            str(k).startswith("BK") and isinstance(v, dict) and v.get("codes")
+            for k, v in _members_all.items())
+        _tf = "tags" if _has_concept else "ind_tags"
+        _mode = "概念口径" if _has_concept else "**行业兜底口径（概念不可得，粒度偏粗）**"
+        L.append("  I5 产业链传导（chain_map %d 条链；%s；%s；输入=涨停 %d + 炸板 %d）："
+                 % (len(_themes), _cache_tag, _mode, len(_zt_rows), len(_zb_rows)))
+        try:
+            L.append("     " + format_wind_line(
+                wind_summary(_zt_rows, _members_all, zb_rows=_zb_rows, tag_field=_tf)))
+        except Exception:  # noqa: BLE001
+            pass
+        _rank = []
+        for _t in _themes:
+            _r = chain_strength(_t, _zt_rows, _members_all, zb_rows=_zb_rows,
+                                tag_field=_tf)
+            _rank.append((_r.get("n_chain_zt") or 0, _t, _r))
+        _rank.sort(reverse=True, key=lambda x: x[0])
         for _n, _t, _r in _rank[:2]:
             L.append("     " + format_chain_line(_r))
             for _row in _r["rows"]:
-                if _row["n_zt"] == 0:
+                if _row["n_zt"] == 0 and _row.get("n_zb", 0) == 0:
                     continue
-                L.append("       · %s·%s：涨停 %d/%d（%s）最高 %d 板｜%s"
+                L.append("       · %s·%s：涨停 %d/%d（%s）最高 %d 板｜炸板 %d（炸板率 %s）｜%s%s"
                          % (_row["role_cn"], _row["segment"], _row["n_zt"],
                             _row["n_member"],
                             "n/a" if _row["ratio_of_member"] is None
                             else "%.0f%%" % (100 * _row["ratio_of_member"]),
-                            _row["max_board"],
-                            "、".join(_row["reps"]) or "-"))
+                            _row["max_board"], _row.get("n_zb", 0),
+                            "n/a" if _row.get("zb_rate") is None
+                            else "%.0f%%" % (100 * _row["zb_rate"]),
+                            "、".join(_row["reps"]) or "-",
+                            ("｜炸:" + "、".join(_row.get("zb_reps") or []))
+                            if _row.get("zb_reps") else ""))
         _miss = sorted({t for _, _, _r in _rank for t in _r.get("missing_tags") or []})
         if _miss:
             L.append("       ⚠️ chain_map 中未匹配到的概念标签（需按东财实际名称校正）：%s"

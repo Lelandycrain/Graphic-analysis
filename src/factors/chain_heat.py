@@ -61,15 +61,46 @@ def load_cached_members(path: str = CACHE) -> Dict[str, Any]:
 
 
 def merge_members(members: Mapping[str, Any],
-                  cached: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """把概念成分（日报抓的）× 链成分缓存合并；同名以缓存为准（缓存按标签抓得更全）。"""
-    out: Dict[str, Any] = dict(cached or {})
-    out.pop("_meta", None)
+                  cached: Optional[Mapping[str, Any]] = None,
+                  industry: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+    """合并三层成员：本地行业（最粗，兜底）< 日报概念 < 链成分缓存（最细，优先）。
+
+    同名 key 以更细的来源为准（缓存 > 日报概念 > 行业）。
+    """
+    out: Dict[str, Any] = dict(industry or {})
     for k, v in (members or {}).items():
         out.setdefault(k, v)
+    for k, v in (cached or {}).items():
+        if k.startswith("_"):
+            continue
+        out[k] = v
     if cached and cached.get("_meta"):
         out["_meta"] = cached["_meta"]
     return out
+
+
+INDUSTRY_CACHE = os.path.join("data", "cache", "code_industry.json")
+
+
+def load_industry_members(path: str = INDUSTRY_CACHE) -> Dict[str, Any]:
+    """本地行业分类兜底：{行业名: {"name": 行业名, "codes": [...]}}。
+
+    `data/cache/code_industry.json` 形态：{code: [细分行业, 行业, 大类]}。
+    作用：**东财概念接口被拦时**，仍能用行业粒度做环节匹配（如 "机器人"、"自动化设备"）；
+    行业是互斥分类（见《概念辨析》），比概念粗，匹配不到时按缺失标签如实列出。
+    """
+    try:
+        raw = json.loads(open(path, encoding="utf-8").read())
+    except Exception:  # noqa: BLE001
+        return {}
+    out: Dict[str, Dict[str, Any]] = {}
+    for code, arr in (raw or {}).items():
+        c = _norm(code)
+        for name in (arr or []):
+            if not name:
+                continue
+            out.setdefault(str(name), {"name": str(name), "codes": set()})["codes"].add(c)
+    return {k: {"name": v["name"], "codes": sorted(v["codes"])} for k, v in out.items()}
 
 
 def _norm(code: Any) -> str:
@@ -123,8 +154,16 @@ def chain_strength(theme: str,
                    zt_rows: Iterable[Mapping[str, Any]],
                    members: Mapping[str, Any],
                    chain: Optional[Mapping[str, Any]] = None,
-                   config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """算一条链各环节的当日强度（涨停家数 / 占成分比 / 占链比 / 最高板 / 代表股）。"""
+                   config: Optional[Mapping[str, Any]] = None,
+                   zb_rows: Optional[Iterable[Mapping[str, Any]]] = None,
+                   tag_field: str = "tags") -> Dict[str, Any]:
+    """算一条链各环节的当日强度（涨停 + 炸板）。
+
+    `zb_rows`：炸板池行（同样需 code，可选 name）。给了就额外算
+    `n_zb` 与 `zb_rate = n_zb / (n_zt + n_zb)`（环节内分歧度）。
+    `tag_field`：用哪一列标签匹配 —— "tags"（东财概念，默认）/ "ind_tags"（行业兜底，
+    仅在概念成分不可得时使用，避免行业宽口径把比例冲淡）。
+    """
     cmap = dict(chain) if chain is not None else load_chain_map(config)
     if theme not in cmap:
         return {"theme": theme, "error": f"chain_map 无此主题（可选：{list(cmap)[:6]}）"}
@@ -139,34 +178,46 @@ def chain_strength(theme: str,
         zt_map[c] = {"code": c, "name": r.get("name") or r.get("名称") or "",
                      "lbc": int(r.get("lbc") or r.get("连板数") or 1)}
 
+    zb_map: Dict[str, Dict[str, Any]] = {}
+    for r in (zb_rows or []):
+        c = _norm(r.get("code") or r.get("代码") or "")
+        if not c or c == "000000":
+            continue
+        zb_map[c] = {"code": c, "name": r.get("name") or r.get("名称") or ""}
+
     rows: List[Dict[str, Any]] = []
     theme_codes: set = set()
     for role in ROLE_ORDER:
         for seg in (spec.get(role) or []):
-            tags = list(seg.get("tags") or [])
+            tags = list(seg.get(tag_field) or ([] if tag_field != "tags" else seg.get("tags")) or [])
             m = _match_tags(tags, index)
             seg_codes = m["codes"]
             theme_codes |= seg_codes
             hit = sorted(((zt_map[c]["lbc"], c, zt_map[c]["name"])
                           for c in (set(zt_map) & seg_codes)), reverse=True)
+            zb_hit = sorted((c, zb_map[c]["name"]) for c in (set(zb_map) & seg_codes))
+            n_zt, n_zb = len(hit), len(zb_hit)
             rows.append({
                 "role": role, "role_cn": ROLE_CN.get(role, role),
                 "segment": seg.get("name") or "/".join(tags[:2]),
                 "tags": tags, "matched": m["matched"], "missing_tags": m["missing"],
-                "n_member": len(seg_codes), "n_zt": len(hit),
-                "ratio_of_member": (len(hit) / len(seg_codes)) if seg_codes else None,
+                "n_member": len(seg_codes), "n_zt": n_zt, "n_zb": n_zb,
+                "ratio_of_member": (n_zt / len(seg_codes)) if seg_codes else None,
+                "zb_rate": (n_zb / (n_zt + n_zb)) if (n_zt + n_zb) else None,
                 "max_board": (hit[0][0] if hit else 0),
-                "bottleneck": bool(len(hit) >= 2 and _is_upstream(role)),
+                "bottleneck": bool(n_zt >= 2 and _is_upstream(role)),
                 "reps": [f"{c} {n}({b}板)" if b > 1 else f"{c} {n}" for b, c, n in hit[:3]],
+                "zb_reps": [f"{c} {n}" for c, n in zb_hit[:3]],
                 "codes": sorted(c for _, c, _ in hit),
             })
 
     n_theme_zt = len(set(zt_map) & theme_codes)
+    n_theme_zb = len(set(zb_map) & theme_codes)
     for r in rows:
         r["share_of_chain"] = (r["n_zt"] / n_theme_zt) if n_theme_zt else None
 
     started = [r for r in rows if r["n_zt"] > 0]
-    idle = [r for r in rows if r["n_zt"] == 0]
+    idle = [r for r in rows if (r["n_zt"] + r["n_zb"]) == 0]
     by_n = sorted(rows, key=lambda r: (-r["n_zt"], -(r["ratio_of_member"] or 0)))
     by_ratio = sorted(started, key=lambda r: -(r["ratio_of_member"] or 0))
     position = "none"
@@ -176,6 +227,8 @@ def chain_strength(theme: str,
     return {
         "theme": theme,
         "n_chain_zt": n_theme_zt,
+        "n_chain_zb": n_theme_zb,
+        "zb_rate": (n_theme_zb / (n_theme_zt + n_theme_zb)) if (n_theme_zt + n_theme_zb) else None,
         "n_member_union": len(theme_codes),
         "ratio_of_zt": (n_theme_zt / len(zt_map)) if zt_map else None,
         "rows": rows,
@@ -189,25 +242,77 @@ def chain_strength(theme: str,
 
 
 def format_chain_line(res: Mapping[str, Any], top: int = 6) -> str:
-    """日报一行：产业链环节强度。"""
+    """日报一行：产业链环节强度（涨停 + 炸板）。"""
     if not res or res.get("error"):
         return "I5 产业链: " + (res.get("error") if res else "无数据")
     head = (f"I5 产业链[{res.get('theme')}]: 链内涨停 {res.get('n_chain_zt')} 家"
-            f"（占全场 {(res.get('ratio_of_zt') or 0):.0%}）｜位置 "
-            f"{ROLE_CN.get(res.get('position'), res.get('position'))}")
+            f"（占全场 {(res.get('ratio_of_zt') or 0):.0%}）"
+            f"｜炸板 {res.get('n_chain_zb')}（炸板率 {(res.get('zb_rate') or 0):.0%}）"
+            f"｜位置 {ROLE_CN.get(res.get('position'), res.get('position'))}")
     parts = []
     for r in res["rows"][:top]:
-        if r["n_zt"] == 0:
+        if r["n_zt"] == 0 and r.get("n_zb", 0) == 0:
             continue
-        parts.append(f"{r['role_cn']}·{r['segment']} {r['n_zt']}"
-                     + (f"({r['ratio_of_member']:.0%})" if r["ratio_of_member"] else ""))
-    tail = " ｜ ".join(parts) if parts else "全链无涨停（未启动）"
+        seg = f"{r['role_cn']}·{r['segment']} {r['n_zt']}"
+        if r["ratio_of_member"] is not None:
+            seg += f"({r['ratio_of_member']:.0%})"
+        if r.get("n_zb"):
+            seg += f"+炸{r['n_zb']}"
+        parts.append(seg)
+    tail = " ｜ ".join(parts) if parts else "全链无涨停/炸板（未启动）"
     extra = []
     if res.get("bottleneck"):
         extra.append("上游有量: " + "、".join(res["bottleneck"]))
     if res.get("idle"):
         extra.append("未启动: " + "、".join(res["idle"][:3]))
     return head + "｜" + tail + ("｜" + "｜".join(extra) if extra else "")
+
+
+def wind_summary(zt_rows: Iterable[Mapping[str, Any]],
+                 members: Mapping[str, Any],
+                 config: Optional[Mapping[str, Any]] = None,
+                 zb_rows: Optional[Iterable[Mapping[str, Any]]] = None,
+                 top: int = 3,
+                 tag_field: str = "tags") -> Dict[str, Any]:
+    """风口分析：按「链内涨停 + 炸板」给各主题排序，输出强度与所处环节。
+
+    返回 {"themes": [{theme, n_zt, n_zb, intensity, ratio_of_zt, zb_rate,
+                      position, bottleneck, idle}], "leader": theme|None}
+    intensity = n_zt + 0.5 * n_zb（炸板算半份强度：封住是强度、炸板是分歧）
+    """
+    out: List[Dict[str, Any]] = []
+    for t in list_themes(config):
+        r = chain_strength(t, zt_rows, members, config=config, zb_rows=zb_rows,
+                           tag_field=tag_field)
+        if r.get("error"):
+            continue
+        n_zt, n_zb = int(r.get("n_chain_zt") or 0), int(r.get("n_chain_zb") or 0)
+        out.append({"theme": t, "n_zt": n_zt, "n_zb": n_zb,
+                    "intensity": n_zt + 0.5 * n_zb,
+                    "ratio_of_zt": r.get("ratio_of_zt"),
+                    "zb_rate": r.get("zb_rate"),
+                    "position": r.get("position"),
+                    "bottleneck": r.get("bottleneck") or [],
+                    "idle": r.get("idle") or []})
+    out.sort(key=lambda x: -x["intensity"])
+    return {"themes": out[:top], "leader": (out[0]["theme"] if out and out[0]["intensity"] > 0 else None)}
+
+
+def format_wind_line(w: Mapping[str, Any]) -> str:
+    """日报一行：风口（主题强度排序）。"""
+    themes = w.get("themes") or []
+    if not themes:
+        return "I5 风口: 无（chain_map 未配置或数据缺失）"
+    parts = []
+    for t in themes:
+        if t["intensity"] <= 0:
+            continue
+        parts.append(f"{t['theme']} 强度 {t['intensity']:.1f}"
+                     f"（涨停 {t['n_zt']}+炸板 {t['n_zb']}，位置 "
+                     f"{ROLE_CN.get(t['position'], t['position'])}）")
+    if not parts:
+        return "I5 风口: 今日无链内涨停/炸板"
+    return "I5 风口: " + " ｜ ".join(parts)
 
 
 def pick_active_theme(zt_rows: Iterable[Mapping[str, Any]],

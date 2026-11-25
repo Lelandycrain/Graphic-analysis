@@ -17,16 +17,21 @@ from src.factors.chain_heat import (  # noqa: E402
 
 CHAIN = {
     "T": {
-        "downstream": [{"name": "整机", "tags": ["整机概念"]}],
-        "midstream": [{"name": "零件", "tags": ["零件概念"]}],
-        "upstream": [{"name": "材料", "tags": ["材料概念"]}],
-        "supporting": [{"name": "配套X", "tags": ["不存在的概念"]}],
+        "downstream": [{"name": "整机", "tags": ["整机概念"], "ind_tags": ["整机行业"]}],
+        "midstream": [{"name": "零件", "tags": ["零件概念"], "ind_tags": ["零件行业"]}],
+        "upstream": [{"name": "材料", "tags": ["材料概念"], "ind_tags": ["材料行业"]}],
+        "supporting": [{"name": "配套X", "tags": ["不存在的概念"], "ind_tags": []}],
     }
 }
 MEMBERS = {
     "BK01": {"name": "整机概念", "codes": ["000001", "000002", "000003"]},
     "BK02": {"name": "零件概念", "codes": ["000004", "000005"]},
     "BK03": {"name": "材料概念", "codes": ["000006", "000007", "000008", "000009"]},
+}
+IND = {
+    "整机行业": {"name": "整机行业", "codes": ["000001", "000010"]},
+    "零件行业": {"name": "零件行业", "codes": ["000004"]},
+    "材料行业": {"name": "材料行业", "codes": ["000006"]},
 }
 
 
@@ -85,6 +90,53 @@ def test_name_contains_matching():
     r = chain_strength("T", [{"code": "000001", "name": "整机A"}], members, chain=CHAIN)
     assert r["rows"][0]["n_zt"] == 1
     assert "→" in r["rows"][0]["matched"][0]
+
+
+def test_zb_metrics_and_wind_summary():
+    """炸板口径：n_zb / zb_rate；风口强度 = 涨停 + 0.5×炸板。"""
+    from src.factors.chain_heat import format_wind_line, wind_summary
+
+    zt = [{"code": "000001", "name": "整机A", "lbc": 1},
+          {"code": "000006", "name": "材料A", "lbc": 1}]
+    zb = [{"code": "000002", "name": "整机B"}, {"code": "000003", "name": "整机C"},
+          {"code": "000007", "name": "材料B"}]
+    r = chain_strength("T", zt, MEMBERS, chain=CHAIN, zb_rows=zb)
+    down = r["rows"][0]
+    assert down["n_zt"] == 1 and down["n_zb"] == 2
+    assert abs(down["zb_rate"] - 2 / 3) < 1e-9
+    assert len(r["rows"][2]["zb_reps"]) == 1          # 材料 1 家炸板
+    assert "炸板" in format_chain_line(r)
+    # 风口：T 链强度 = 2 涨停 + 0.5*3 炸板 = 3.5
+    w = wind_summary(zt, MEMBERS, config={"chain_map": CHAIN}, zb_rows=zb)
+    assert w["leader"] == "T"
+    assert abs(w["themes"][0]["intensity"] - 3.5) < 1e-9
+    assert "T 强度" in format_wind_line(w)
+
+
+def test_ind_tags_fallback_when_no_concept():
+    """概念成分不可得时用 ind_tags（行业兜底），不用概念 tags。"""
+    zt = [{"code": "000010", "name": "整机H", "lbc": 1}]
+    r = chain_strength("T", zt, IND, chain=CHAIN, tag_field="ind_tags")
+    assert r["rows"][0]["n_zt"] == 1
+    assert r["rows"][0]["n_member"] == 2
+    # 概念口径下 000010 不在任何概念里
+    r2 = chain_strength("T", zt, IND, chain=CHAIN)
+    assert r2["n_chain_zt"] == 0
+
+
+def test_industry_members_loader(tmp_path):
+    """本地 code_industry.json → {行业名: codes}（三层行业都收录）。"""
+    import json
+
+    from src.factors.chain_heat import load_industry_members
+
+    p = tmp_path / "code_industry.json"
+    p.write_text(json.dumps({"000001": ["整机行业", "机械", "制造"],
+                             "000002": ["整机行业", "机械", "制造"]},
+                            ensure_ascii=False), encoding="utf-8")
+    m = load_industry_members(str(p))
+    assert m["整机行业"]["codes"] == ["000001", "000002"]
+    assert "机械" in m and "制造" in m          # 三层都收录（粗粒度兜底）
 
 
 def test_cached_members_merge(tmp_path):

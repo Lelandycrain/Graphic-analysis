@@ -13,6 +13,7 @@ import sys
 
 DATE = sys.argv[1] if len(sys.argv) > 1 else _dt.date.today().strftime("%Y%m%d")
 STEPS = [("抓取涨停/炸板池 + 概念成分", ["run_review_fetch.py", DATE]),
+         ("抓产业链概念成分（chain_map → 成分缓存）", ["run_chain_fetch.py"]),
          ("取板块基准指数（偏离值判据用）", ["run_review_index.py"]),
          ("补个股日线（腾讯前复权，可断点续传）", ["run_review_bars.py"]),
          ("按 M/I/C/X 出报告", ["run_review_report.py"])]
@@ -21,6 +22,10 @@ for name, args in STEPS:
     print(f"[review] {name} ...", flush=True)
     r = subprocess.run([sys.executable] + args)
     if r.returncode != 0:
+        # 链成分抓取属"尽力而为"：东财反爬/断连时降级为用日报自带的 10 个概念，不阻断复盘
+        if args and args[0] == "run_chain_fetch.py":
+            print(f"[review] 跳过（{name} 失败，code={r.returncode}）→ 用已有缓存/日报概念", flush=True)
+            continue
         print(f"[review] 失败：{name}（code={r.returncode}）", flush=True)
         sys.exit(r.returncode)
 print(f"[review] 完成：output/review_{DATE}_v2.txt", flush=True)

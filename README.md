@@ -299,7 +299,7 @@ py tests/test_risk_events.py             # 12.1 四事件排雷（解禁/减持/
 py tests/test_accounts.py                # 1.6.4 三账户隔离（跨账户调拨默认拒绝）
 py tests/test_first_board_grade.py       # C6 首板分档（低位/中位/高位·反包 + playbook）
 py tests/test_concept_heat.py            # I2/I5 概念集中度（命中家数 / 去重并集）
-py tests/test_chain_heat.py              # I5 产业链传导（环节强度 / 位置判断 / 瓶颈 / 缓存合并）
+py tests/test_chain_heat.py              # I5 产业链传导（涨停+炸板双口径 / 风口 / 行业兜底 / 缓存合并）
 ```
 
 ## 风险提示
