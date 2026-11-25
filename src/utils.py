@@ -81,33 +81,64 @@ def to_sina_symbol(code: str) -> str:
     return f"sz{c}"
 
 
-def get_limit_pct(code: str, *, is_st: bool = False, listed_days: Optional[int] = None) -> float:
-    """返回涨跌停幅度。
+def is_st(name: str) -> bool:
+    """是否风险警示（ST / *ST）。
 
-    默认行为与旧版一致（不含 ST、不考虑新股）。
-    可选口径（[硬约束]，以交易所最新规则为准）：
-        is_st=True            : 沪深主板 ST/*ST -> 5%（创业板/科创板 ST 仍为 20%）
-        listed_days=<int>     : 新股上市前 N 个交易日**无涨跌幅限制** -> 返回 nan
+    ⚠️ 只认 ST/*ST；**不再把名称含「退」当作 ST**（原文：退市整理期股票不属于风险警示板 5% 口径，
+    沪深交易所 2026 版《交易规则》均未对退市整理期股票单设 5%，其涨跌幅按板块 10%/20%，
+    首日无涨跌幅限制 —— 见 `is_delisting()`）。
+    """
+    if not name:
+        return False
+    upper = str(name).upper().replace(" ", "")
+    return "ST" in upper
+
+
+def is_delisting(name: str) -> bool:
+    """是否处于退市整理期（按名称含「退」粗判；首日需另传 `is_delisting_first_day`）。"""
+    return bool(name) and ("退" in str(name))
+
+
+def get_limit_pct(
+    code: str,
+    *,
+    is_st: bool = False,
+    listed_days: Optional[int] = None,
+    name: str = "",
+    is_delisting_first_day: bool = False,
+    is_relisting_first_day: bool = False,
+) -> float:
+    """返回涨跌停幅度（小数；`nan` 表示**无涨跌幅限制**）。
+
+    官方原文（docs/官方依据/原文/）：
+      · 上交所 3.3.13：股票涨跌幅 10%；**无价格涨跌幅限制**的情形：
+        (一) 首次公开发行上市后**前 5 个交易日**；(二) **进入退市整理期首个交易日**；
+        (三) **退市后重新上市首个交易日**；(四) 本所认定的其他情形
+      · 上交所 6.6：科创板 20%；深交所 3.3.x：主板 10%、创业板 20%；北交所 3.3.11：30%
+      · 北交所 3.3.12：无限制情形 = 公开发行上市**首日**、退市整理期首日、其他
+
+    ⚠️ 沪深主板 ST ±5% 出自《股票上市规则》/风险警示板管理办法，**不在交易规则原文**，
+       故仍按 5% 处理（`is_st=True` 时），但依据待补（见 docs/官方依据/README.md）。
     """
     board = get_board(code)
+    # ① 无涨跌幅限制（原文明确列举）
+    if is_relisting_first_day or is_delisting_first_day:
+        return float("nan")
     if listed_days is not None:
         free_days = {"star": 5, "chinext": 5, "sh_main": 5, "sz_main": 5, "bse": 1}.get(board, 0)
         if 0 <= listed_days < free_days:
             return float("nan")
-    if is_st and board in ("sh_main", "sz_main"):
-        return 0.05
-    return {
+    base = {
         "sh_main": 0.10,
         "sz_main": 0.10,
         "chinext": 0.20,
         "star": 0.20,
         "bse": 0.30,
     }.get(board, 0.10)
-
-
-def is_st(name: str) -> bool:
-    """判断是否 ST/*ST 股票（按名称）。"""
-    if not name:
-        return False
-    upper = str(name).upper().replace(" ", "")
-    return ("ST" in upper) or ("退" in str(name))
+    # ② 风险警示（仅沪深主板 5%）；退市整理期不适用 ST 折扣
+    st = bool(is_st)
+    if not st and name:
+        st = "ST" in str(name).upper().replace(" ", "")
+    if st and board in ("sh_main", "sz_main") and not is_delisting(name):
+        return 0.05
+    return base

@@ -22,10 +22,11 @@ from src.utils import get_limit_pct
 logger = logging.getLogger(__name__)
 
 
-def add_flags(df: pd.DataFrame, code: str) -> pd.DataFrame:
-    """加涨停/跌停/炸板/连板标记（向量化）。"""
+def add_flags(df: pd.DataFrame, code: str,
+              names: Optional[Dict[str, str]] = None) -> pd.DataFrame:
+    """加涨停/跌停/炸板/连板标记（向量化）。names: code→名称（ST/退市判定）。"""
     df = df.copy()
-    lim = get_limit_pct(code)
+    lim = get_limit_pct(code, name=(names or {}).get(code, ""))
     lim_pct = lim * 100.0
     df["prev_close"] = df["close"].shift(1)
     df["limit_up_price"] = (df["prev_close"] * (1 + lim)).round(2)

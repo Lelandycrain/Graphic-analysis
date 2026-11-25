@@ -43,6 +43,7 @@ def _cfg(config: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
 
 
 def daily_breadth(daily_map: Mapping[str, pd.DataFrame],
+                  names: Optional[Mapping[str, str]] = None,
                   config: Optional[Mapping[str, Any]] = None) -> pd.DataFrame:
     """逐日市场宽度（用个股日线自算，**不依赖涨停池**，因此可回测）。
 
@@ -74,7 +75,7 @@ def daily_breadth(daily_map: Mapping[str, pd.DataFrame],
         arr = pct.to_numpy(dtype=float)
         p = pct / 100.0 if np.nanmax(np.abs(arr)) > 1.5 else pct
         try:
-            lim = float(get_limit_pct(code)) - 0.005
+            lim = float(get_limit_pct(code, name=(names or {}).get(code, ""))) - 0.005
         except Exception:  # noqa: BLE001
             lim = 0.095
         is_zt = (p >= lim).fillna(False)

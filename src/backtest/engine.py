@@ -25,6 +25,7 @@ from src.strategy.portfolio import (
 )
 from src.strategy.position import PositionSizer
 from src.utils import get_limit_pct
+from src.strategy.trading_rules import round_price
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +52,13 @@ def _limit_price(prev_close: float, pct: float, up: bool = True) -> float:
     if not prev_close or prev_close <= 0:
         return float("nan")
     factor = (1 + pct) if up else (1 - pct)
-    return round(prev_close * factor, 2)
+    return round_price(prev_close * factor)
 
 
 class BacktestEngine:
-    def __init__(self, config: Optional[Dict] = None):
+    def __init__(self, config: Optional[Dict] = None, names: Optional[Dict[str, str]] = None):
         self.config = config or CONFIG
+        self.names = names or {}          # code -> 名称（ST/退市判定用；缺省则按板块口径）
         self.bt = self.config["backtest"]
         self.sizer = PositionSizer(self.config)
 
@@ -217,7 +219,7 @@ class BacktestEngine:
                         continue
                     row = panel[code].loc[dt]
                     prev = self._prev_close(panel[code], dt)
-                    lim = get_limit_pct(code)
+                    lim = get_limit_pct(code, name=self.names.get(code, ""))
                     if self._is_limit_down(row, prev, lim):
                         continue
                     px = float(row["close"])
@@ -262,7 +264,7 @@ class BacktestEngine:
                     continue
                 row = panel[code].loc[dt]
                 prev = self._prev_close(panel[code], dt)
-                lim = get_limit_pct(code)
+                lim = get_limit_pct(code, name=self.names.get(code, ""))
                 if self._is_limit_down(row, prev, lim):
                     continue  # 跌停一字卖不出
                 px = float(row["close"]) * (1 - slip)
@@ -300,7 +302,7 @@ class BacktestEngine:
                             continue
                     row = panel[code].loc[dt]
                     prev = self._prev_close(panel[code], dt)
-                    lim = get_limit_pct(code)
+                    lim = get_limit_pct(code, name=self.names.get(code, ""))
                     if self._is_yizi_limit_up(row, prev, lim):
                         continue  # 一字板买不进
                     if block_limit_up_buy and self._is_limit_up_close(row, prev, lim):

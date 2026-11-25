@@ -178,12 +178,6 @@ def load(code):
     return None
 
 
-def lim_of(code):
-    return 29.5 if code.startswith(("43", "83", "87", "92")) else (
-        19.5 if code.startswith(("30", "68")) else 9.5)
-
-
-
 info = {}
 IDX_CACHE = {}
 for _p in glob.glob("data/cache/index_dev/*.csv"):

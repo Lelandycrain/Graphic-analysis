@@ -51,10 +51,17 @@ def _limit_thresholds(df: pd.DataFrame) -> Optional[pd.Series]:
     code_col = _find_col(df, ["代码", "code"])
     if code_col is None:
         return None
+    name_col = _find_col(df, ["名称", "股票简称", "name"])
     values = []
-    for c in df[code_col].astype(str):
+    for code in df[code_col].astype(str):
+        nm = ""
+        if name_col is not None:
+            try:
+                nm = str(df.loc[df[code_col].astype(str) == code, name_col].iloc[0])
+            except Exception:  # noqa: BLE001
+                nm = ""
         try:
-            values.append(get_limit_pct(c) - 0.005)
+            values.append(get_limit_pct(code, name=nm) - 0.005)
         except Exception:  # noqa: BLE001
             values.append(0.095)
     return pd.Series(values, index=df.index)

@@ -23,7 +23,8 @@ from src.utils import get_limit_pct
 logger = logging.getLogger(__name__)
 
 
-def build_stock_panel(daily_map: Dict[str, pd.DataFrame]) -> Dict[str, pd.DataFrame]:
+def build_stock_panel(daily_map: Dict[str, pd.DataFrame],
+                      names: Optional[Dict[str, str]] = None) -> Dict[str, pd.DataFrame]:
     """为每只股票计算涨停/跌停/炸板/连板标记。"""
     panel: Dict[str, pd.DataFrame] = {}
     for code, raw in daily_map.items():
@@ -31,7 +32,7 @@ def build_stock_panel(daily_map: Dict[str, pd.DataFrame]) -> Dict[str, pd.DataFr
         if df is None or len(df) < 2:
             continue
         df = df.copy()
-        lim = get_limit_pct(code)
+        lim = get_limit_pct(code, name=(names or {}).get(code, ""))
         lim_pct = lim * 100.0
         df["prev_close"] = df["close"].shift(1)
         df["limit_up_price"] = (df["prev_close"] * (1 + lim)).round(2)
