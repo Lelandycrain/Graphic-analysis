@@ -59,22 +59,27 @@ CONCEPTS = [("BK1145", "机器人执行器"), ("BK1184", "人形机器人"), ("B
             ("BK1638", "最近多板"), ("BK1717", "题材股"), ("BK0816", "昨日连板"),
             ("BK1630", "昨日首板")]
 members = {}
-for code, name in CONCEPTS:
-    js = get("https://push2.eastmoney.com/api/qt/clist/get",
-             {"pn": "1", "pz": "700", "po": "1", "np": "1", "fltt": "2", "invt": "2",
-              "fid": "f3", "fs": "b:%s" % code, "fields": "f3,f12,f14"})
-    rows = ((js or {}).get("data") or {}).get("diff") or []
-    members[code] = {"name": name, "n": len(rows),
-                     "codes": [str(r.get("f12")).zfill(6) for r in rows if r.get("f12")],
-                     "pct": {str(r.get("f12")).zfill(6): r.get("f3") for r in rows if r.get("f12")}}
+if "--skip-concepts" in sys.argv:
+    print("[fetch] 跳过东财概念成分（用 THS 缓存）", flush=True)
+else:
+    for code, name in CONCEPTS:
+        js = get("https://push2.eastmoney.com/api/qt/clist/get",
+                 {"pn": "1", "pz": "700", "po": "1", "np": "1", "fltt": "2", "invt": "2",
+                  "fid": "f3", "fs": "b:%s" % code, "fields": "f3,f12,f14"})
+        rows = ((js or {}).get("data") or {}).get("diff") or []
+        members[code] = {"name": name, "n": len(rows),
+                         "codes": [str(r.get("f12")).zfill(6) for r in rows if r.get("f12")],
+                         "pct": {str(r.get("f12")).zfill(6): r.get("f3") for r in rows if r.get("f12")}}
 
 # 4) 概念板块涨幅榜
-js = get("https://push2.eastmoney.com/api/qt/clist/get",
-         {"pn": "1", "pz": "30", "po": "1", "np": "1", "fltt": "2", "invt": "2",
-          "fid": "f3", "fs": "m:90 t:3", "fields": "f3,f12,f14,f104,f105"})
-board = [{"code": r.get("f12"), "name": r.get("f14"), "pct": r.get("f3"),
-          "up": r.get("f104"), "down": r.get("f105")}
-         for r in (((js or {}).get("data") or {}).get("diff") or [])]
+board = []
+if "--skip-concepts" not in sys.argv:
+    js = get("https://push2.eastmoney.com/api/qt/clist/get",
+             {"pn": "1", "pz": "30", "po": "1", "np": "1", "fltt": "2", "invt": "2",
+              "fid": "f3", "fs": "m:90 t:3", "fields": "f3,f12,f14,f104,f105"})
+    board = [{"code": r.get("f12"), "name": r.get("f14"), "pct": r.get("f3"),
+              "up": r.get("f104"), "down": r.get("f105")}
+             for r in (((js or {}).get("data") or {}).get("diff") or [])]
 
 json.dump({"today": TODAY, "dates": dates, "hist": hist, "members": members, "board": board},
           open("_rv_data.json", "w", encoding="utf-8"), ensure_ascii=False)
