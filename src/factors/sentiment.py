@@ -237,11 +237,11 @@ def classify_cycle_temperature(
     if ice_max <= t < repair_max and d > 0:
         return "repair"
 
-    # 兜底：按温度区间就近归类，避免出现空阶段
+    # 兜底：按温度区间就近归类（v6.45 起补上「20~45 且 ΔT<0 → 分歧」，见 1.6.3 表 B）
     if t < ice_max:
         return "ice"
     if t < repair_max:
-        return "repair" if d > 0 else "ice"
+        return "repair" if d > 0 else "divergence"
     if t < div_min:
         return "fermentation" if d > 0 else "divergence"
     if t < climax_min:

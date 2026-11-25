@@ -62,7 +62,7 @@ def main() -> None:
                 rec["fin_year"] = year
                 rec["parse"] = PARSE_VERSION
             rec["unlock"] = parse_ths_unlock(fetch_ths_page(code, "equity"))
-            rec["events"] = parse_ths_events(fetch_ths_page(code, "event"), limit=8)
+            rec["events"] = parse_ths_events(fetch_ths_page(code, "event"), limit=30)
             rec["val"] = val.get(code) or rec.get("val") or {}
             rec["ts"] = date
             cache[code] = rec

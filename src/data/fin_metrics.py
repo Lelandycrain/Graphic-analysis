@@ -117,8 +117,8 @@ def parse_ths_unlock(html: str) -> List[Dict[str, Any]]:
     return out
 
 
-def parse_ths_events(html: str, limit: int = 12) -> List[Dict[str, str]]:
-    """同花顺 F10 `event.html` → [{date, text}]（前 limit 条）。"""
+def parse_ths_events(html: str, limit: int = 30) -> List[Dict[str, str]]:
+    """同花顺 F10 `event.html` → [{date, text}]（近 limit 条，默认 30）。"""
     out = []
     for row in re.findall(r"<tr[^>]*>(.*?)</tr>", html or "", re.S):
         cs = _cells(row)

@@ -338,11 +338,38 @@ try:
     from src.data.fin_metrics import load_cache as _fl
 
     _FIN = _fl()
-    _ABN = sum(1 for c in today_codes if c in _FIN and
-               any("异常波动" in (ev.get("text") or "")
-                   for ev in (_FIN[c].get("events") or [])[:3]))
+    _d30 = pd.Timestamp(D) - pd.Timedelta(days=30)
+    _d7 = pd.Timestamp(D) + pd.Timedelta(days=7)     # 公告常次日发布，窗口后留 7 天
+    for _c in today_codes:
+        if _c not in _FIN:
+            continue
+        for _ev in (_FIN[_c].get("events") or []):
+            try:
+                _ed = pd.Timestamp(_ev.get("date"))
+            except Exception:  # noqa: BLE001
+                continue
+            if _d30 <= _ed <= _d7 and "异常波动" in (_ev.get("text") or ""):
+                _ABN += 1
+                break
 except Exception:  # noqa: BLE001
     pass
+
+# ---------- 预取（供摘要/结论；正文不再重复定义） ----------
+from src.factors.chain_breakdown import chain_breakdown, format_chain_breakdown  # noqa: E402
+
+_META = {c: (SC.get(c) if isinstance(SC.get(c), dict) else {}) for c in today_codes}
+_NAMES = {r["code"]: r["name"] for r in rows}
+_REASONS = {r["code"]: r["reason"] for r in rows}
+
+fbt_bins = Counter()
+for _r in rows:
+    _t = _r["fbt"]
+    if _t == "-":
+        fbt_bins["未知"] += 1
+    else:
+        _hhmm = int(_t.replace(":", ""))
+        fbt_bins["竞价" if _hhmm <= 925 else "9:30-10:00" if _hhmm < 1000 else
+                 "10:00-11:30" if _hhmm < 1130 else "13:00-14:00" if _hhmm < 1400 else "14:00 后"] += 1
 
 log("# %s（%s）复盘｜同花顺口径 + 26 因素项" % (D, WD))
 log("数据源：涨停池=同花顺 dataapi（含涨停理由）｜炸板/跌停=东财 push2ex（THS 无接口）｜"
@@ -398,6 +425,67 @@ try:
                 % (max((r["lbc"] for r in rows), default=0), zb_r)) if rows else "无涨停"))
 except Exception as e:  # noqa: BLE001
     log("  （摘要生成失败：%s）" % type(e).__name__)
+log()
+
+# ---------- 结论（由数据规则生成，不人工编） ----------
+log("## ★ 结论")
+_conc = []
+try:
+    # ① 风格
+    if IDX:
+        _s = sorted(IDX.items(), key=lambda kv: -kv[1][1])
+        _best, _worst = _s[0], _s[-1]
+        if _best[0] in ("创业板", "深成") and _worst[0] == "上证":
+            _conc.append("**风格：成长强于权重**（%s %+.2f%% vs %s %+.2f%%）→ 可做小盘/成长，权重不接力。"
+                         % (_best[0], _best[1][1], _worst[0], _worst[1][1]))
+        elif _best[0] == "上证" and _worst[0] in ("创业板", "深成"):
+            _conc.append("**风格：权重抗跌、成长杀跌**（上证 %+.2f%% vs 创业板 %+.2f%%）→ 高低切换，题材股防补跌。"
+                         % (IDX.get("上证", (0, 0))[1], IDX.get("创业板", (0, 0))[1]))
+        else:
+            _conc.append("**风格分化**（%s 最强 %+.2f%%，%s 最弱 %+.2f%%）。"
+                         % (_best[0], _best[1][1], _worst[0], _worst[1][1]))
+    # ② 情绪性质
+    _zbr = (zb_n / (zt_n + zb_n)) if (zt_n + zb_n) else 0
+    if dt_n >= zt_n * 0.5:
+        _nat = "**跌停潮 / 分歧杀跌**（跌停 %d ≥ 涨停 %d 的一半）" % (dt_n, zt_n)
+    elif zt_n >= 100:
+        _nat = "**普涨型高潮**（涨停 %d 家）" % zt_n
+    elif _zbr >= 0.45:
+        _nat = "**高分歧**（炸板率 %.0f%%）" % (100 * _zbr)
+    else:
+        _nat = "**缩量/结构性**（涨停 %d、炸板率 %.0f%%）" % (zt_n, 100 * _zbr)
+    _conc.append("**情绪**：%s；T=%.1f、ΔT %+.1f → 阶段 `%s`，仓位上限 %.0f%%。"
+                 % (_nat, (_T or {}).get("temperature") or 0,
+                    (_T or {}).get("temperature_delta") or 0, STAGE or "N/A", 100 * (CAP or 0)))
+    # ③ 资金去向
+    if CF_OUT and CF_IN:
+        _conc.append("**资金：从「%s」撤离 → 流入「%s」**（净额排序）；行业流出 %s、流入 %s。"
+                     % (CF_OUT[0]["name"], CF_IN[0]["name"],
+                        "、".join(x["name"] for x in HF_OUT[:2]) or "-",
+                        "、".join(x["name"] for x in HF_IN[:2]) or "-"))
+    # ④ 主线性质
+    if MAIN:
+        _m = MAIN[0]
+        _bd = chain_breakdown(_m["codes"], _META, _NAMES, _REASONS, theme=_m["name"])
+        _lab = ("**真产业链驱动**（核心行业覆盖 %.0f%%）" % (100 * _bd["cover"])
+                if _bd.get("mode") == "chain"
+                else "**跨行业标签**（%d 个行业、核心仅 %.0f%%）"
+                     % (len([h for h in _META.values() if h.get("h1")]) and
+                        len({(_META.get(c) or {}).get("h1") for c in _m["codes"]}),
+                        100 * (_bd.get("cover") or 0)))
+        _conc.append("**主线：%s**（%d 家 · 命中 %.1f%%）＝ %s；次线 %s。"
+                     % (_m["name"], _m["n"], 100 * _m["ratio"], _lab,
+                        "、".join(h["name"] for h in MAIN[1:3]) or "无"))
+    # ⑤ 动作与风险
+    _conc.append("**动作：** 仓位 ≤%.0f%%；位置≥80%% 的 %d 家、连板≥3 的 %d 家禁隔夜；"
+                 "最高标 %d 板、首封集中在「%s」→ 只做早盘，不接尾盘冲高。"
+                 % (100 * (CAP or 0), _HI, sum(1 for r in rows if r["lbc"] >= 3),
+                    max((r["lbc"] for r in rows), default=0),
+                    (fbt_bins.most_common(1)[0][0] if fbt_bins else "-")))
+except Exception as _e:  # noqa: BLE001
+    _conc.append("（结论生成失败：%s）" % type(_e).__name__)
+for _i, _c in enumerate(_conc, 1):
+    log("  %d. %s" % (_i, _c))
 log()
 
 # ---------- M 层 ----------
@@ -474,19 +562,10 @@ if TEMP and not TEMP.get("error"):
         % (TEMP["temperature"], TEMP.get("window") or 0, TEMP.get("temperature_delta") or 0,
            STAGE, parts.get("zt", 0), parts.get("seal_rate", 0), parts.get("lianban", 0),
            parts.get("max_board", 0), parts.get("dt", 0)))
-    if STAGE == "ice" and 20 <= (TEMP["temperature"] or 0) < 45 and (TEMP.get("temperature_delta") or 0) < 0:
-        log("     ⚠️ 口径缺口：T 落在 20~45「修复区」但 ΔT<0，文档 1.6.3 表 B 未定义；代码兜底为 ice")
+    if STAGE == "divergence" and 20 <= (TEMP["temperature"] or 0) < 45 and (TEMP.get("temperature_delta") or 0) < 0:
+        log("     ℹ️ T 落在 20~45「修复区」但 ΔT<0 → 按 1.6.3 表 B 第 8 行归 divergence（修复区回落）")
 else:
     log("  X1 温度：N/A（缺池历史，先跑 py run_pool_history.py --days 75）")
-fbt_bins = Counter()
-for r in rows:
-    t = r["fbt"]
-    if t == "-":
-        fbt_bins["未知"] += 1
-    else:
-        hhmm = int(t.replace(":", ""))
-        fbt_bins["竞价" if hhmm <= 925 else "9:30-10:00" if hhmm < 1000 else
-                 "10:00-11:30" if hhmm < 1130 else "13:00-14:00" if hhmm < 1400 else "14:00 后"] += 1
 log("  X2 买点（首封时间）：" + " ｜ ".join("%s %d" % (k, v) for k, v in fbt_bins.most_common()))
 oa = sorted(r["order_amount"] for r in rows if r["order_amount"] > 0)
 if oa:
@@ -600,8 +679,18 @@ try:
                     if any(k in txt for k in ("减持", "质押", "解禁")):
                         recently_cut.append(c)
                         break
-            if any("异常波动" in (ev.get("text") or "") for ev in (FIN[c].get("events") or [])[:3]):
-                abnormal.append(c)
+            _abn_hit = False
+            for _ev in (FIN[c].get("events") or []):
+                try:
+                    _ed2 = pd.Timestamp(_ev.get("date"))
+                except Exception:  # noqa: BLE001
+                    continue
+                if (today_d - _td(days=30)) <= _ed2 <= (today_d + _td(days=7)) \
+                        and "异常波动" in (_ev.get("text") or ""):
+                    _abn_hit = True
+                    break
+            if _abn_hit:
+                    abnormal.append(c)
         log("  C2 治理/事件：90 天内解禁 %d 家%s｜90 天内减持/质押公告 %d 家｜近 3 条大事含「异常波动」%d 家"
             % (len(near_unlock), ("（%s）" % "、".join(near_unlock[:4])) if near_unlock else "",
                len(recently_cut), len(abnormal)))
@@ -739,3 +828,6 @@ for z in sorted(zrows, key=lambda x: -x["fund"]):
            "/".join(z["conc"][:3]) or "-", z["fund"] / 1e8))
 O.close()
 print("done ->", OUT)
+log()
+
+
