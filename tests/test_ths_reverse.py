@@ -34,7 +34,36 @@ def test_build_members_inversion():
     assert "银行" not in by_name          # 不在 chain_map 标签里 → 不写入
 
 
+def test_parse_region_and_build_regions():
+    """company.html 的「所属地域」解析 + 地域反推（全量，替代 5 页上限）。"""
+    html = '<strong>惠州中京电子科技股份有限公司</strong> 所属地域： 广东省 英文名称： Huizhou'
+    m = rtc.REGION_RE.search(html)
+    assert m and m.group(1) == "广东省"
+
+    sc = {"data": {
+        "002579": {"c": ["PCB概念"], "r": "广东省"},
+        "000001": {"c": ["银行"], "r": "广东省"},
+        "600000": {"c": ["银行"], "r": "上海市"},
+        "830799": ["旧格式只有概念"],          # 旧缓存：无地域
+    }}
+    regs = rtc.build_regions(sc)
+    assert set(regs["广东省"]["codes"]) == {"002579", "000001"}
+    assert regs["上海市"]["codes"] == ["600000"]
+    assert all("旧格式" not in v["name"] for v in regs.values())
+
+
+def test_build_members_supports_legacy_list():
+    """反推概念时同时兼容 dict 新格式与 list 旧格式。"""
+    sc = {"data": {"002579": {"c": ["PCB概念"], "r": "广东省"},
+                   "002548": ["机器人概念"]}}
+    m = rtc.build_members(sc)
+    by = {v["name"]: set(v["codes"]) for v in m.values()}
+    assert by["PCB概念"] == {"002579"}
+    assert by["机器人概念"] == {"002548"}
+
+
 def test_cache_roundtrip(tmp_path, monkeypatch):
+    """缓存读写 + 写 members 时保留 regions。"""
     sc_path = tmp_path / "sc.json"
     mem_path = tmp_path / "members.json"
     monkeypatch.setattr(rtc, "SC_PATH", str(sc_path))
@@ -46,7 +75,7 @@ def test_cache_roundtrip(tmp_path, monkeypatch):
     # 写 members 时保留旧的 regions
     mem_path.write_text(json.dumps({"regions": {"浙江": {"name": "浙江", "codes": ["002579"]}}},
                                    ensure_ascii=False), encoding="utf-8")
-    rtc.write_members(rtc.build_members(sc))
+    rtc.write_members(rtc.build_members(sc), rtc.build_regions(sc))
     out = json.loads(mem_path.read_text(encoding="utf-8"))
     assert out["source"] == "ths_rev"
     assert "浙江" in out["regions"]                       # regions 不被覆盖

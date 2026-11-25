@@ -40,6 +40,7 @@ CACHE_DIR = os.path.join("data", "cache")
 SC_PATH = os.path.join(CACHE_DIR, "ths_stock_concepts.json")
 MEM_PATH = os.path.join(CACHE_DIR, "chain_members.json")
 GN_RE = re.compile(r'<td class="gnName"[^>]*clid="(\d+)"[^>]*>\s*([^<]{1,20}?)\s*</td>')
+REGION_RE = re.compile(r"所属地域：\s*(?:</strong>\s*<span>)?([^<\s]{2,12})")
 
 
 def load_sc() -> Dict[str, Any]:
@@ -67,18 +68,47 @@ def universe() -> List[str]:
     return [str(c).zfill(6) for c in codes]
 
 
+def _get(url: str, timeout: int = 8, retry: int = 2) -> Optional[str]:
+    """带重试与退避的 GET（THS 并发高时会间歇 403/断连）。"""
+    for k in range(retry):
+        try:
+            r = requests.get(url, headers=UA, timeout=timeout)
+            if r.status_code == 200:
+                r.encoding = "gbk"
+                return r.text
+        except Exception:  # noqa: BLE001
+            pass
+        time.sleep(0.4 * (k + 1))
+    return None
+
+
 def fetch_concepts(code: str, timeout: int = 8) -> Optional[List[str]]:
     """抓单只股票的概念名列表；失败返回 None（不写入缓存，下次重试）。"""
-    try:
-        r = requests.get(f"https://basic.10jqka.com.cn/{code}/concept.html",
-                         headers=UA, timeout=timeout)
-        if r.status_code != 200:
-            return None
-        r.encoding = "gbk"
-        names = [m[1].strip() for m in GN_RE.findall(r.text)]
-        return list(dict.fromkeys(n for n in names if n))
-    except Exception:  # noqa: BLE001
+    h = _get(f"https://basic.10jqka.com.cn/{code}/concept.html", timeout)
+    if h is None:
         return None
+    names = [m[1].strip() for m in GN_RE.findall(h)]
+    return list(dict.fromkeys(n for n in names if n))
+
+
+def fetch_region(code: str, timeout: int = 8) -> Optional[str]:
+    """抓单只股票的「所属地域」（company.html 服务端渲染）。"""
+    h = _get(f"https://basic.10jqka.com.cn/{code}/company.html", timeout)
+    if h is None:
+        return None
+    m = REGION_RE.search(h)
+    return m.group(1).strip() if m else ""
+
+
+def fetch_stock(code: str) -> Optional[Dict[str, Any]]:
+    """一只股票一次拿全：概念 + 地域。任一失败返回 None（下次重试）。"""
+    concepts = fetch_concepts(code)
+    if concepts is None:
+        return None
+    region = fetch_region(code)
+    if region is None:
+        return None
+    return {"c": concepts, "r": region}
 
 
 def build_members(sc: Dict[str, Any]) -> Dict[str, Any]:
@@ -99,12 +129,41 @@ def build_members(sc: Dict[str, Any]) -> Dict[str, Any]:
     want = {alias.get(t, t) for t in set(tags)}
 
     inv: Dict[str, set] = {}
-    for code, names in (sc.get("data") or {}).items():
+    for code, item in (sc.get("data") or {}).items():
+        names = item.get("c") if isinstance(item, dict) else item
         for n in names or []:
             if n in want:
                 inv.setdefault(n, set()).add(str(code).zfill(6))
     members = {f"THSR_{n}": {"name": n, "codes": sorted(v)} for n, v in inv.items() if v}
     return members
+
+
+def build_regions(sc: Dict[str, Any]) -> Dict[str, Any]:
+    """地域 → 成分（**全量**，替代概念页 5 页上限的地域抓法）。"""
+    inv: Dict[str, set] = {}
+    for code, item in (sc.get("data") or {}).items():
+        if not isinstance(item, dict):
+            continue
+        r = (item.get("r") or "").strip()
+        if r:
+            inv.setdefault(r, set()).add(str(code).zfill(6))
+    return {k: {"name": k, "codes": sorted(v)} for k, v in inv.items()}
+
+
+def fetch_item(code: str, existing: Any) -> Optional[Dict[str, Any]]:
+    """按已有缓存决定抓什么：无缓存→概念+地域；旧 list→补地域；dict 但缺地域→只补地域。"""
+    if isinstance(existing, dict):
+        if (existing.get("r") or "").strip():
+            return existing
+        r = fetch_region(code)          # 概念已有，只缺地域
+        if r is None:
+            return None
+        existing["r"] = r
+        return existing
+    if isinstance(existing, list):          # 旧格式：只有概念
+        r = fetch_region(code)
+        return None if r is None else {"c": existing, "r": r}
+    return fetch_stock(code)
 
 
 def main(limit: int = 0, build_only: bool = False, sleep: float = 0.12,
@@ -113,43 +172,47 @@ def main(limit: int = 0, build_only: bool = False, sleep: float = 0.12,
     data = sc.setdefault("data", {})
     if build_only:
         members = build_members(sc)
-        write_members(members)
-        print(f"[ths_rev] build 完成：{len(members)} 个概念（已抓 {len(data)} 只股票）")
+        regions = build_regions(sc)
+        write_members(members, regions)
+        print(f"[ths_rev] build 完成：概念 {len(members)} 个｜地域 {len(regions)} 个"
+              f"（已抓 {len(data)} 只股票）")
         return 0
 
     codes = universe()
-    todo = [c for c in codes if c not in data]
+    todo = [c for c in codes
+            if not (isinstance(data.get(c), dict) and (data.get(c).get("r") or "").strip())]
     if limit:
         todo = todo[:limit]
-    print(f"[ths_rev] 股票池 {len(codes)}｜已缓存 {len(data)}｜本轮抓 {len(todo)}｜并发 {workers}")
+    print(f"[ths_rev] 股票池 {len(codes)}｜已完整 {len([1 for v in data.values() if isinstance(v, dict)])}"
+          f"｜本轮抓 {len(todo)}｜并发 {workers}")
     ok = fail = 0
 
     if workers > 1:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
         with ThreadPoolExecutor(max_workers=workers) as ex:
-            futs = {ex.submit(fetch_concepts, c): c for c in todo}
+            futs = {ex.submit(fetch_item, c, data.get(c)): c for c in todo}
             for i, fu in enumerate(as_completed(futs), 1):
                 c = futs[fu]
                 try:
-                    names = fu.result()
+                    item = fu.result()
                 except Exception:  # noqa: BLE001
-                    names = None
-                if names is None:
+                    item = None
+                if item is None:
                     fail += 1
                 else:
-                    data[c] = names
+                    data[c] = item
                     ok += 1
                 if i % 50 == 0:
                     save_sc(sc)
                     print(f"[ths_rev] {i}/{len(todo)} ok={ok} fail={fail} 已存 {len(data)}", flush=True)
     else:
         for i, c in enumerate(todo, 1):
-            names = fetch_concepts(c)
-            if names is None:
+            item = fetch_item(c, data.get(c))
+            if item is None:
                 fail += 1
             else:
-                data[c] = names
+                data[c] = item
                 ok += 1
             if i % 20 == 0:          # 小批次落盘，避免中断丢进度
                 save_sc(sc)
@@ -158,13 +221,14 @@ def main(limit: int = 0, build_only: bool = False, sleep: float = 0.12,
 
     save_sc(sc)
     members = build_members(sc)
-    write_members(members)
+    regions = build_regions(sc)
+    write_members(members, regions)
     print(f"[ths_rev] 结束：本轮 ok={ok} fail={fail}；累计 {len(data)}/{len(codes)}；"
-          f"反推概念 {len(members)} 个")
+          f"反推概念 {len(members)} 个｜地域 {len(regions)} 个")
     return 0
 
 
-def write_members(members: Dict[str, Any]) -> None:
+def write_members(members: Dict[str, Any], regions: Optional[Dict[str, Any]] = None) -> None:
     old = {}
     if os.path.exists(MEM_PATH):
         try:
@@ -174,7 +238,7 @@ def write_members(members: Dict[str, Any]) -> None:
     payload = {"fetched": time.strftime("%Y%m%d"), "source": "ths_rev",
                "members": members or (old.get("members") or {}),
                "unresolved": old.get("unresolved") or [],
-               "regions": old.get("regions") or {}}
+               "regions": (regions if regions else (old.get("regions") or {}))}
     io.open(MEM_PATH, "w", encoding="utf-8").write(json.dumps(payload, ensure_ascii=False))
 
 
