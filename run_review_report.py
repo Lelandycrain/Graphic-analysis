@@ -411,6 +411,22 @@ try:
                 board_heat(_regions, _zt_rows, _zb_rows, top=6), "I5 地域板块（涨停/炸板家数）"))
         else:
             L.append("  I5 地域板块：N/A（先跑 `py run_chain_fetch.py --with-regions` 抓一次）")
+
+        # ---- 行业分布（同花顺三级，v6.35）----
+        try:
+            _ind_map = json.load(open("data/cache/ths_industry_map.json", encoding="utf-8"))
+            _inds = _ind_map.get("industries") or {}
+            _ind_members = {}
+            for _h1, _v1 in _inds.items():
+                for _h2, _v2 in _v1.items():
+                    for _h3, _codes in _v2.items():
+                        _ind_members[_h3] = {"name": _h3, "codes": _codes}
+            if _ind_members:
+                L.append("  " + format_board_line(
+                    board_heat(_ind_members, _zt_rows, _zb_rows, top=6, min_member=3),
+                    "I5 行业分布（同花顺三级，涨停/炸板家数）"))
+        except Exception:  # noqa: BLE001
+            pass
 except Exception as _e:  # noqa: BLE001
     L.append("  I5 产业链传导：N/A（%s）" % type(_e).__name__)
 

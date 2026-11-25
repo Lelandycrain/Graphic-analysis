@@ -14,6 +14,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import time
 from collections import Counter
 
 THS = os.path.join("data", "cache", "ths_industry_map.json")
@@ -71,6 +72,32 @@ def main() -> None:
     L.append(f"\nTHS 三级行业数 {len(ths_cnt)}｜东财细分行业数 {len(em_cnt)}")
     L.append("THS 三级（家数 Top10）：" + "、".join(f"{k}({v})" for k, v in ths_cnt.most_common(10)))
     L.append("东财细分（家数 Top10）：" + "、".join(f"{k}({v})" for k, v in em_cnt.most_common(10)))
+
+    # ===== 映射表：THS 三级 → 东财细分（多数票）=====
+    votes: dict = {}
+    for c in common:
+        h3 = code2ths[c][2]
+        e0 = em[c][0] if em[c] else ""
+        if not h3 or not e0:
+            continue
+        votes.setdefault(h3, Counter())[e0] += 1
+    mapping = {}
+    for h3, cnt in votes.items():
+        total = sum(cnt.values())
+        em_name, n = cnt.most_common(1)[0]
+        mapping[h3] = {"em": em_name, "n": n, "total": total, "ratio": round(n / total, 4)}
+    mp = os.path.join("data", "cache", "industry_map_ths2em.json")
+    io.open(mp, "w", encoding="utf-8").write(json.dumps(
+        {"updated": time.strftime("%Y-%m-%d %H:%M:%S"), "map": mapping}, ensure_ascii=False))
+
+    L.append(f"\n映射表（THS 三级 → 东财细分，多数票）：{len(mapping)} 条 → {mp}")
+    one2one = sum(1 for v in mapping.values() if v["ratio"] >= 0.999)
+    L.append(f"  一对一（同层级完全对齐）：{one2one}/{len(mapping)} = {one2one/len(mapping):.1%}")
+    weak = [(k, v) for k, v in mapping.items() if v["ratio"] < 0.5][:10]
+    if weak:
+        L.append("  多数票不足 50%（说明两套体系分歧大）：")
+        for k, v in weak:
+            L.append(f"    {k} → {v['em']}（{v['n']}/{v['total']}）")
 
     os.makedirs("output", exist_ok=True)
     io.open(OUT, "w", encoding="utf-8").write("\n".join(L) + "\n")

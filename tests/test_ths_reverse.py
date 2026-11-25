@@ -64,7 +64,8 @@ def test_build_members_supports_legacy_list():
 
 def test_parse_industry_levels():
     """field.html 的「三级行业分类：电子 -- 元件 -- 印制电路板（共 49 家）」。"""
-    html = ("<h2>行业地位</h2> 三级行业分类： 电子 -- 元件 -- 印制电路板 （共 49 家） 报告期")
+    html = ('<p class="threecate fl">三级行业分类：<span class="tip f14">'
+            '电子 -- 元件 -- 印制电路板 （共<strong>49</strong>家）</span></p>')
     m = rtc.INDUSTRY_RE.search(html)
     assert m and m.group(1).strip() == "电子 -- 元件 -- 印制电路板" and m.group(2) == "49"
     parts = [x.strip() for x in m.group(1).split("--")]
