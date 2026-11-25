@@ -311,7 +311,7 @@ log("  M3 交易制度：[硬约束] 主板±10%/创业板·科创板±20%/北�
 log("  M4 经济周期：N/A（PMI/PPI 需统计局，本轮未取）")
 log("  M5 时间日历：%s；距月末 %d 个交易日"
     % (WD, len(pd.bdate_range(D, "2026-11-30")) - 1))
-log("  M6 事件/外围：N/A（外围市场与 VIX 未取；THS 快讯为 JS 渲染，需登录）")
+log("  M6 事件/外围：见下方 M6 外围（腾讯行情，非东财）")
 log()
 
 # ---------- I 层 ----------
@@ -408,7 +408,34 @@ log("  X5 数据质量：涨停=THS(%d)｜炸板/跌停=东财(%d/%d)｜行业/�
 log()
 
 # ---------- 资金面 / 情绪面 / 新闻面 ----------
-log("## C1~C4 基本面（C1 财务 / C2 治理 / C3 估值 / C4 事件）")
+log("## M6 外围市场（腾讯行情，非东财）")
+try:
+    from src.data.market_flow import fetch_overseas, format_overseas_line
+
+    OV = fetch_overseas()
+    log("  " + format_overseas_line(OV))
+    neg = [v for v in OV.values() if (v.get("pct") or 0) < 0]
+    if OV:
+        log("  隔夜风险偏好：%d/%d 下跌 → %s"
+            % (len(neg), len(OV), "外围偏空" if len(neg) == len(OV) else
+               ("外围偏多" if len(neg) == 0 else "外围分化")))
+except Exception as e:  # noqa: BLE001
+    log("  M6 取数失败：%s" % type(e).__name__)
+log()
+
+log("## I6 ETF 资金（宽基 vs 行业）")
+try:
+    from src.data.market_flow import fetch_etf, format_etf_line
+
+    EF = fetch_etf()
+    log("  " + format_etf_line(EF))
+    if EF:
+        total = sum((v.get("amount_yi") or 0) for v in EF.values())
+        log("  样本 ETF 合计成交 %.1f 亿（%d 只）" % (total, len(EF)))
+except Exception as e:  # noqa: BLE001
+    log("  I6 取数失败：%s" % type(e).__name__)
+log()
+
 try:
     from datetime import date as _date
     from datetime import timedelta as _td
