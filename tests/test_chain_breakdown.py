@@ -19,23 +19,77 @@ def test_position_of_mapping():
     assert position_of("有色金属") == "上游"
     assert position_of("商贸零售") == "下游"
     assert position_of("未知行业") == "其他"
+    assert position_of("医药生物", "原料药") == "上游"        # h3 覆盖优先
+    assert position_of("医药生物", "医药流通") == "下游"
 
 
 def test_chain_breakdown_groups_and_order():
-    res = chain_breakdown(["600227", "002900", "600223"], META, NAMES, REASONS)
-    assert res["order"] == ["上游", "中游", "下游"]          # 严格按上→中→下游
-    assert res["total"] == 3
-    assert res["parts"]["上游"]["n"] == 1
-    assert res["parts"]["中游"]["h3"][0] == ("化学制剂", 1)
-    assert "赤天化" in res["parts"]["上游"]["reps"][0]
-    assert "尿素" in res["parts"]["上游"]["reps"][0]        # 带催化词
-    line = format_chain_breakdown(res)
-    assert "上游 1" in line and "中游 1" in line and "下游 1" in line
+    """4 只医药（核心）+1 只化工：中游/上游分组；化工进"跨行业"并带理由。"""
+    codes = ["000756", "002275", "002900", "300086", "600227"]
+    meta = {
+        "000756": {"h1": "医药生物", "h3": "原料药"},
+        "002275": {"h1": "医药生物", "h3": "中药Ⅲ"},
+        "002900": {"h1": "医药生物", "h3": "化学制剂"},
+        "300086": {"h1": "医药生物", "h3": "化学制剂"},
+        "600227": {"h1": "基础化工", "h3": "氮肥"},
+    }
+    names = {"600227": "赤天化", "002900": "哈三联"}
+    reasons = {"600227": "尿素+煤化工", "002900": "创新药"}
+    res = chain_breakdown(codes, meta, names, reasons)
+    assert res["mode"] == "chain"
+    assert res["order"] == ["上游", "中游", "跨行业"]          # 上→中→跨行业
+    assert res["parts"]["上游"]["n"] == 1                     # 原料药
+    assert res["parts"]["中游"]["n"] == 3                     # 中药Ⅲ + 制剂×2
+    assert res["parts"]["跨行业"]["n"] == 1                    # 化工不是医药链
+    assert "赤天化" in res["parts"]["跨行业"]["stocks"][0]
+    assert "尿素" in res["parts"]["跨行业"]["stocks"][0]        # 带涨停理由
+    assert res["parts"]["中游"]["h3"][0] == ("化学制剂", 2)
 
 
-def test_chain_breakdown_missing_meta():
-    res = chain_breakdown(["999999"], {}, {}, {})
-    assert res["order"] == ["其他"] and res["parts"]["其他"]["n"] == 1
+def test_label_mode_when_industries_scattered():
+    """机器人概念那种「跨 9 个行业」的情况：必须判 label，不得硬套上下游。"""
+    codes = ["002548", "002242", "603360", "002164", "002579"]
+    meta = {
+        "002548": {"h1": "农林牧渔", "h3": "畜禽饲料"},
+        "002242": {"h1": "家用电器", "h3": "厨房小家电"},
+        "603360": {"h1": "基础化工", "h3": "农药"},
+        "002164": {"h1": "机械设备", "h3": "金属制品"},
+        "002579": {"h1": "电子", "h3": "印制电路板"},
+    }
+    res = chain_breakdown(codes, meta, {}, {})
+    assert res["mode"] == "label"
+    assert "跨行业标签" in res["verdict"]
+    assert res["order"] == ["其他"]                     # 全部归"其他"，不标上游/下游
+    assert res["parts"]["其他"]["n"] == 5
+
+
+def test_chain_mode_with_core_industry():
+    """医药概念（核心 医药生物 覆盖 92%）：原料药=上游、制剂=中游、流通=下游、化妆品=跨行业。"""
+    codes = ["000756", "002275", "600829", "600223"]
+    meta = {
+        "000756": {"h1": "医药生物", "h3": "原料药"},
+        "002275": {"h1": "医药生物", "h3": "中药Ⅲ"},
+        "600829": {"h1": "医药生物", "h3": "医药流通"},
+        "600223": {"h1": "商贸零售", "h3": "品牌化妆品"},
+    }
+    res = chain_breakdown(codes, meta, {}, {})
+    assert res["mode"] == "chain" and res["cover"] == 0.75
+    assert res["order"] == ["上游", "中游", "下游", "跨行业"]
+    assert res["parts"]["上游"]["n"] == 1               # 原料药
+    assert res["parts"]["下游"]["n"] == 1               # 医药流通（h3 覆盖生效）
+    assert res["parts"]["跨行业"]["n"] == 1             # 化妆品零售，不是医药链
+
+
+def test_all_stocks_listed_with_reasons():
+    codes = ["000756", "301211"]
+    meta = {"000756": {"h1": "医药生物", "h3": "原料药"},
+            "301211": {"h1": "医药生物", "h3": "原料药"}}
+    names = {"000756": "新华制药", "301211": "亨迪药业"}
+    reasons = {"000756": "流感+解热镇痛", "301211": "流感+布洛芬"}
+    res = chain_breakdown(codes, meta, names, reasons)
+    stocks = res["parts"]["上游"]["stocks"]
+    assert len(stocks) == 2                              # 全列，不只 top3
+    assert all("（" in st for st in stocks)              # 带涨停理由
 
 
 def test_fund_table_sort_hint_documented():

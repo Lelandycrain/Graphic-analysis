@@ -671,7 +671,7 @@ def _emit(prefix, i, h, n_cat=6):
     log("        环节：%s" % format_chain_breakdown(bd))
     for pos in bd["order"]:
         v = bd["parts"][pos]
-        log("          %s %d 家：%s" % (pos, v["n"], "、".join(v["reps"])))
+        log("          %s %d 家：%s" % (pos, v["n"], "；".join(v["stocks"])))
     log("        催化：%s" % "、".join("%s×%d" % (k, v) for k, v in _catalysts(h["codes"], n_cat)))
 
 
