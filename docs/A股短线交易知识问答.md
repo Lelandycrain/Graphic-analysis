@@ -1580,7 +1580,7 @@ th = risk_filter.severe_thresholds(board)   # {"up_10d":..., "up_30d":..., ...}
 | 瓶颈标记 | `upstream` 环节当日涨停 ≥2 家 → 标 `bottleneck`（上游开始有量） |
 | 未启动 | 当日 0 涨停的环节 → 列出（用于找"还没动的上游"） |
 | 代码 | `chain_heat.chain_strength()` / `format_chain_line()` / `pick_active_theme()` / `wind_summary()` / `tag_coverage()` / `load_industry_members()` / **`board_heat()`（地域/行业通用热度）** / **`load_cached_regions()`**；取数 `run_chain_fetch.py --source auto|ths|em|sina [--with-regions]`（THS 解析：`parse_ths_list` / `parse_ths_members`） |
-| 日报 | `run_review_report.py` I 层「I5 产业链传导」：① **风口一行**（主题强度排序）② 链内涨停排序 ③ 各环节明细（含炸板/炸板率/炸板代表股）④ **I5 地域板块**（`board_heat`）⑤ **I5 行业分布（同花顺三级）**（v6.35，`ths_industry_map.json` → `board_heat`，Top6） |
+| 日报 | **`run_review_ths.py`** I 层「产业链梳理」：① **数据驱动**（热点概念 × THS 三级行业落点）② chain_map 上下位（链内涨停/炸板/位置/未启动）③ **地域板块** ④ **行业分布（同花顺三级）** |
 
 **两条链的传导逻辑（写死的是结构，不是结论）**
 
@@ -1929,10 +1929,13 @@ th = risk_filter.severe_thresholds(board)   # {"up_10d":..., "up_30d":..., ...}
 | 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值逐日累加 + 四级预警 + **10 日内 3 次同向异常波动（`abnormal_counts`）** + 次日跌停分 |
 | 第 13 章（强势股） | `src/factors/technical.py`、**`src/factors/strong_score.py`**、`selection` 配置 | 11 因子评分（A1~A11）+ 分级；缺失因子自动归一 |
 | **G4/13.2 验证** | `run_pullback_study.py` | 缩量回踩期望（vs 基准）+ 6 因子分数五分组 / 时序 IC（**原分与反向分并列**），**分全样本 / 2019-2023 / 2024-2026 三段**，均按日 cluster |
-| **每日复盘（M/I/C/X）** | `run_review.py` + `run_review_fetch.py` / `run_review_bars.py` / `run_review_report.py` | 涨停池/炸板池 → 概念成分 → 个股日线（可断点续传）→ 按**因素专项**出报告（`output/review_<date>_v2.txt`）；**支持 `[YYYYMMDD]` 参数，默认今天，只写当日文件不覆盖历史** |
-| **复盘简版（绝对口径）** | `run_review_brief.py` | 大盘/涨停-炸板-跌停/晋级率/梯队/行业/板别/首封时间/封单 Top10/炸板明细 → `output/review_<date>.txt`；**不做 60 日分位温度**（温度看 v2） |
-| **板块基准指数** | `run_review_index.py` | baostock 取 000002 / 399107 / 399102 / 000688 / 899050，**未到当日自动重取**；**取不到的板块 → 该票 dev = N/A，禁止用其它指数替代**（见 12.3.2）→ `data/cache/index_dev/*.csv`；供**首板分档的 10/30 日偏离值**（逐日累加）使用 |
-| **情绪日度落盘** | `run_review_daily.py` | 每天一行写 `data/cache/review_history.csv`（涨停/炸板/跌停/最高板/连板数）；**涨停池接口只留 15 日 → 必须自己累积**，满 60 天后 T 才能用 60 日口径 |
+| **每日复盘（M/I/C/X + 26 因素）** | **`run_review_ths.py`** | 主脚本：涨停池（THS，含涨停理由）→ 行业/概念/地域（THS 全量缓存）→ C1~C4（`run_fin_metrics.py` 缓存）→ 60 日温度（`pool_history_ths.json`）→ 资金面（THS 资金流/龙虎榜）→ 外围/ETF → 主线支线 → 产业链 → 逐股明细；产物 `output/review_<date>_ths.txt` |
+| **C1~C4 取数** | **`run_fin_metrics.py`** | 财务（新浪）/估值（腾讯）/解禁与大事（THS F10）+ **PE 快照累积**（`pe_history.csv`，供 I3 分位） |
+| **池历史回补** | **`run_pool_history.py`** | THS 涨停池**支持历史日期** → 回补 60+ 交易日（`pool_history_ths.json`），T/ΔT 用它算 |
+| **板块基准指数** | `scripts/legacy/run_review_index.py` | 000002 / 399107 / 399102 / 000688 / 899050，**取不到 → N/A，禁止替代**（12.3.2）→ `data/cache/index_dev/*.csv` |
+| 个股日线补全 | `scripts/legacy/run_review_bars.py` | 腾讯前复权（断点续传）；偏离值/位置缺日线时用 |
+| 池子备用通道 | `scripts/legacy/run_review_fetch.py` / `run_review_quick.py` | THS 池异常时的兜底 |
+| 脚本清单与分工 | `docs/复盘脚本说明.md` | 主线 / 分步零件 / 已删历史版本（含 git 取回命令） |
 | 第 3/4 章 概念主线 | `src/factors/concept_heat.py` | `concept_hits` / `chain_union`：**用概念而不是行业判断主线** |
 | **I5 产业链传导** | **`src/factors/chain_heat.py`** + `config.chain_map` | `chain_strength` / `format_chain_line` / `pick_active_theme`：按「下游/中游/上游/配套」算环节强度、位置判断、瓶颈标记、未启动环节；**只做归因，不进打分** |
 | **链成分取数** | **`run_chain_fetch.py`** | 把 chain_map 的 tags → 东财 BK 代码 → 成分股，缓存 `data/cache/chain_members.json`（clist 单页 100 需翻页；网络被拒时仅用 KNOWN_BK 种子降级） |
