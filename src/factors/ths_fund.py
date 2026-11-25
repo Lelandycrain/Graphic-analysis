@@ -108,11 +108,18 @@ def parse_longhu(html: str) -> List[Dict[str, Any]]:
     return out
 
 
-def fetch_fund_flow(kind: str = "concept", pages: int = 3) -> List[Dict[str, Any]]:
-    """取概念/行业资金流（首页 + /page/N/，实测服务端直接渲染，无需登录）。"""
+def fetch_fund_flow(kind: str = "concept", pages: int = 1,
+                    order: str = "desc", field: str = "je") -> List[Dict[str, Any]]:
+    """取概念/行业资金流（**服务端渲染，免登录**）。
+
+    ⚠️ 排序很重要：默认页 `/funds/gnzjl/` 是**按涨跌幅**排的，
+    要「净额最大/最小」必须用 `field/je/order/{desc|asc}/page/N/`
+        desc → 净流入最大（实测首行 高股息精选 +48.06亿）
+        asc  → 净流出最大（实测首行 融资融券 −401.02亿）
+    """
     rows: List[Dict[str, Any]] = []
-    for p in range(1, pages + 1):
-        u = FUND_URL[kind] if p == 1 else "%s/page/%d/" % (FUND_URL[kind].rstrip("/"), p)
+    for p in range(1, max(1, pages) + 1):
+        u = "%s/field/%s/order/%s/page/%d/" % (FUND_URL[kind].rstrip("/"), field, order, p)
         try:
             r = requests.get(u, headers=UA, timeout=10)
             r.encoding = "gbk"

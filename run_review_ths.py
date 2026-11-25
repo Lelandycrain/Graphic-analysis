@@ -298,9 +298,106 @@ def _catalysts(codes, top=6):
 
 # ================= 报告 =================
 WD = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[pd.Timestamp(D).weekday()]
+
+# ---------- 预取资金面（按净额排序，供 TL;DR 与正文共用） ----------
+CF_IN, CF_OUT, HF_IN, HF_OUT, LH = [], [], [], [], []
+try:
+    from src.factors.ths_fund import fetch_fund_flow, fetch_longhu
+
+    CF_IN = fetch_fund_flow("concept", 1, "desc")[:5]
+    CF_OUT = fetch_fund_flow("concept", 1, "asc")[:5]
+    HF_IN = fetch_fund_flow("industry", 1, "desc")[:5]
+    HF_OUT = fetch_fund_flow("industry", 1, "asc")[:4]
+    LH = fetch_longhu()
+except Exception:  # noqa: BLE001
+    pass
+
+_zts = [x for x in zt if isinstance(x, dict)]
+_T = None
+try:
+    from src.factors.pool_temp import temperature as _temp
+    _T = _temp(json.load(open("data/cache/pool_history_ths.json", encoding="utf-8")), D)
+except Exception:  # noqa: BLE001
+    pass
+
+# 指数兜底（新浪失败 → 腾讯）
+if not IDX:
+    try:
+        from src.data.market_flow import fetch_index as _fidx
+
+        _ix = _fidx()
+        for _nm, _v in _ix.items():
+            if _v.get("close") and _v.get("pct") is not None:
+                IDX[_nm] = (_v["close"], _v["pct"])
+    except Exception:  # noqa: BLE001
+        pass
+
+# 预取 C1~C4 的关键计数（供 TL;DR，不再重复请求）
+_ABN, _HI = 0, sum(1 for v in POS.values() if v["pos60"] >= 80)
+try:
+    from src.data.fin_metrics import load_cache as _fl
+
+    _FIN = _fl()
+    _ABN = sum(1 for c in today_codes if c in _FIN and
+               any("异常波动" in (ev.get("text") or "")
+                   for ev in (_FIN[c].get("events") or [])[:3]))
+except Exception:  # noqa: BLE001
+    pass
+
 log("# %s（%s）复盘｜同花顺口径 + 26 因素项" % (D, WD))
 log("数据源：涨停池=同花顺 dataapi（含涨停理由）｜炸板/跌停=东财 push2ex（THS 无接口）｜"
     "指数=新浪 hq（非东财）｜行业/概念/地域=THS 本地缓存｜估值=腾讯｜财务=新浪")
+log()
+
+# ---------- TL;DR ----------
+log("## ★ 关键信息（先看这一段）")
+try:
+    idx_txt = " ｜ ".join("%s %+.2f%%" % (k, v[1]) for k, v in IDX.items())
+    log("  **指数**：%s" % (idx_txt or "N/A"))
+    zb_r = (zb_n / (zt_n + zb_n) * 100) if (zt_n + zb_n) else 0
+    log("  **情绪**：涨停 **%d**｜炸板 %d（率 %.0f%%）｜**跌停 %d**｜最高 %d 板｜连板 %d｜晋级率 %.0f%%"
+        % (zt_n, zb_n, zb_r, dt_n, max((r["lbc"] for r in rows), default=0),
+           sum(1 for r in rows if r["lbc"] >= 2),
+           100 * len(pzt_codes & today_codes) / len(pzt_codes) if pzt_codes else 0))
+    if _T and not _T.get("error"):
+        from src.factors.sentiment import classify_cycle_temperature as _cls
+        _stage = _cls({"temperature": _T.get("temperature"),
+                       "temperature_delta": _T.get("temperature_delta"),
+                       "zhaban_rate": _T.get("zhaban_rate")})
+        _CAP = float(((_CFG.get("position") or {}).get("cycle_cap") or {}).get(_stage, 0) or 0) \
+            if "_CFG" in dir() else 0
+        log("  **温度**：T=%.1f（ΔT %+.1f）→ 阶段 **%s**，仓位上限 %.0f%%%s"
+            % (_T["temperature"], _T.get("temperature_delta") or 0, _stage, 100 * _CAP,
+               "（⚠️ 该 T 落在文档未定义区间，见 X1 注）"
+               if _stage == "ice" and 20 <= (_T["temperature"] or 0) < 45 else ""))
+    top_zt = sorted(rows, key=lambda x: -x["lbc"])[:3]
+    if top_zt:
+        log("  **最高标**：%s" % "、".join(
+            "%s %s（%s，%d板，封单%.2f亿）" % (r["name"], r["code"], r["kind"], r["lbc"],
+                                          r["order_amount"] / 1e8) for r in top_zt))
+    if MAIN:
+        log("  **主线**：%s" % "、".join("%s（%d家·命中%.1f%%）" % (h["name"], h["n"], 100 * h["ratio"])
+                                    for h in MAIN))
+    if CF_IN or CF_OUT:
+        log("  **资金（按净额排序）**：概念流入最大 %s ｜ 流出最大 %s"
+            % ("、".join("%s %+.0f亿" % (x["name"], x["net"]) for x in CF_IN[:3]),
+               "、".join("%s %+.0f亿" % (x["name"], x["net"]) for x in CF_OUT[:3])))
+    if HF_IN or HF_OUT:
+        log("  **行业资金**：流入 %s ｜ 流出 %s"
+            % ("、".join("%s %+.1f亿" % (x["name"], x["net"]) for x in HF_IN[:3]),
+               "、".join("%s %+.1f亿" % (x["name"], x["net"]) for x in HF_OUT[:3])))
+    hi_pos = _HI
+    log("  **风险**：位置≥80%% %d 家｜连板≥3 %d 家｜近3条大事含异常波动公告 %d 家%s"
+        % (hi_pos, sum(1 for r in rows if r["lbc"] >= 3), _ABN,
+           "｜**外围 %d/%d 下跌**" % (sum(1 for v in OV.values() if (v.get("pct") or 0) < 0), len(OV))
+           if "OV" in dir() and OV else ""))
+    if MAIN:
+        log("  **一句话**：%s 主导（%s），%s；高位票（≥80%%仓位位置）禁隔夜。"
+            % (MAIN[0]["name"], "命中率 %.1f%%" % (100 * MAIN[0]["ratio"]),
+               ("最高标已 %d 板、炸板率 %.0f%% → 只做早盘不接尾盘"
+                % (max((r["lbc"] for r in rows), default=0), zb_r)) if rows else "无涨停"))
+except Exception as e:  # noqa: BLE001
+    log("  （摘要生成失败：%s）" % type(e).__name__)
 log()
 
 # ---------- M 层 ----------
@@ -515,46 +612,37 @@ except Exception as e:  # noqa: BLE001
     log("  C1~C4 取数失败：%s" % type(e).__name__)
 log()
 
+log("## 资金面（同花顺，按**净额**排序；免登录）")
 log("  涨停股封单合计 %.1f 亿｜封单中位 %.2f 亿｜换手率中位 %.1f%%"
     % (sum(oa) / 1e8 if oa else 0, (oa[len(oa) // 2] / 1e8) if oa else 0,
        sorted(r["turnover"] for r in rows)[len(rows) // 2] if rows else 0))
-try:
-    from src.factors.ths_fund import fetch_fund_flow, fetch_longhu
-
-    cf = fetch_fund_flow("concept", 2)
-    hf = fetch_fund_flow("industry", 2)
-    lh = fetch_longhu()
-    if cf:
-        pos = sorted(cf, key=lambda x: -(x["net"] or 0))[:5]
-        neg = sorted(cf, key=lambda x: (x["net"] or 0))[:5]
-        log("  概念资金净流入：" + "、".join("%s %+.2f亿(%+.2f%%)" % (x["name"], x["net"], x["pct"] or 0)
-                                     for x in pos if x["net"] is not None))
-        log("  概念资金净流出：" + "、".join("%s %+.2f亿" % (x["name"], x["net"])
-                                     for x in neg if x["net"] is not None))
-    else:
-        log("  概念资金流：取数失败")
-    if hf:
-        hp = sorted(hf, key=lambda x: -(x["net"] or 0))[:6]
-        hn = sorted(hf, key=lambda x: (x["net"] or 0))[:4]
-        log("  行业资金净流入：" + "、".join("%s %+.2f亿" % (x["name"], x["net"])
-                                     for x in hp if x["net"] is not None))
-        log("  行业资金净流出：" + "、".join("%s %+.2f亿" % (x["name"], x["net"])
-                                     for x in hn if x["net"] is not None))
-    if lh:
-        buy = [x for x in lh if (x["net_buy"] or 0) > 0][:6]
-        sell = [x for x in lh if (x["net_buy"] or 0) < 0][-4:]
-        log("  龙虎榜净买入：%d 只上榜" % len(lh))
-        for x in buy:
-            log("     %s %-6s %+.2f%%｜成交 %.2f亿｜净买 %+.2f亿"
-                % (x["code"], x["name"], x["pct"] or 0, x["amount"] or 0, x["net_buy"] or 0))
-        if sell:
-            log("  龙虎榜净卖出：" + "、".join("%s %+.2f亿" % (x["name"], x["net_buy"]) for x in sell))
-        hit = [x for x in lh if x["code"] in today_codes]
-        if hit:
-            log("  涨停 ∩ 龙虎榜（%d 只）：%s" % (len(hit), "、".join(
-                "%s(%+.2f亿)" % (x["name"], x["net_buy"] or 0) for x in hit[:6])))
-except Exception as e:  # noqa: BLE001
-    log("  资金流/龙虎榜取数失败：%s" % type(e).__name__)
+if CF_IN:
+    log("  概念净流入 TOP5：" + "、".join("%s %+.2f亿(%+.2f%%)" % (x["name"], x["net"], x["pct"] or 0)
+                                    for x in CF_IN))
+if CF_OUT:
+    log("  概念净流出 TOP5：" + "、".join("%s %+.2f亿(%+.2f%%)" % (x["name"], x["net"], x["pct"] or 0)
+                                    for x in CF_OUT))
+if HF_IN:
+    log("  行业净流入 TOP5：" + "、".join("%s %+.2f亿" % (x["name"], x["net"]) for x in HF_IN))
+if HF_OUT:
+    log("  行业净流出 TOP4：" + "、".join("%s %+.2f亿" % (x["name"], x["net"]) for x in HF_OUT))
+if not (CF_IN or CF_OUT):
+    log("  ⚠️ 概念/行业资金流取数失败（THS funds 页面结构可能变动）")
+if LH:
+    buy = [x for x in LH if (x["net_buy"] or 0) > 0][:6]
+    sell = [x for x in LH if (x["net_buy"] or 0) < 0][-4:]
+    log("  龙虎榜净买入：%d 只上榜" % len(LH))
+    for x in buy:
+        log("     %s %-6s %+.2f%%｜成交 %.2f亿｜净买 %+.2f亿"
+            % (x["code"], x["name"], x["pct"] or 0, x["amount"] or 0, x["net_buy"] or 0))
+    if sell:
+        log("  龙虎榜净卖出：" + "、".join("%s %+.2f亿" % (x["name"], x["net_buy"]) for x in sell))
+    hit = [x for x in LH if x["code"] in today_codes]
+    if hit:
+        log("  涨停 ∩ 龙虎榜（%d 只）：%s" % (len(hit), "、".join(
+            "%s(%+.2f亿)" % (x["name"], x["net_buy"] or 0) for x in hit[:6])))
+else:
+    log("  龙虎榜：取数失败")
 log()
 
 log("## 新闻面（涨停理由 = 消息催化，THS reason_type 聚合）")
@@ -568,21 +656,31 @@ log("  高频催化词：" + "、".join("%s %d" % (k, v) for k, v in kw.most_com
 log("  外围市场：N/A（未取）")
 log()
 
-log("## 主线 / 支线（判定=涨停家数 × 概念命中率；催化=THS 涨停理由聚合）")
+log("## 主线 / 支线（判定=涨停家数 × 概念命中率；环节=行业链位；催化=THS 涨停理由）")
+from src.factors.chain_breakdown import chain_breakdown, format_chain_breakdown  # noqa: E402
+
+_META = {c: (SC.get(c) if isinstance(SC.get(c), dict) else {}) for c in today_codes}
+_NAMES = {r["code"]: r["name"] for r in rows}
+_REASONS = {r["code"]: r["reason"] for r in rows}
+
+
+def _emit(prefix, i, h, n_cat=6):
+    bd = chain_breakdown(h["codes"], _META, _NAMES, _REASONS)
+    log("   %s%d【%s】涨停 %d／成分 %d = %.1f%%"
+        % (prefix, i, h["name"], h["n"], h["tot"], 100 * h["ratio"]))
+    log("        环节：%s" % format_chain_breakdown(bd))
+    for pos in bd["order"]:
+        v = bd["parts"][pos]
+        log("          %s %d 家：%s" % (pos, v["n"], "、".join(v["reps"])))
+    log("        催化：%s" % "、".join("%s×%d" % (k, v) for k, v in _catalysts(h["codes"], n_cat)))
+
+
 for i, h in enumerate(MAIN, 1):
-    cat = _catalysts(h["codes"])
-    log("   主线%d【%s】涨停 %d／成分 %d = %.1f%%"
-        % (i, h["name"], h["n"], h["tot"], 100 * h["ratio"]))
-    log("        引爆/催化：%s" % "、".join("%s×%d" % (k, v) for k, v in cat))
-    segs = Counter("%s·%s" % ((ths_ind(c)[1] or "?"), (ths_ind(c)[2] or "?")) for c in h["codes"])
-    log("        落点环节：%s" % "；".join("%s %d" % (k, v) for k, v in segs.most_common(3)))
+    _emit("主线", i, h)
 if not MAIN:
     log("   主线：无（无概念同时满足 家数≥8 且 命中率≥3%）")
 for i, h in enumerate(SUB, 1):
-    cat = _catalysts(h["codes"], 3)
-    log("   支线%d【%s】涨停 %d／成分 %d = %.1f%%｜催化：%s"
-        % (i, h["name"], h["n"], h["tot"], 100 * h["ratio"],
-           "、".join("%s×%d" % (k, v) for k, v in cat)))
+    _emit("支线", i, h, 3)
 log()
 
 log("## 产业链梳理（数据驱动：概念 → 行业环节；chain_map 自上而下）")

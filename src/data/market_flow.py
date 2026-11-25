@@ -76,6 +76,23 @@ def fetch_overseas() -> Dict[str, Dict[str, Any]]:
         return {}
 
 
+def fetch_index() -> Dict[str, Dict[str, Any]]:
+    """A 股三大指数（腾讯，作新浪的兜底）。"""
+    keys = {"sh000001": "上证", "sz399001": "深成", "sz399006": "创业板"}
+    try:
+        r = requests.get("https://qt.gtimg.cn/q=" + ",".join(keys), headers=UA, timeout=10)
+        r.encoding = "gbk"
+        d = parse_quotes(r.text, amount_unit="wan")
+        out = {}
+        for k, v in d.items():
+            nm = keys.get(k)
+            if nm:
+                out[nm] = v
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def fetch_etf() -> Dict[str, Dict[str, Any]]:
     try:
         r = requests.get("https://qt.gtimg.cn/q=" + ",".join(ETF), headers=UA, timeout=10)
