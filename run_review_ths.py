@@ -360,7 +360,7 @@ for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"]))[:10]:
     log("     %s %-6s %-8s（%s｜%d板）｜%s·%s｜封单 %.2f亿｜换手 %.1f%%｜首封 %s｜%s"
         % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"], r["h1"], r["h3"],
            r["order_amount"] / 1e8, r["turnover"], r["fbt"], r["reason"][:24]))
-log("  C1~C4：N/A（财务/治理/估值/事件未取）")
+log("  C1~C4（同花顺 F10 财务/大事 + 腾讯估值）：见下方「C1~C4 基本面」段")
 log()
 
 # ---------- X 层 ----------
@@ -408,7 +408,69 @@ log("  X5 数据质量：涨停=THS(%d)｜炸板/跌停=东财(%d/%d)｜行业/�
 log()
 
 # ---------- 资金面 / 情绪面 / 新闻面 ----------
-log("## 资金面（同花顺，无需登录）")
+log("## C1~C4 基本面（C1 财务 / C2 治理 / C3 估值 / C4 事件）")
+try:
+    from datetime import date as _date
+    from datetime import timedelta as _td
+
+    from src.data.fin_metrics import load_cache as _fin_load
+
+    FIN = _fin_load()
+    have = [c for c in today_codes if c in FIN]
+    if not have:
+        log("  无缓存：先跑 `py run_fin_metrics.py --date %s`" % D)
+    else:
+        fin = {c: (FIN[c].get("fin") or {}) for c in have}
+        val = {c: (FIN[c].get("val") or {}) for c in have}
+        roe_neg = [c for c in have if (fin[c].get("roe") is not None and fin[c]["roe"] < 0)]
+        pneg = [c for c in have if (fin[c].get("profit_yoy") is not None and fin[c]["profit_yoy"] < 0)]
+        debt_hi = [c for c in have if (fin[c].get("debt_ratio") or 0) > 70]
+        pe_neg = [c for c in have if (val[c].get("pe_ttm") is not None and val[c]["pe_ttm"] < 0)]
+        pe_hi = [c for c in have if (val[c].get("pe_ttm") or 0) > 100]
+        pbs = sorted(v["pb"] for v in val.values() if v.get("pb"))
+        log("  C1 盈利（覆盖 %d/%d，报告期 %s）：ROE<0 %d 家｜净利负增长 %d 家｜负债率>70%% %d 家"
+            % (len(have), len(today_codes), (fin[have[0]].get("period") or "-"),
+               len(roe_neg), len(pneg), len(debt_hi)))
+        worst = sorted((fin[c].get("profit_yoy") or 0, c) for c in have)[:3]
+        log("     净利润增速最差：%s" % "、".join("%s %+.0f%%" % (c, v) for v, c in worst))
+        log("  C3 估值：PE<0 %d 家｜PE>100 %d 家｜PB 中位 %s｜市值中位 %s 亿"
+            % (len(pe_neg), len(pe_hi),
+               ("%.2f" % pbs[len(pbs) // 2]) if pbs else "-",
+               ("%.0f" % sorted(v["mktcap_yi"] for v in val.values()
+                                if v.get("mktcap_yi"))[max(0, len(val) // 2)]) if val else "-"))
+        today_d = pd.Timestamp(D)
+        near_unlock, recently_cut, abnormal = [], [], []
+        for c in have:
+            for u in (FIN[c].get("unlock") or []):
+                try:
+                    ud = pd.Timestamp(u["date"])
+                except Exception:  # noqa: BLE001
+                    continue
+                if today_d <= ud <= today_d + _td(days=90):
+                    near_unlock.append("%s(%s)" % (c, u["date"][5:]))
+                    break
+            for ev in (FIN[c].get("events") or []):
+                txt = ev.get("text") or ""
+                try:
+                    ed = pd.Timestamp(ev["date"])
+                except Exception:  # noqa: BLE001
+                    continue
+                if today_d - _td(days=90) <= ed <= today_d:
+                    if any(k in txt for k in ("减持", "质押", "解禁")):
+                        recently_cut.append(c)
+                        break
+            if any("异常波动" in (ev.get("text") or "") for ev in (FIN[c].get("events") or [])[:3]):
+                abnormal.append(c)
+        log("  C2 治理/事件：90 天内解禁 %d 家%s｜90 天内减持/质押公告 %d 家｜近 3 条大事含「异常波动」%d 家"
+            % (len(near_unlock), ("（%s）" % "、".join(near_unlock[:4])) if near_unlock else "",
+               len(recently_cut), len(abnormal)))
+        if abnormal:
+            log("     异常波动公告（交易所口径相关）：%s" % "、".join(abnormal[:6]))
+        log("  C4 事件口径：解禁=THS equity 解禁表未来 90 天；减持/质押=THS event 近 90 天文本关键词")
+except Exception as e:  # noqa: BLE001
+    log("  C1~C4 取数失败：%s" % type(e).__name__)
+log()
+
 log("  涨停股封单合计 %.1f 亿｜封单中位 %.2f 亿｜换手率中位 %.1f%%"
     % (sum(oa) / 1e8 if oa else 0, (oa[len(oa) // 2] / 1e8) if oa else 0,
        sorted(r["turnover"] for r in rows)[len(rows) // 2] if rows else 0))

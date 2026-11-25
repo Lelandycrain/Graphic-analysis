@@ -1,0 +1,189 @@
+# -*- coding: utf-8 -*-
+"""C1 财务 / C2 治理 / C3 估值 / C4 事件 的取数与解析。
+
+数据源（**同花顺优先，缺失处用非东财替代并标注**）：
+    C1 财务指标   新浪 vFD_FinancialGuideLine（ROE / 净利增速 / 营收增速 / 负债率 / 毛利率 / EPS）
+    C3 估值       腾讯 qt.gtimg.cn（PE-TTM / PB / 总市值 / 流通市值）
+    C2/C4 治理事件 同花顺 F10 `equity.html`（解禁时间表）+ `event.html`（股东增减持等大事）
+
+设计：解析函数为纯函数（易于单测）；取数失败返回空，不抛异常。
+"""
+from __future__ import annotations
+
+import io
+import json
+import os
+import re
+import time
+from typing import Any, Dict, List, Optional
+
+import requests
+
+UA_SINA = {"User-Agent": "Mozilla/5.0", "Referer": "https://finance.sina.com.cn/"}
+UA_QQ = {"User-Agent": "Mozilla/5.0", "Referer": "https://gu.qq.com/"}
+UA_THS = {"User-Agent": "Mozilla/5.0", "Referer": "https://basic.10jqka.com.cn/"}
+CACHE = os.path.join("data", "cache", "fin_metrics.json")
+PARSE_VERSION = 2          # 解析口径版本：改动解析逻辑时 +1，强制重抓
+
+FIN_KEYS = {
+    "净资产收益率": "roe", "加权净资产收益率": "roe_w",
+    "净利润增长率": "profit_yoy", "营业收入增长率": "revenue_yoy",
+    "资产负债率": "debt_ratio", "销售毛利率": "gross_margin",
+    "摊薄每股收益": "eps", "每股净资产_调整前": "bps",
+}
+
+
+def _cells(row: str) -> List[str]:
+    return [re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", c)).strip()
+            for c in re.findall(r"<td[^>]*>(.*?)</td>", row or "", re.S)]
+
+
+def _first_num(vals: List[str]) -> Optional[float]:
+    for v in vals:
+        v = (v or "").replace(",", "").strip()
+        if v in ("", "--", "-"):
+            continue
+        try:
+            return float(v)
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def parse_sina_fin(html: str) -> Dict[str, Any]:
+    """新浪财务指标页 → {roe, profit_yoy, revenue_yoy, debt_ratio, gross_margin, eps, bps, period}。
+
+    period：表头里出现的**最近报告期**（形如 2025-09-30，取最大值），不是上市日期。
+    """
+    out: Dict[str, Any] = {}
+    dates = re.findall(r"(20\d{2}-\d{2}-\d{2})", html or "")
+    periods = [d for d in dates if d[5:7] in ("03", "06", "09", "12") and d[8:] in ("30", "31")]
+    out["period"] = max(periods) if periods else ""
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", html or "", re.S):
+        cs = _cells(row)
+        if not cs:
+            continue
+        for k, key in FIN_KEYS.items():
+            if k in cs[0] and key not in out:
+                out[key] = _first_num(cs[1:])
+    return out
+
+
+def parse_tencent_quotes(text: str) -> Dict[str, Dict[str, Any]]:
+    """腾讯行情 → {code: {name, close, pe_ttm, pb, mktcap_yi, circ_yi}}（市值单位：亿元）。"""
+    out: Dict[str, Dict[str, Any]] = {}
+    for line in (text or "").split(";"):
+        if "~" not in line:
+            continue
+        f = line.split("~")
+
+        def g(i):
+            return f[i] if len(f) > i else ""
+
+        code = g(2).strip()
+        if not re.fullmatch(r"\d{6}", code):
+            continue
+        try:
+            out[code] = {
+                "name": g(1), "close": float(g(3) or 0),
+                "pe_ttm": float(g(39)) if g(39) not in ("", "-") else None,
+                "pb": float(g(46)) if g(46) not in ("", "-") else None,
+                "mktcap_yi": float(g(45)) if g(45) not in ("", "-") else None,
+                "circ_yi": float(g(44)) if g(44) not in ("", "-") else None,
+            }
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def parse_ths_unlock(html: str) -> List[Dict[str, Any]]:
+    """同花顺 F10 `equity.html` → 解禁时间表 [{date, shares_wan}]（按日期升序）。"""
+    out = []
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", html or "", re.S):
+        cs = _cells(row)
+        if len(cs) < 2:
+            continue
+        m = re.fullmatch(r"(20\d{2}-\d{2}-\d{2})", cs[0])
+        if not m:
+            continue
+        amt = None
+        for c in cs[1:]:
+            mm = re.match(r"^([\d.]+)(万|亿)?$", c.replace(",", ""))
+            if mm:
+                amt = float(mm.group(1)) * (1e4 if mm.group(2) == "亿" else 1)
+                break
+        out.append({"date": m.group(1), "shares_wan": amt})
+    out.sort(key=lambda x: x["date"])
+    return out
+
+
+def parse_ths_events(html: str, limit: int = 12) -> List[Dict[str, str]]:
+    """同花顺 F10 `event.html` → [{date, text}]（前 limit 条）。"""
+    out = []
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", html or "", re.S):
+        cs = _cells(row)
+        if not cs:
+            continue
+        m = re.search(r"(20\d{2}-\d{2}-\d{2})", cs[0])
+        if not m:
+            continue
+        text = " ".join(cs[1:])[:60]
+        text = (text.replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&")
+                .replace("更多>>", "").replace("详情>>", "").strip())
+        if text:
+            out.append({"date": m.group(1), "text": text})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _sym(code: str) -> str:
+    c = str(code).zfill(6)
+    return ("sh" if c[0] == "6" else "bj" if c[:2] in ("43", "83", "87", "92") else "sz") + c
+
+
+def fetch_sina_fin(code: str, year: int) -> Dict[str, Any]:
+    u = ("https://money.finance.sina.com.cn/corp/go.php/vFD_FinancialGuideLine/"
+         "stockid/%s/ctrl/%d/displaytype/4.phtml" % (str(code).zfill(6), year))
+    try:
+        r = requests.get(u, headers=UA_SINA, timeout=12)
+        r.encoding = "gbk"
+        return parse_sina_fin(r.text)
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def fetch_tencent(codes: List[str], batch: int = 40) -> Dict[str, Dict[str, Any]]:
+    out: Dict[str, Dict[str, Any]] = {}
+    for i in range(0, len(codes), batch):
+        q = ",".join(_sym(c) for c in codes[i: i + batch])
+        try:
+            r = requests.get("https://qt.gtimg.cn/q=" + q, headers=UA_QQ, timeout=10)
+            r.encoding = "gbk"
+            out.update(parse_tencent_quotes(r.text))
+        except Exception:  # noqa: BLE001
+            continue
+        time.sleep(0.2)
+    return out
+
+
+def fetch_ths_page(code: str, page: str) -> str:
+    try:
+        r = requests.get("https://basic.10jqka.com.cn/%s/%s.html" % (str(code).zfill(6), page),
+                         headers=UA_THS, timeout=12)
+        r.encoding = "gbk"
+        return r.text
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def load_cache() -> Dict[str, Any]:
+    try:
+        return json.load(io.open(CACHE, encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def save_cache(data: Dict[str, Any]) -> None:
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
+    io.open(CACHE, "w", encoding="utf-8").write(json.dumps(data, ensure_ascii=False))
