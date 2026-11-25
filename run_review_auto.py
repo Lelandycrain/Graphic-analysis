@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""【一条命令】自动复盘：判交易日 → 补数据 → 出复盘。
+
+用法：
+    py run_review_auto.py                  # 自动选「最近一个交易日」
+    py run_review_auto.py 20261125         # 指定日期
+    py run_review_auto.py --dry-run        # 只打印计划，不执行
+    py run_review_auto.py --skip-fin       # 跳过 C1~C4 抓取（用缓存）
+
+交易日判定（**不硬编码节假日**，用真实数据验证）：
+    1) 读 data/cache/pool_history_ths.json 里已有日期；
+    2) 从「今天」往前最多 20 天，逐日用 THS 涨停池接口试探
+       （status=0 且 total>0 → 该日是交易日）；
+    3) 命中即作为复盘日；周末/节假日自动回退到上一交易日。
+
+执行步骤（每步失败不中断，最后统一报告）：
+    ① run_pool_history.py --days 8        # 保证 T/ΔT 不断档（含最新日）
+    ② run_fin_metrics.py --date <T>       # C1~C4 + PE 快照（I3 累积）
+    ③ run_review_ths.py <T>               # 出复盘
+产物：output/review_<T>_ths.txt
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import json
+import os
+import subprocess
+import sys
+
+import requests
+
+UA = {"User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"),
+      "Referer": "https://data.10jqka.com.cn/"}
+POOL_URL = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool"
+            "?page=1&limit=1&field=199112,10,9001&filter=HS,GEM2STAR"
+            "&order_field=330324&order_type=0&date=%s")
+HIST = os.path.join("data", "cache", "pool_history_ths.json")
+OUT_LOG = os.path.join("output", "review_auto.log")
+
+
+def is_trading_day(date: str, cache_days: set) -> bool:
+    """真实数据验证：当天池子 total>0 才算交易日（不用节假日表，避免漏更新）。"""
+    if date in cache_days:
+        return True
+    try:
+        js = requests.get(POOL_URL % date, headers=UA, timeout=10).json() or {}
+        d = js.get("data") or {}
+        total = int((d.get("page") or {}).get("total") or 0)
+        return js.get("status_code") == 0 and total > 0
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def pick_date(arg: str | None) -> tuple[str, str]:
+    """返回 (复盘日, 说明)。"""
+    if arg:
+        return arg, "命令行指定"
+    cache_days = set()
+    try:
+        cache_days = {x["date"] for x in json.load(io.open(HIST, encoding="utf-8"))}
+    except Exception:  # noqa: BLE001
+        pass
+    today = dt.date.today()
+    for back in range(0, 21):
+        d = today - dt.timedelta(days=back)
+        s = d.strftime("%Y%m%d")
+        if is_trading_day(s, cache_days):
+            wd = "周" + "一二三四五六日"[d.weekday()]
+            if back == 0:
+                why = "今天"
+            elif today.weekday() >= 5:
+                why = "%s，周末回退" % wd
+            else:
+                why = "%s，今日未收盘/非交易日，回退 %d 天" % (wd, back)
+            return s, "%s（%s）" % (s, why)
+    return today.strftime("%Y%m%d"), "无法确认为交易日（按今天处理）"
+
+
+def run(cmd: list, name: str, log) -> bool:
+    log.write("\n$ %s\n" % " ".join(cmd))
+    log.flush()
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        out = (p.stdout or "") + (p.stderr or "")
+        log.write(out[-1500:])
+        log.flush()
+        if p.returncode != 0:
+            log.write("\n[FAIL] %s 返回码 %d\n" % (name, p.returncode))
+            return False
+        return True
+    except Exception as e:  # noqa: BLE001
+        log.write("\n[FAIL] %s 异常 %s\n" % (name, type(e).__name__))
+        return False
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    dry = "--dry-run" in args
+    skip_fin = "--skip-fin" in args
+    arg = next((a for a in args if a.isdigit() and len(a) == 8), None)
+    date, why = pick_date(arg)
+
+    os.makedirs("output", exist_ok=True)
+    log = io.open(OUT_LOG, "a", encoding="utf-8")
+    log.write("\n" + "=" * 60 + "\n%s 复盘任务｜目标日 %s（%s）\n"
+              % (dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), date, why))
+
+    steps = [(["py", "run_pool_history.py", "--days", "8"], "池历史（T/ΔT 不断档）")]
+    if not skip_fin:
+        steps.append((["py", "run_fin_metrics.py", "--date", date], "C1~C4 + PE 快照"))
+    steps.append((["py", "run_review_ths.py", date], "主复盘"))
+
+    print("复盘日：%s（%s）" % (date, why))
+    for cmd, name in steps:
+        print("  - %s：%s" % (name, " ".join(cmd)))
+    if dry:
+        print("（--dry-run，不执行）")
+        log.close()
+        return
+
+    ok = {}
+    for cmd, name in steps:
+        ok[name] = run(cmd, name, log)
+
+    out = os.path.join("output", "review_%s_ths.txt" % date)
+    size = os.path.getsize(out) if os.path.exists(out) else 0
+    log.write("\n结果：%s\n产物：%s（%d 字节）\n"
+              % ("；".join("%s=%s" % (k, "OK" if v else "FAIL") for k, v in ok.items()),
+                 out, size))
+    log.close()
+
+    print("\n结果：" + "；".join("%s=%s" % (k, "OK" if v else "FAIL") for k, v in ok.items()))
+    print("产物：%s（%d 字节）" % (out, size))
+    if not ok.get("主复盘"):
+        print("⚠️ 主复盘失败，详见 output/review_auto.log")
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()
