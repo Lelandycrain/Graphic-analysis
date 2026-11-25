@@ -236,6 +236,42 @@ for r in rows:
 for z in zrows:
     z["lbc"] = 0
 
+# ---- C5 60 日位置（新浪日线；非东财） ----
+from concurrent.futures import ThreadPoolExecutor  # noqa: E402
+
+from src.data.sina_quotes import daily_bars, position_60  # noqa: E402
+
+POS = {}
+
+
+def _pos_one(c):
+    try:
+        return c, position_60(daily_bars(c, 70))
+    except Exception:  # noqa: BLE001
+        return c, None
+
+
+with ThreadPoolExecutor(max_workers=6) as ex:
+    for c, p in ex.map(_pos_one, [r["code"] for r in rows]):
+        if p:
+            POS[c] = p
+
+# ---- 情绪温度 T / ΔT（涨停池 60 日分位） ----
+TEMP, STAGE, CAP = None, None, None
+try:
+    from src.config import CONFIG as _CFG
+    from src.factors.pool_temp import temperature
+    from src.factors.sentiment import classify_cycle_temperature
+
+    _hist = json.load(open("data/cache/pool_history_ths.json", encoding="utf-8"))
+    TEMP = temperature(_hist, D)
+    STAGE = classify_cycle_temperature({"temperature": TEMP.get("temperature"),
+                                        "temperature_delta": TEMP.get("temperature_delta"),
+                                        "zhaban_rate": TEMP.get("zhaban_rate")})
+    CAP = float(((_CFG.get("position") or {}).get("cycle_cap") or {}).get(STAGE, 0) or 0)
+except Exception as e:  # noqa: BLE001
+    TEMP = {"error": type(e).__name__}
+
 # ---- 主线 / 支线（概念命中率 × 家数，配合涨停理由提催化） ----
 heat = []
 for n, cs in CONC.items():
@@ -299,11 +335,22 @@ log()
 
 # ---------- C 层 ----------
 log("## C 层（标的）")
+if POS:
+    pos_list = sorted((v["pos60"], k) for k, v in POS.items())
+    hi_pos = sum(1 for v in POS.values() if v["pos60"] >= 80)
+    mid = sum(1 for v in POS.values() if 50 <= v["pos60"] < 80)
+    low = sum(1 for v in POS.values() if v["pos60"] < 20)
+    log("  C5 位置（60 日，新浪日线；覆盖 %d/%d）：≥80%% %d 家｜50~80%% %d 家｜<20%% %d 家｜中位 %.0f%%"
+        % (len(POS), len(rows), hi_pos, mid, low, pos_list[len(pos_list) // 2][0]))
+    top = sorted(POS.items(), key=lambda kv: -kv[1]["pos60"])[:5]
+    log("     最高位置：%s" % "、".join(
+        "%s(%.0f%%,20日%+.1f%%)" % (k, v["pos60"], v.get("ret20") or 0) for k, v in top))
+else:
+    log("  C5 位置（60 日）：N/A（新浪日线取数失败）")
 pos = Counter()
 for r in rows:
     it = SC.get(r["code"]) or {}
     p = it.get("pos60") if isinstance(it, dict) else None
-log("  C5 位置（60 日）：N/A（本轮未取个股日线；缓存中无 pos60）")
 log("  C6 地位/形态（连板=历史池连续涨停；反包=昨炸板/断板后重新涨停）：")
 log("     形态：%s" % " ｜ ".join("%s %d" % (k, v) for k, v in
                               Counter(r["kind"] for r in rows).most_common()))
@@ -324,6 +371,16 @@ jinji = len(pzt_codes & today_codes)
 log("  X1 情绪：涨停 %d｜炸板 %d（率 %.1f%%）｜跌停 %d｜最高 %d 板｜连板 %d｜晋级率 %.0f%%（%d/%d）"
     % (zt_n, zb_n, 100 * zb_rate, dt_n, max((r["lbc"] for r in rows), default=0),
        lianban, 100 * jinji / len(pzt_codes) if pzt_codes else 0, jinji, len(pzt_codes)))
+if TEMP and not TEMP.get("error"):
+    parts = TEMP.get("parts") or {}
+    log("  X1 温度：T=%.1f（%d 日分位）｜ΔT=%+.1f｜阶段 %s｜分项 涨停%.0f/封板%.0f/连板%.0f/最高板%.0f/跌停%.0f"
+        % (TEMP["temperature"], TEMP.get("window") or 0, TEMP.get("temperature_delta") or 0,
+           STAGE, parts.get("zt", 0), parts.get("seal_rate", 0), parts.get("lianban", 0),
+           parts.get("max_board", 0), parts.get("dt", 0)))
+    if STAGE == "ice" and 20 <= (TEMP["temperature"] or 0) < 45 and (TEMP.get("temperature_delta") or 0) < 0:
+        log("     ⚠️ 口径缺口：T 落在 20~45「修复区」但 ΔT<0，文档 1.6.3 表 B 未定义；代码兜底为 ice")
+else:
+    log("  X1 温度：N/A（缺池历史，先跑 py run_pool_history.py --days 75）")
 fbt_bins = Counter()
 for r in rows:
     t = r["fbt"]
@@ -338,8 +395,14 @@ oa = sorted(r["order_amount"] for r in rows if r["order_amount"] > 0)
 if oa:
     log("  X6 可成交（封单额）：中位 %.2f 亿｜合计 %.1f 亿｜开板次数>0 的 %d 家"
         % (oa[len(oa) // 2] / 1e8, sum(oa) / 1e8, sum(1 for r in rows if r["open_num"] > 0)))
-log("  X7 排雷：连板≥3 %d 家；位置≥80%% N/A（未取日线）" % sum(1 for r in rows if r["lbc"] >= 3))
-log("  X4 仓位：按阶段（需 T/ΔT 60 日分位，本轮 N/A）→ 仅给硬约束：单票 ≤30%、单笔风险 ≤1%")
+log("  X7 排雷：连板≥3 %d 家；位置≥80%% %d 家（C5 覆盖内）"
+    % (sum(1 for r in rows if r["lbc"] >= 3),
+       sum(1 for v in POS.values() if v["pos60"] >= 80)))
+if CAP is not None:
+    log("  X4 仓位：阶段 %s → cycle_cap %.0f%%（config.position.cycle_cap）；"
+        "单票 ≤30%%、单笔风险 ≤1%%" % (STAGE, 100 * CAP))
+else:
+    log("  X4 仓位：阶段 N/A → 仅给硬约束：单票 ≤30%、单笔风险 ≤1%")
 log("  X5 数据质量：涨停=THS(%d)｜炸板/跌停=东财(%d/%d)｜行业/概念/地域=THS 缓存(5657 只)"
     % (zt_n, zb_n, dt_n))
 log()
