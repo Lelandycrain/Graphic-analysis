@@ -62,6 +62,25 @@ def test_build_members_supports_legacy_list():
     assert by["机器人概念"] == {"002548"}
 
 
+def test_parse_industry_levels():
+    """field.html 的「三级行业分类：电子 -- 元件 -- 印制电路板（共 49 家）」。"""
+    html = ("<h2>行业地位</h2> 三级行业分类： 电子 -- 元件 -- 印制电路板 （共 49 家） 报告期")
+    m = rtc.INDUSTRY_RE.search(html)
+    assert m and m.group(1).strip() == "电子 -- 元件 -- 印制电路板" and m.group(2) == "49"
+    parts = [x.strip() for x in m.group(1).split("--")]
+    assert parts == ["电子", "元件", "印制电路板"]
+
+    sc = {"data": {
+        "002579": {"c": [], "r": "广东省", "h1": "电子", "h2": "元件", "h3": "印制电路板", "n3": 49},
+        "600000": {"c": [], "r": "上海市", "h1": "银行", "h2": "股份制银行Ⅱ", "h3": "股份制银行Ⅲ", "n3": 9},
+        "000001": {"c": [], "r": "广东省"},          # 缺行业
+    }}
+    inds = rtc.build_industries(sc)
+    assert inds["电子"]["元件"]["印制电路板"] == ["002579"]
+    assert inds["银行"]["股份制银行Ⅱ"]["股份制银行Ⅲ"] == ["600000"]
+    assert "广东省" not in inds                       # 地区不是行业
+
+
 def test_cache_roundtrip(tmp_path, monkeypatch):
     """缓存读写 + 写 members 时保留 regions。"""
     sc_path = tmp_path / "sc.json"

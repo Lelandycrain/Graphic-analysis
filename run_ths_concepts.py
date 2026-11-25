@@ -39,8 +39,13 @@ UA = {"User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.
 CACHE_DIR = os.path.join("data", "cache")
 SC_PATH = os.path.join(CACHE_DIR, "ths_stock_concepts.json")
 MEM_PATH = os.path.join(CACHE_DIR, "chain_members.json")
+IND_PATH = os.path.join(CACHE_DIR, "ths_industry_map.json")
 GN_RE = re.compile(r'<td class="gnName"[^>]*clid="(\d+)"[^>]*>\s*([^<]{1,20}?)\s*</td>')
 REGION_RE = re.compile(r"所属地域：\s*(?:</strong>\s*<span>)?([^<\s]{2,12})")
+# 三级行业分类：<span class="tip f14">电子 -- 元件 -- 印制电路板 （共<strong>49</strong>家）</span>
+INDUSTRY_RE = re.compile(
+    r"三级行业分类：.*?<span[^>]*>(.*?)（共\s*(?:<strong>)?\s*(\d+)\s*(?:</strong>)?\s*家）", re.S)
+TAG_RE = re.compile(r"<[^>]+>")
 
 
 def load_sc() -> Dict[str, Any]:
@@ -100,15 +105,34 @@ def fetch_region(code: str, timeout: int = 8) -> Optional[str]:
     return m.group(1).strip() if m else ""
 
 
+def fetch_industry(code: str, timeout: int = 8) -> Optional[Dict[str, Any]]:
+    """抓同花顺三级行业分类（field.html：一级 -- 二级 -- 三级（共 N 家））。"""
+    h = _get(f"https://basic.10jqka.com.cn/{code}/field.html", timeout)
+    if h is None:
+        return None
+    m = INDUSTRY_RE.search(h)
+    if not m:
+        return {"h1": "", "h2": "", "h3": "", "n3": 0}
+    raw = TAG_RE.sub("", m.group(1))
+    parts = [x.strip() for x in raw.split("--")]
+    h1 = parts[0] if len(parts) > 0 else ""
+    h2 = parts[1] if len(parts) > 1 else ""
+    h3 = parts[2] if len(parts) > 2 else ""
+    return {"h1": h1, "h2": h2, "h3": h3, "n3": int(m.group(2) or 0)}
+
+
 def fetch_stock(code: str) -> Optional[Dict[str, Any]]:
-    """一只股票一次拿全：概念 + 地域。任一失败返回 None（下次重试）。"""
+    """一只股票一次拿全：概念 + 地域 + 三级行业。任一失败返回 None（下次重试）。"""
     concepts = fetch_concepts(code)
     if concepts is None:
         return None
     region = fetch_region(code)
     if region is None:
         return None
-    return {"c": concepts, "r": region}
+    ind = fetch_industry(code)
+    if ind is None:
+        return None
+    return {"c": concepts, "r": region, **ind}
 
 
 def build_members(sc: Dict[str, Any]) -> Dict[str, Any]:
@@ -151,19 +175,55 @@ def build_regions(sc: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def fetch_item(code: str, existing: Any) -> Optional[Dict[str, Any]]:
-    """按已有缓存决定抓什么：无缓存→概念+地域；旧 list→补地域；dict 但缺地域→只补地域。"""
+    """按已有缓存决定抓什么，尽量少请求。
+
+    · 无缓存            → 概念 + 地域 + 行业（3 页）
+    · 旧 list           → 概念已有，补地域 + 行业
+    · dict 缺地域       → 只补地域
+    · dict 缺行业       → 只补行业
+    """
     if isinstance(existing, dict):
-        if (existing.get("r") or "").strip():
+        need_r = not (existing.get("r") or "").strip()
+        need_h = not (existing.get("h3") or "").strip()
+        if not need_r and not need_h:
             return existing
-        r = fetch_region(code)          # 概念已有，只缺地域
-        if r is None:
-            return None
-        existing["r"] = r
+        if need_r:
+            r = fetch_region(code)
+            if r is None:
+                return None
+            existing["r"] = r
+        if need_h:
+            ind = fetch_industry(code)
+            if ind is None:
+                return None
+            existing.update(ind)
         return existing
     if isinstance(existing, list):          # 旧格式：只有概念
         r = fetch_region(code)
-        return None if r is None else {"c": existing, "r": r}
+        if r is None:
+            return None
+        ind = fetch_industry(code)
+        if ind is None:
+            return None
+        return {"c": existing, "r": r, **ind}
     return fetch_stock(code)
+
+
+def build_industries(sc: Dict[str, Any]) -> Dict[str, Any]:
+    """同花顺三级行业 → {h1: {h2: {h3: [codes]}}}（附带 h3 家数）。"""
+    out: Dict[str, Dict[str, Dict[str, List[str]]]] = {}
+    for code, it in (sc.get("data") or {}).items():
+        if not isinstance(it, dict):
+            continue
+        h1, h2, h3 = (it.get("h1") or "").strip(), (it.get("h2") or "").strip(), (it.get("h3") or "").strip()
+        if not h3:
+            continue
+        out.setdefault(h1, {}).setdefault(h2, {}).setdefault(h3, []).append(str(code).zfill(6))
+    for h1 in out:
+        for h2 in out[h1]:
+            for h3 in out[h1][h2]:
+                out[h1][h2][h3].sort()
+    return out
 
 
 def main(limit: int = 0, build_only: bool = False, sleep: float = 0.12,
@@ -174,13 +234,20 @@ def main(limit: int = 0, build_only: bool = False, sleep: float = 0.12,
         members = build_members(sc)
         regions = build_regions(sc)
         write_members(members, regions)
-        print(f"[ths_rev] build 完成：概念 {len(members)} 个｜地域 {len(regions)} 个"
-              f"（已抓 {len(data)} 只股票）")
+        inds = build_industries(sc)
+        io.open(IND_PATH, "w", encoding="utf-8").write(json.dumps(
+            {"updated": time.strftime("%Y-%m-%d %H:%M:%S"), "industries": inds},
+            ensure_ascii=False))
+        n_h3 = sum(len(v2) for v1 in inds.values() for v2 in v1.values())
+        print(f"[ths_rev] build 完成：概念 {len(members)} 个｜地域 {len(regions)} 个｜"
+              f"行业 {len(inds)} 个一级 / {n_h3} 个三级（已抓 {len(data)} 只股票）")
         return 0
 
     codes = universe()
     todo = [c for c in codes
-            if not (isinstance(data.get(c), dict) and (data.get(c).get("r") or "").strip())]
+            if not (isinstance(data.get(c), dict)
+                    and (data.get(c).get("r") or "").strip()
+                    and (data.get(c).get("h3") or "").strip())]
     if limit:
         todo = todo[:limit]
     print(f"[ths_rev] 股票池 {len(codes)}｜已完整 {len([1 for v in data.values() if isinstance(v, dict)])}"
@@ -223,8 +290,13 @@ def main(limit: int = 0, build_only: bool = False, sleep: float = 0.12,
     members = build_members(sc)
     regions = build_regions(sc)
     write_members(members, regions)
+    inds = build_industries(sc)
+    io.open(IND_PATH, "w", encoding="utf-8").write(json.dumps(
+        {"updated": time.strftime("%Y-%m-%d %H:%M:%S"), "industries": inds},
+        ensure_ascii=False))
+    n_h3 = sum(len(v2) for v1 in inds.values() for v2 in v1.values())
     print(f"[ths_rev] 结束：本轮 ok={ok} fail={fail}；累计 {len(data)}/{len(codes)}；"
-          f"反推概念 {len(members)} 个｜地域 {len(regions)} 个")
+          f"概念 {len(members)}｜地域 {len(regions)}｜一级行业 {len(inds)} / 三级 {n_h3}")
     return 0
 
 
