@@ -56,6 +56,7 @@ def severe_thresholds(board: Optional[str] = None) -> Dict[str, float]:
     return th
 DEVIATION_METHOD = str(CONFIG["risk"].get("deviation_method", "daily")).lower()
 ABNORMAL_3D: Dict[str, float] = dict(CONFIG["risk"].get("abnormal_deviation_3d") or {})
+# ⚠️ 已废弃：2026 修订取消 ST 5%，ST 不再单列更低异动阈值（保留常量仅为兼容旧配置读取）
 ST_ABNORMAL_3D = float(CONFIG["risk"].get("st_abnormal_3d", 0.15))
 _SA = dict(CONFIG["risk"].get("severe_abnormal") or {})
 SEVERE_ABNORMAL_LOOKBACK = int(_SA.get("lookback", 10))
@@ -240,9 +241,11 @@ def classify_deviation_level(
 
 
 def abnormal_3d_threshold(stock_code: str, stock_name: str = "") -> float:
-    """3 日异动阈值（按板块；ST 股更低）。"""
-    if is_st(stock_name):
-        return ST_ABNORMAL_3D
+    """3 日异动阈值（按板块：主板 ±20%、创业板/科创板 ±30%、北交所 ±40%）。
+
+    ⚠️ 2026 修订后**不再对 ST 单列更低阈值**（上交所《起草说明》：主板风险警示股涨跌幅由 5% 调为 10%，
+    与主板其他股票一致；5.4.2/5.4.3 只按"股票"设阈值）。原 `st_abnormal_3d=0.15` 已废弃。
+    """
     return float(ABNORMAL_3D.get(get_board(stock_code), 0.20))
 
 
@@ -282,7 +285,7 @@ def is_price_limited(
                 return False
         except Exception:  # noqa: BLE001
             pass
-    if "退市" in (stock_name or "") and pct_chg is not None and abs(float(pct_chg)) / 100.0 > 0.055:
+    if "退市" in (stock_name or "") and pct_chg is not None and abs(float(pct_chg)) / 100.0 > 0.105:
         return False
     return True
 

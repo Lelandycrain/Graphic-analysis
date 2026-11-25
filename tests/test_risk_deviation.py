@@ -91,7 +91,8 @@ def test_three_day_info_does_not_block():
     # 创业板阈值 0.30 -> 同样的 24% 不构成异动
     assert abnormal_3d_threshold("300750") == 0.30
     assert abnormal_3d_threshold("600000") == 0.20
-    assert abnormal_3d_threshold("600000", "*ST测试") == 0.15
+    # 2026 修订取消 ST 5% → ST 不再单列更低阈值
+    assert abnormal_3d_threshold("600000", "*ST测试") == 0.20
 
 
 def test_warning_levels_and_severe():

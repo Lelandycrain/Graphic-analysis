@@ -26,10 +26,11 @@ def test_limit_pct_by_board_and_st():
     assert get_limit_pct("300750") == 0.20
     assert get_limit_pct("688981") == 0.20
     assert get_limit_pct("830799") == 0.30
-    # ST：沪深主板 5%，创业板/科创板仍是 20%
-    assert get_limit_pct("600000", is_st=True) == 0.05
-    assert get_limit_pct("000001", is_st=True) == 0.05
+    # ST：2026 修订取消 5% → 与主板其他股票一致 10%（创业板/科创板仍 20%）
+    assert get_limit_pct("600000", is_st=True) == 0.10
+    assert get_limit_pct("000001", is_st=True) == 0.10
     assert get_limit_pct("300750", is_st=True) == 0.20
+    assert get_limit_pct("600000", name="*ST某某") == 0.10
     # 新股前 5 个交易日无涨跌幅限制
     assert math.isnan(get_limit_pct("600000", listed_days=2))
     assert math.isnan(get_limit_pct("300750", listed_days=4))
@@ -56,16 +57,16 @@ def test_board_rules_snapshot():
     # ETF T+0、无涨跌幅
     e = board_rules("510300", name="沪深300ETF")
     assert e["kind"] == "etf" and e["t_plus"] == 0 and e["limit_pct"] is None
-    # ST
+    # ST：涨跌幅与主板一致 10%，但保留单日买入 50 万股上限
     s = board_rules("600000", name="*ST某某")
-    assert s["is_st"] and s["limit_pct"] == 0.05 and s["st_buy_daily_limit"] == 500000
+    assert s["is_st"] and s["limit_pct"] == 0.10 and s["st_buy_daily_limit"] == 500000
 
 
 def test_price_limits():
     lim = price_limits(10.0, "600000")
     assert lim["up"] == 11.0 and lim["down"] == 9.0
     lim2 = price_limits(10.0, "600000", name="*ST某某")
-    assert lim2["up"] == 10.5 and lim2["down"] == 9.5
+    assert lim2["up"] == 11.0 and lim2["down"] == 9.0      # ST 与主板一致 ±10%
     assert price_limits(10.0, "300750")["up"] == 12.0
     # 新股无限制 -> None
     assert price_limits(10.0, "600000", listed_days=1)["up"] is None
@@ -94,9 +95,9 @@ def test_validate_order():
     # T+1：卖出超过持仓
     ok4, why4 = validate_order("600000", "sell", 300, 10.0, 10.0, held_shares=200)
     assert not ok4 and any("T+1" in w for w in why4)
-    # ST 单日买入上限
+    # ST 单日买入上限（2026 修订后 ST 涨跌幅与主板一致，但买入上限仍在）
     ok5, why5 = validate_order("600000", "buy", 600000, 10.0, 10.0, name="*ST某某")
-    assert not ok5 and any("ST" in w for w in why5)
+    assert not ok5 and any("风险警示" in w for w in why5)
     # ETF 不受 100 股整手限制？A 股 ETF 也是 100 份起 -> 仍要求整手
     ok6, _ = validate_order("510300", "buy", 100, 4.0, 4.0)
     assert ok6
@@ -106,7 +107,7 @@ def test_rule_summary_text():
     s = rule_summary("300750", name="宁德时代")
     assert "创业板" in s["text"] and "±20%" in s["text"] and "T+1" in s["text"]
     st = rule_summary("600000", name="*ST某某")
-    assert "ST（±5%" in st["text"]
+    assert "ST" in st["text"] and "±10%" in st["text"]     # 2026 修订：ST 与主板一致 10%
     new = rule_summary("600000", listed_days=1)
     assert "无涨跌幅限制" in new["text"]
 

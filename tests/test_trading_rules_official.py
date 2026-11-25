@@ -26,11 +26,26 @@ from src.utils import get_limit_pct, is_delisting, is_st  # noqa: E402
 
 
 def test_is_st_no_longer_treats_delisting_as_st():
+    """2026 修订：主板风险警示股涨跌幅由 5% 调为 10%（上交所《起草说明》第（三）条）。"""
     assert is_st("*ST海投") is True and is_st("海投退") is False
     assert is_delisting("海投退") is True and is_delisting("*ST海投") is False
-    # 退市整理期不适用 5%：主板按 10%
+    # ST 与主板其他股票一致 10%；退市整理期同样 10%（首日才无限制）
     assert get_limit_pct("600000", name="某某退") == pytest.approx(0.10)
-    assert get_limit_pct("600000", name="*ST某某") == pytest.approx(0.05)
+    assert get_limit_pct("600000", name="*ST某某") == pytest.approx(0.10)
+    assert get_limit_pct("600000", is_st=True) == pytest.approx(0.10)
+    assert get_limit_pct("000001", name="*ST某某") == pytest.approx(0.10)
+    # 创业板/科创板 ST 仍 20%；北交所 30%
+    assert get_limit_pct("300750", name="*ST某某") == pytest.approx(0.20)
+    assert get_limit_pct("830799", name="*ST某某") == pytest.approx(0.30)
+
+
+def test_st_abnormal_threshold_not_lowered():
+    """ST 不再单列更低异动阈值（5.4.2/5.4.3 只按「股票」设阈值）。"""
+    from src.factors.risk_filter import abnormal_3d_threshold
+
+    assert abnormal_3d_threshold("600000", "*ST某某") == pytest.approx(0.20)
+    assert abnormal_3d_threshold("300750", "*ST某某") == pytest.approx(0.30)
+    assert abnormal_3d_threshold("830799", "*ST某某") == pytest.approx(0.40)
 
 
 def test_no_limit_cases_from_official_article():

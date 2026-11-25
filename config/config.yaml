@@ -74,7 +74,9 @@ risk:
     chinext: 0.30
     star: 0.30
     bse: 0.40
-  st_abnormal_3d: 0.15          # ST 股 3 日异动阈值更低
+  # ⚠️ 已废弃（2026 修订）：主板风险警示股涨跌幅由 5% 调为 10%，ST 不再单列更低异动阈值
+  #   保留键仅为兼容旧配置读取，代码不再使用（见 utils.get_limit_pct / risk_filter.abnormal_3d_threshold）
+  st_abnormal_3d: 0.15
   # 无价格涨跌幅限制（原文：三所 5.4.5）——不纳入异常波动/严重异常波动计算
   no_price_limit:
     first_days:                 # 免涨跌幅限制的交易日数

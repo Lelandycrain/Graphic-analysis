@@ -317,7 +317,7 @@ class DailySignalGenerator:
             if tr.get("text"):
                 lines.append(f"  → {tr['text']}（渗透率真数据仅新能源车，12 个月窗口）")
         lines.append(
-            "M3 制度: 主板 ±10% / 创业板·科创板 ±20% / 北交所 ±30% / 沪深主板 ST ±5% / "
+            "M3 制度: 主板 ±10%（含 ST/*ST，2026 修订已取消 5%）/ 创业板·科创板 ±20% / 北交所 ±30% / "
             "新股前 5 日无涨跌幅限制 / T+1 / 印花税 0.05%（卖出）"
         )
         ex = report.get("rule_example")

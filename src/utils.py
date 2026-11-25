@@ -117,8 +117,10 @@ def get_limit_pct(
       · 上交所 6.6：科创板 20%；深交所 3.3.x：主板 10%、创业板 20%；北交所 3.3.11：30%
       · 北交所 3.3.12：无限制情形 = 公开发行上市**首日**、退市整理期首日、其他
 
-    ⚠️ 沪深主板 ST ±5% 出自《股票上市规则》/风险警示板管理办法，**不在交易规则原文**，
-       故仍按 5% 处理（`is_st=True` 时），但依据待补（见 docs/官方依据/README.md）。
+    ⚠️ **2026 修订取消了 ST 的 5% 特别条款**（上证发〔2026〕41 号《起草说明》第（三）条：
+       "将主板风险警示股票价格涨跌幅限制比例**由 5% 调整为 10%**，与主板其他股票保持一致"）。
+       故沪深主板 ST/*ST 与普通股票同为 **10%**；三所《交易规则》原文均无 ST 单列涨跌幅。
+       ST 的影响仅剩：单日买入上限（沪深 50 万股 / 北交所 20 万股）、限价委托、风险揭示书、适当性。
     """
     board = get_board(code)
     # ① 无涨跌幅限制（原文明确列举）
@@ -128,17 +130,11 @@ def get_limit_pct(
         free_days = {"star": 5, "chinext": 5, "sh_main": 5, "sz_main": 5, "bse": 1}.get(board, 0)
         if 0 <= listed_days < free_days:
             return float("nan")
-    base = {
+    # ② 涨跌幅（统一按板块；ST 不再打折）
+    return {
         "sh_main": 0.10,
         "sz_main": 0.10,
         "chinext": 0.20,
         "star": 0.20,
         "bse": 0.30,
     }.get(board, 0.10)
-    # ② 风险警示（仅沪深主板 5%）；退市整理期不适用 ST 折扣
-    st = bool(is_st)
-    if not st and name:
-        st = "ST" in str(name).upper().replace(" ", "")
-    if st and board in ("sh_main", "sz_main") and not is_delisting(name):
-        return 0.05
-    return base
