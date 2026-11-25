@@ -334,6 +334,51 @@ for h in hits[:8]:
              % (h["name"], h["n_member"], h["n_zt"], 100.0 * h["n_zt"] / len(zt)))
 L.append("  I1/I3/I6：N/A（商品链/估值分位/北向·ETF 未取）")
 
+# ---- 产业链传导（chain_heat）：当日资金在「下游/中游/上游/配套」哪一段 ----
+try:
+    from src.factors.chain_heat import (
+        chain_strength,
+        format_chain_line,
+        list_themes,
+        load_cached_members,
+        merge_members,
+    )
+
+    _zt_rows = [{"code": x.get("c"), "name": x.get("n"), "lbc": x.get("lbc")} for x in zt]
+    _themes = list_themes()
+    _cached = load_cached_members()
+    _members_all = merge_members(members, _cached)
+    if _themes and _zt_rows:
+        _rank = []
+        for _t in _themes:
+            _r = chain_strength(_t, _zt_rows, _members_all)
+            _rank.append((_r.get("n_chain_zt") or 0, _t, _r))
+        _rank.sort(reverse=True, key=lambda x: x[0])
+        _cache_tag = ("链成分缓存 %s（%d 个概念）"
+                      % ((_cached.get("_meta") or {}).get("fetched"),
+                         len([k for k in _cached if not k.startswith("_")]))
+                      if _cached else "未抓链成分缓存（跑 `py run_chain_fetch.py`）")
+        L.append("  I5 产业链传导（chain_map %d 条链；%s）：" % (len(_themes), _cache_tag))
+        for _n, _t, _r in _rank[:2]:
+            L.append("     " + format_chain_line(_r))
+            for _row in _r["rows"]:
+                if _row["n_zt"] == 0:
+                    continue
+                L.append("       · %s·%s：涨停 %d/%d（%s）最高 %d 板｜%s"
+                         % (_row["role_cn"], _row["segment"], _row["n_zt"],
+                            _row["n_member"],
+                            "n/a" if _row["ratio_of_member"] is None
+                            else "%.0f%%" % (100 * _row["ratio_of_member"]),
+                            _row["max_board"],
+                            "、".join(_row["reps"]) or "-"))
+        _miss = sorted({t for _, _, _r in _rank for t in _r.get("missing_tags") or []})
+        if _miss:
+            L.append("       ⚠️ chain_map 中未匹配到的概念标签（需按东财实际名称校正）：%s"
+                     % "、".join(_miss[:8]))
+        L.append("     → 位置读数只做**归因**（I1 已证产业景气对未来收益无解释力），不进打分")
+except Exception as _e:  # noqa: BLE001
+    L.append("  I5 产业链传导：N/A（%s）" % type(_e).__name__)
+
 L.append("\n## C 层（标的：做哪一只）")
 L.append("  C5 位置分布（今日涨停股 60 日位置）：")
 bins = {"<20%": 0, "20-50%": 0, "50-80%": 0, ">=80%": 0}
@@ -409,7 +454,7 @@ if _all_dev:
                 sum(1 for _, v, z in _all_dev if (not z) and not v.get("excluded") and not v.get("incomplete")),
                 excl_n, inc_n, DATE_CN, hot, red, abn_n))
     _top = sorted(_all_dev, key=lambda kv: (-int(bool(kv[1].get("abn_severe"))),
-                                            -kv[1]["dev_ratio"]))[:5]
+                                            -(kv[1].get("dev_ratio") or 0)))[:5]
     _stale = [(_c, _v) for _c, _v, _z in _all_dev
               if getattr(_v.get("bar_last"), "date", None) is not None
               and str(_v["bar_last"].date()) < DATE_CN]
@@ -419,6 +464,8 @@ if _all_dev:
                  % (DATE_CN, len(_stale)) + _names +
                  ("…等" if len(_stale) > 10 else ""))
     for c, v, z in _top:
+        if v.get("dev_ratio") is None:
+            continue
         abn = v.get("abn_up_10d")
         abn_s = ("｜10日内 %d 次同向异动★严重异动/重点监控" % abn) if v.get("abn_severe") else (
             "｜10日内 %d 次同向异动" % abn if abn is not None else "")

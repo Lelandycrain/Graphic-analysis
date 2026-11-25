@@ -587,5 +587,41 @@ accounts:
     emotion: 0.10
   allow_transfer: false       # 跨账户调拨默认禁止（"禁止割长线做短线"）
 
+# ------------------------------------------------------------
+# 产业链图谱（I5 补充；`src/factors/chain_heat.py`）
+#   主题 -> 环节（下游/中游/上游/配套）-> 概念标签 + 观测指标
+#   用途：每次科技风口用「当日涨停池 × 概念成分」算环节强度，判断资金在链的哪一段
+#   口径：只做归因定位，不产生买卖信号（与 I1 结论一致：产业景气无预测力）
+#   维护：tags 必须与东财概念名称一致；新增主题直接往下加
+# ------------------------------------------------------------
+chain_map:
+  机器人:
+    downstream:
+      - {name: 整机/人形机器人, tags: [人形机器人, 机器人概念, 具身智能], watch: [出货量, 订单]}
+      - {name: 系统集成/自动化, tags: [自动化设备, 工业机器人], watch: [招标]}
+    midstream:
+      - {name: 减速器/丝杠, tags: [减速器, 丝杠, 精密齿轮], watch: [排产, 送样]}
+      - {name: 执行器/电机, tags: [执行器, 无框力矩电机, 空心杯电机], watch: [定点]}
+      - {name: 灵巧手/传感, tags: [灵巧手, 力传感器, 六维力], watch: [送样]}
+    upstream:
+      - {name: 稀土磁材, tags: [稀土永磁, 磁材], watch: [氧化镨钕价格]}
+      - {name: 轴承/材料, tags: [轴承, 特种钢], watch: [开工率]}
+    supporting:
+      - {name: 物理AI/算法, tags: [物理AI, 具身智能模型], watch: [技术发布]}
+      - {name: 机器人ETF, tags: [机器人ETF], watch: [份额]}
+  AI算力:
+    downstream:
+      - {name: 大模型/应用, tags: [AI应用, 大模型, 多模态], watch: [MAU, 付费率]}
+    midstream:
+      - {name: 服务器/交换, tags: [服务器, 交换机, 算力租赁, IDC], watch: [上架率, 招标]}
+      - {name: 光模块/光通信, tags: [光模块, CPO, 光通信], watch: [1.6T 出货]}
+    upstream:
+      - {name: 先进封装/HBM, tags: [先进封装, HBM, CoWoS, 存储芯片], watch: [产能, 交期]}
+      - {name: PCB/CCL/电子布, tags: [PCB, CCL, 覆铜板, 电子布], watch: [报价, 稼动率]}
+      - {name: 铜/连接器, tags: [铜缆高速连接, 连接器], watch: [铜价]}
+    supporting:
+      - {name: 电力设备/变压器, tags: [变压器, 数据中心电源, 备用电源, 液冷], watch: [电网招标]}
+      - {name: 算力ETF, tags: [算力ETF], watch: [份额]}
+
 
 
