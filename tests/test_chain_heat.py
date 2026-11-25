@@ -124,6 +124,27 @@ def test_ind_tags_fallback_when_no_concept():
     assert r2["n_chain_zt"] == 0
 
 
+def test_tag_coverage_and_sina_parse():
+    """覆盖率决定口径；新浪 class 文本能解析成 {名称: 节点}。"""
+    from src.factors.chain_heat import tag_coverage
+
+    cfg = {"chain_map": CHAIN}
+    assert abs(tag_coverage(MEMBERS, config=cfg) - 0.75) < 1e-9      # 3/4（含缺失标签）
+    assert abs(tag_coverage(IND, config=cfg, tag_field="ind_tags") - 1.0) < 1e-9
+
+    import importlib.util
+    from pathlib import Path
+
+    p = Path(__file__).resolve().parent.parent / "run_chain_fetch.py"
+    spec = importlib.util.spec_from_file_location("rcf", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    sample = ('var S_Finance_bankuai_class = {"gn_zjqrgn":"gn_zjqrgn,机器人概念,45,10.0,'
+              '0.1,1.0,1,2,sh600000,1.1,10.0,0.1,某某"};\n')
+    assert mod.parse_sina_class(sample) == {"机器人概念": "gn_zjqrgn"}
+    assert mod.parse_sina_class("garbage") == {}
+
+
 def test_industry_members_loader(tmp_path):
     """本地 code_industry.json → {行业名: codes}（三层行业都收录）。"""
     import json

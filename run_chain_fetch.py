@@ -1,21 +1,28 @@
 """抓取 chain_map 中所有概念标签的成分股，缓存到 data/cache/chain_members.json。
 
-用法：py run_chain_fetch.py
-产物：{"fetched": "YYYYMMDD", "members": {BK: {"name":..., "codes":[...]}, ...},
+用法：
+    py run_chain_fetch.py                # auto：先东财，失败自动切新浪
+    py run_chain_fetch.py --source em    # 只用东财（概念最准）
+    py run_chain_fetch.py --source sina  # 只用新浪（172 个概念，覆盖窄，仅兜底）
+
+产物：{"fetched": "YYYYMMDD", "source": "em|sina",
+       "members": {BK或节点: {"name":..., "codes":[...]}, ...},
        "unresolved": [标签, ...]}
 
 说明：
-  · 先取一次东财概念板块列表（名称→BK 代码），再把 chain_map 里的 tags 映射成 BK 代码；
-  · 每个概念抓一次成分（东财 clist），失败跳过并记入 unresolved；
-  · `chain_heat.load_cached_members()` 会读这个文件并在日报里合并使用；
-  · 概念成分是"人为主题包"（见《概念辨析》），一个票可能属于多个概念，
-    因此不同环节的命中数**不可直接相加**（chain_heat 已按环节去重，跨环节仍可能重叠）。
+  · 东财走 clist（fs=m:90+t:3 概念列表 → b:BK 成分），单页上限 100，需翻页；
+  · 新浪走 newFLJK.php?param=class（概念列表）+ Market_Center.getHQNodeData（成分），GBK 编码；
+    新浪概念只有 ~172 个且命名不同（如"机器人概念"），只作**最后兜底**；
+  · 全部失败且已有缓存 → **不覆盖**，返回码 2；
+  · 覆盖率由 `chain_heat.tag_coverage()` 判断，报告据此选择"概念口径/行业兜底口径"。
 """
 from __future__ import annotations
 
 import io
 import json
 import os
+import re
+import sys
 import time
 from typing import Any, Dict, List
 
@@ -94,48 +101,158 @@ def chain_tags() -> List[str]:
     return sorted(set(tags))
 
 
-def main() -> None:
-    tags = chain_tags()
-    print(f"[chain] chain_map 标签 {len(tags)} 个")
+# ---------------- 新浪备选源（GBK） ----------------
+SINA_UA = {"User-Agent": "Mozilla/5.0", "Referer": "https://finance.sina.com.cn/"}
+SINA_CLASS = "https://vip.stock.finance.sina.com.cn/q/view/newFLJK.php?param=class"
+SINA_NODE = ("https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+             "Market_Center.getHQNodeData?page={p}&num=100&sort=symbol&asc=1&node={node}")
+# 新浪概念命名与东财不同 → 别名表（只放确定等价的；未列出的一律记 unresolved）
+SINA_ALIAS = {"人形机器人": "机器人概念", "具身智能": "机器人概念",
+              "机器人概念": "机器人概念"}
+
+
+def sina_text(url: str) -> str:
+    r = requests.get(url, headers=SINA_UA, timeout=10)
+    r.encoding = "gbk"
+    return r.text
+
+
+def parse_sina_class(txt: str) -> Dict[str, str]:
+    """解析 'var S_Finance_bankuai_class = {...};' → {名称: 节点}（纯函数，便于测试）。"""
+    m = re.search(r"=\s*(\{.*\})", txt or "", re.S)
+    if not m:
+        return {}
     try:
-        boards = concept_boards()
-    except Exception as e:  # noqa: BLE001
-        print(f"[chain] 板块列表抓取失败（{type(e).__name__}）→ 仅用 KNOWN_BK 种子")
-        boards = {}
-    print(f"[chain] 可用板块名 {len(boards)} 个 + 种子 {len(KNOWN_BK)} 个")
+        d = json.loads(m.group(1).rstrip(";"))
+    except Exception:  # noqa: BLE001
+        return {}
+    out: Dict[str, str] = {}
+    for node, v in d.items():
+        parts = str(v).split(",")
+        if len(parts) >= 2:
+            out[parts[1]] = node
+    return out
+
+
+def sina_concepts() -> Dict[str, str]:
+    """新浪概念：{概念名: 节点名}（如 {机器人概念: gn_zjqrgn}）。"""
+    return parse_sina_class(sina_text(SINA_CLASS))
+
+
+def sina_members(node: str, max_page: int = 8) -> List[str]:
+    codes: List[str] = []
+    for p in range(1, max_page + 1):
+        txt = sina_text(SINA_NODE.format(p=p, node=node))
+        try:
+            rows = json.loads(txt or "[]")
+        except Exception:  # noqa: BLE001
+            break
+        if not rows:
+            break
+        codes += [str(x.get("code")).zfill(6) for x in rows if x.get("code")]
+        if len(rows) < 100:
+            break
+    return codes
+
+
+def fetch_sina(tags: List[str]) -> tuple:
+    """返回 (members, unresolved, resolved_map)。"""
+    boards = sina_concepts()
+    print(f"[chain] 新浪概念 {len(boards)} 个")
     members: Dict[str, Any] = {}
     unresolved: List[str] = []
+    resolved: Dict[str, str] = {}
     for t in tags:
-        bk = KNOWN_BK.get(t) or boards.get(t)
-        if not bk:
-            # 名称包含兜底（东财常带后缀）
-            cand = [b for n, b in boards.items() if len(t) >= 3 and t in n]
-            bk = cand[0] if cand else None
-        if not bk:
+        name = SINA_ALIAS.get(t, t)
+        node = boards.get(name)
+        if not node:
+            cand = [n for n in boards if len(name) >= 3 and name in n]
+            node = boards.get(cand[0]) if cand else None
+            name = cand[0] if cand else name
+        if not node:
             unresolved.append(t)
             continue
         try:
-            codes = members_of(bk)
+            codes = sina_members(node)
         except Exception as e:  # noqa: BLE001
-            print(f"[chain] {t}({bk}) 失败: {type(e).__name__}")
+            print(f"[chain] sina {t}({node}) 失败: {type(e).__name__}")
             unresolved.append(t)
             continue
         if codes:
-            members[bk] = {"name": t, "codes": codes}
-            print(f"[chain] {t} -> {bk} 成分 {len(codes)}")
+            members[node] = {"name": name, "codes": codes}
+            resolved[t] = name
+            print(f"[chain] sina {t} -> {name}({node}) 成分 {len(codes)}")
+        else:
+            unresolved.append(t)
         time.sleep(0.2)
+    return members, unresolved, resolved
+
+
+def main(source: str = "auto") -> int:
+    tags = chain_tags()
+    print(f"[chain] chain_map 标签 {len(tags)} 个｜source={source}")
+    members: Dict[str, Any] = {}
+    unresolved: List[str] = []
+    used = ""
+
+    if source in ("auto", "em"):
+        try:
+            boards = concept_boards()
+        except Exception as e:  # noqa: BLE001
+            print(f"[chain] 东财板块列表失败（{type(e).__name__}）")
+            boards = {}
+        if boards:
+            used = "em"
+        else:
+            used = ""
+
+    if used == "em":
+        for t in tags:
+            bk = KNOWN_BK.get(t) or boards.get(t)
+            if not bk:
+                cand = [b for n, b in boards.items() if len(t) >= 3 and t in n]
+                bk = cand[0] if cand else None
+            if not bk:
+                unresolved.append(t)
+                continue
+            try:
+                codes = members_of(bk)
+            except Exception as e:  # noqa: BLE001
+                print(f"[chain] {t}({bk}) 失败: {type(e).__name__}")
+                unresolved.append(t)
+                continue
+            if codes:
+                members[bk] = {"name": t, "codes": codes}
+                print(f"[chain] {t} -> {bk} 成分 {len(codes)}")
+            else:
+                unresolved.append(t)
+            time.sleep(0.2)
+
+    if (source in ("auto", "sina")) and not members:
+        print("[chain] 切新浪备选源（概念覆盖窄，仅兜底）")
+        try:
+            members, unresolved, _ = fetch_sina(tags)
+            used = "sina"
+        except Exception as e:  # noqa: BLE001
+            print(f"[chain] 新浪失败：{type(e).__name__}")
+            members, unresolved, used = {}, tags, ""
+
     if not members and os.path.exists(OUT):
         print("[chain] 全部失败 → **保留旧缓存不覆盖**（网络/反爬？稍后重试）")
         return 2
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
-    payload = {"fetched": time.strftime("%Y%m%d"), "members": members,
-               "unresolved": unresolved}
+    payload = {"fetched": time.strftime("%Y%m%d"), "source": used or "none",
+               "members": members, "unresolved": unresolved}
     io.open(OUT, "w", encoding="utf-8").write(json.dumps(payload, ensure_ascii=False))
-    print(f"[chain] 完成：{len(members)} 个概念，未解析 {len(unresolved)} 个 → {OUT}")
+    print(f"[chain] 完成：source={used or 'none'}，{len(members)} 个概念，"
+          f"未解析 {len(unresolved)} 个 → {OUT}")
     return 0
 
 
 if __name__ == "__main__":
-    import sys
-
-    sys.exit(main())
+    src = "auto"
+    if "--source" in sys.argv:
+        i = sys.argv.index("--source")
+        if i + 1 < len(sys.argv):
+            src = sys.argv[i + 1]
+    sys.exit(main(src))

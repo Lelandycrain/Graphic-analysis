@@ -56,6 +56,7 @@ def load_cached_members(path: str = CACHE) -> Dict[str, Any]:
         return {}
     out = dict(payload.get("members") or {})
     out["_meta"] = {"fetched": payload.get("fetched"),
+                    "source": payload.get("source"),
                     "unresolved": payload.get("unresolved") or []}
     return out
 
@@ -266,6 +267,29 @@ def format_chain_line(res: Mapping[str, Any], top: int = 6) -> str:
     if res.get("idle"):
         extra.append("未启动: " + "、".join(res["idle"][:3]))
     return head + "｜" + tail + ("｜" + "｜".join(extra) if extra else "")
+
+
+def tag_coverage(members: Mapping[str, Any],
+                 config: Optional[Mapping[str, Any]] = None,
+                 tag_field: str = "tags") -> float:
+    """chain_map 的标签有多少比例能在 members 里匹配到（0~1）。
+
+    用途：决定用「概念口径」还是「行业兜底口径」。
+    只有极少数概念可用（如新浪仅 172 个概念、只匹配到 1 个）时，
+    概念口径会让绝大多数环节为空 —— 此时应改用行业兜底，并由报告如实标注。
+    """
+    cmap = load_chain_map(config)
+    index = _members_of(members)
+    names = list({v["name"] for v in index.values()})
+    total = hit = 0
+    for spec in cmap.values():
+        for segs in (spec or {}).values():
+            for seg in segs or []:
+                for t in (seg.get(tag_field) or []):
+                    total += 1
+                    if t in index or any(n == t or (len(t) >= 3 and t in n) for n in names):
+                        hit += 1
+    return (hit / total) if total else 0.0
 
 
 def wind_summary(zt_rows: Iterable[Mapping[str, Any]],
