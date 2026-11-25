@@ -345,13 +345,47 @@ log("  X5 数据质量：涨停=THS(%d)｜炸板/跌停=东财(%d/%d)｜行业/�
 log()
 
 # ---------- 资金面 / 情绪面 / 新闻面 ----------
-log("## 资金面")
+log("## 资金面（同花顺，无需登录）")
 log("  涨停股封单合计 %.1f 亿｜封单中位 %.2f 亿｜换手率中位 %.1f%%"
     % (sum(oa) / 1e8 if oa else 0, (oa[len(oa) // 2] / 1e8) if oa else 0,
        sorted(r["turnover"] for r in rows)[len(rows) // 2] if rows else 0))
-log("  板块资金流：N/A（THS 资金流页面为 JS 渲染，需登录/cookie）")
-log("  龙虎榜：N/A（同上）")
-log("  炸板股（承接力）：%d 家，封单合计 %.1f 亿" % (zb_n, sum(z["fund"] for z in zrows) / 1e8))
+try:
+    from src.factors.ths_fund import fetch_fund_flow, fetch_longhu
+
+    cf = fetch_fund_flow("concept", 2)
+    hf = fetch_fund_flow("industry", 2)
+    lh = fetch_longhu()
+    if cf:
+        pos = sorted(cf, key=lambda x: -(x["net"] or 0))[:5]
+        neg = sorted(cf, key=lambda x: (x["net"] or 0))[:5]
+        log("  概念资金净流入：" + "、".join("%s %+.2f亿(%+.2f%%)" % (x["name"], x["net"], x["pct"] or 0)
+                                     for x in pos if x["net"] is not None))
+        log("  概念资金净流出：" + "、".join("%s %+.2f亿" % (x["name"], x["net"])
+                                     for x in neg if x["net"] is not None))
+    else:
+        log("  概念资金流：取数失败")
+    if hf:
+        hp = sorted(hf, key=lambda x: -(x["net"] or 0))[:6]
+        hn = sorted(hf, key=lambda x: (x["net"] or 0))[:4]
+        log("  行业资金净流入：" + "、".join("%s %+.2f亿" % (x["name"], x["net"])
+                                     for x in hp if x["net"] is not None))
+        log("  行业资金净流出：" + "、".join("%s %+.2f亿" % (x["name"], x["net"])
+                                     for x in hn if x["net"] is not None))
+    if lh:
+        buy = [x for x in lh if (x["net_buy"] or 0) > 0][:6]
+        sell = [x for x in lh if (x["net_buy"] or 0) < 0][-4:]
+        log("  龙虎榜净买入：%d 只上榜" % len(lh))
+        for x in buy:
+            log("     %s %-6s %+.2f%%｜成交 %.2f亿｜净买 %+.2f亿"
+                % (x["code"], x["name"], x["pct"] or 0, x["amount"] or 0, x["net_buy"] or 0))
+        if sell:
+            log("  龙虎榜净卖出：" + "、".join("%s %+.2f亿" % (x["name"], x["net_buy"]) for x in sell))
+        hit = [x for x in lh if x["code"] in today_codes]
+        if hit:
+            log("  涨停 ∩ 龙虎榜（%d 只）：%s" % (len(hit), "、".join(
+                "%s(%+.2f亿)" % (x["name"], x["net_buy"] or 0) for x in hit[:6])))
+except Exception as e:  # noqa: BLE001
+    log("  资金流/龙虎榜取数失败：%s" % type(e).__name__)
 log()
 
 log("## 新闻面（涨停理由 = 消息催化，THS reason_type 聚合）")
