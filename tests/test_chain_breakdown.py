@@ -37,12 +37,12 @@ def test_chain_breakdown_groups_and_order():
     reasons = {"600227": "尿素+煤化工", "002900": "创新药"}
     res = chain_breakdown(codes, meta, names, reasons)
     assert res["mode"] == "chain"
-    assert res["order"] == ["上游", "中游", "跨行业"]          # 上→中→跨行业
+    assert res["order"] == ["上游", "中游", "沾边"]            # 上→中→沾边（outside-core 无主题词）
     assert res["parts"]["上游"]["n"] == 1                     # 原料药
     assert res["parts"]["中游"]["n"] == 3                     # 中药Ⅲ + 制剂×2
-    assert res["parts"]["跨行业"]["n"] == 1                    # 化工不是医药链
-    assert "赤天化" in res["parts"]["跨行业"]["stocks"][0]
-    assert "尿素" in res["parts"]["跨行业"]["stocks"][0]        # 带涨停理由
+    assert res["parts"]["沾边"]["n"] == 1                    # 化工不是医药链
+    assert "赤天化" in res["parts"]["沾边"]["stocks"][0]
+    assert "尿素" in res["parts"]["沾边"]["stocks"][0]        # 带涨停理由
     assert res["parts"]["中游"]["h3"][0] == ("化学制剂", 2)
 
 
@@ -74,13 +74,40 @@ def test_chain_mode_with_core_industry():
     }
     res = chain_breakdown(codes, meta, {}, {})
     assert res["mode"] == "chain" and res["cover"] == 0.75
-    assert res["order"] == ["上游", "中游", "下游", "跨行业"]
+    assert res["order"] == ["上游", "中游", "下游", "沾边"]
     assert res["parts"]["上游"]["n"] == 1               # 原料药
     assert res["parts"]["下游"]["n"] == 1               # 医药流通（h3 覆盖生效）
-    assert res["parts"]["跨行业"]["n"] == 1             # 化妆品零售，不是医药链
+    assert res["parts"]["沾边"]["n"] == 1               # 化妆品零售，不是医药链
 
 
-def test_all_stocks_listed_with_reasons():
+def test_cross_entry_vs_touch():
+    """机器人概念：理由含机器人关键词→跨界进入；不含→沾边。"""
+    codes = ["603926", "603960", "002164", "002548", "603360"]
+    meta = {
+        "603926": {"h1": "汽车", "h3": "底盘与发动机系统"},
+        "603960": {"h1": "汽车", "h3": "底盘与发动机系统"},
+        "002164": {"h1": "机械设备", "h3": "金属制品"},
+        "002548": {"h1": "农林牧渔", "h3": "畜禽饲料"},
+        "603360": {"h1": "基础化工", "h3": "农药"},
+    }
+    names = {"002164": "宁波东力", "002548": "金新农", "603360": "百傲化学"}
+    reasons = {"002164": "人形机器人+精密减速器", "002548": "生猪养殖+猪饲料",
+               "603360": "回购+半导体设备"}
+    res = chain_breakdown(codes, meta, names, reasons, theme="机器人概念")
+    assert res["mode"] == "label"
+    assert "跨界进入" in res["order"] and "其他" in res["order"]
+    cross = " ".join(res["parts"]["跨界进入"]["stocks"])
+    touch = " ".join(res["parts"]["其他"]["stocks"])
+    assert "宁波东力" in cross                     # 理由含"人形机器人"
+    assert "金新农" in touch and "百傲化学" in touch  # 理由与机器人无关 → 沾边（label 下归其他）
+
+
+def test_keywords_from_theme_alias():
+    from src.factors.chain_breakdown import theme_keywords
+
+    assert "机器人" in theme_keywords("机器人概念")
+    assert "流感" in theme_keywords("流感")
+    assert theme_keywords("某个自定义概念") == ["某个自定义"]
     codes = ["000756", "301211"]
     meta = {"000756": {"h1": "医药生物", "h3": "原料药"},
             "301211": {"h1": "医药生物", "h3": "原料药"}}

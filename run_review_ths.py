@@ -665,7 +665,7 @@ _REASONS = {r["code"]: r["reason"] for r in rows}
 
 
 def _emit(prefix, i, h, n_cat=6):
-    bd = chain_breakdown(h["codes"], _META, _NAMES, _REASONS)
+    bd = chain_breakdown(h["codes"], _META, _NAMES, _REASONS, theme=h["name"])
     log("   %s%d【%s】涨停 %d／成分 %d = %.1f%%"
         % (prefix, i, h["name"], h["n"], h["tot"], 100 * h["ratio"]))
     log("        环节：%s" % format_chain_breakdown(bd))
