@@ -28,6 +28,7 @@ except Exception:  # noqa: BLE001
     pass
 
 problems: list[str] = []
+warnings: list[str] = []
 
 
 def load():
@@ -140,6 +141,54 @@ def check_other_docs(problems):
                                 % (f.replace("\\", "/"), i, ln.strip()[:60]))
 
 
+def check_thresholds(L, problems):
+    """§0.4：① 关键章必须有「默认档」表注；② [实测校准] 必须带出处；③ ⑤ 登记表出处文件须存在。"""
+    import os
+
+    txt = "\n".join(L)
+    # ① 关键章默认档声明
+    for num in ("7", "9", "12", "13", "14"):
+        i = next((k for k, ln in enumerate(L) if ln.startswith("## %s. " % num)), None)
+        if i is None:
+            continue
+        nxt = next((k for k in range(i + 1, len(L)) if L[k].startswith("## ")), len(L))
+        body = "\n".join(L[i:nxt])
+        if "阈值标记" not in body and "[需回测校准]" not in body:
+            problems.append("第 %s 章缺少「阈值默认档」表注（§0.4）" % num)
+
+    # ② [实测校准] 必须带 .py / output/ 出处（0.4 定义行与附录D 豁免）
+    d = txt.find("## 附录D")
+    body_now = txt[:d] if d > 0 else txt
+    for i, ln in enumerate(body_now.split("\n"), 1):
+        if "[实测校准]" in ln and not re.search(r"\.py|output/|\.md", ln):
+            # 豁免：0.4 标记定义表、⑤ 登记表、章节「阈值标记」表注
+            if "含义 | 处理方式" in ln or ln.strip().startswith("| 参数 |"):
+                continue
+            if "| **[实测校准]** |" in ln or "阈值标记" in ln or ln.startswith("| ④"):
+                continue
+            problems.append("第 %d 行 [实测校准] 缺脚本/报告出处" % i)
+
+    # ③ ⑤ 登记表的出处文件存在（只查 `output/...` 与 `xxx.py`）
+    reg = re.search(r"\*\*⑤ 阈值登记表.*?\n\n(\|.*?)\n\n", txt, re.S)
+    if not reg:
+        problems.append("§0.4 未找到「⑤ 阈值登记表」")
+        return
+    files = set()
+    for row in reg.group(1).splitlines():
+        for m in re.findall(r"`([\w./]+\.(?:py|txt|csv|yaml))`", row):
+            files.add(m)
+    for f in sorted(files):
+        if not (f.startswith("run_") or f.startswith("src/") or f.startswith("output/")
+                or f.startswith("config") or f.startswith("docs/")):
+            continue
+        if os.path.exists(f):
+            continue
+        if f.startswith("output/"):
+            warnings.append("§0.4 登记表提到的报告尚未生成：%s（跑一次对应脚本即可）" % f)
+        else:
+            problems.append("§0.4 登记表出处文件不存在：%s" % f)
+
+
 def main():
     txt, L = load()
     appx_i = next(i for i, ln in enumerate(L) if ln.startswith("## 附录E"))
@@ -182,6 +231,9 @@ def main():
     # ---- 2b) 其他文档的旧编号 ----
     check_other_docs(problems)
 
+    # ---- 2c) §0.4 阈值标记 ----
+    check_thresholds(L, problems)
+
     # ---- 3) 正文引用模块 ⊆ 附录E ----
     body_all = "\n".join(L[:appx_i])
     refs = sorted(set(re.findall(r"src/[\w/]+\.py", body_all)))
@@ -221,6 +273,10 @@ def main():
     # ---- 输出 ----
     print("引用模块：%d 个（正文）" % len(refs))
     print("修订记录：%d 条，末条 v%s" % (len(vs), ".".join(map(str, vs[-1])) if vs else "-"))
+    if warnings:
+        print("\n提示（不影响通过）：")
+        for w in warnings:
+            print("  !", w)
     if problems:
         print("\n发现 %d 个问题：" % len(problems))
         for p in problems:
