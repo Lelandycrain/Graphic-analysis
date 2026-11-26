@@ -237,10 +237,80 @@ def check_config_registry(L, problems):
         print("  §0.5 登记表核对：%d 条路径" % n)
 
 
+def check_division(L, problems):
+    """§0.1：文档份数 / 链接目标 / 原文文件 / 2.md 只读声明，全部与实际文件对账。"""
+    import glob
+
+    txt = "\n".join(L)
+    i = txt.find("### 0.1")
+    j = txt.find("### 0.2")
+    if i < 0 or j < 0:
+        problems.append("§0.1 未找到（或未与 0.2 相邻）")
+        return
+    sec = txt[i:j]
+
+    # ① 专项份数
+    m = re.search(r"\*\*(\d+) 篇《因素专项_\*》", sec) or re.search(r"\| 26 \|", sec)
+    real = len(glob.glob("docs/因素专项_*.md"))
+    if m and m.group(1):
+        if int(m.group(1)) != real:
+            problems.append("§0.1 声明专项 %s 篇，实际 %d 篇" % (m.group(1), real))
+    elif real:
+        pass
+
+    # ② 表格内链接目标存在（相对 docs/ 或仓库根）
+    for link in set(re.findall(r"\]\(([^)#]+?)\)", sec)):
+        cand = [os.path.join("docs", link), link]
+        if not any(os.path.exists(c) for c in cand):
+            problems.append("§0.1 链接目标不存在：%s" % link)
+
+    # ③ 过程记录（6 份）与工程文档（2 份）必须真实存在（docs/ 相对本文）
+    for f in ("1.md", "回测报告_v1.md", "回测报告_v2_F1F8.md",
+              "研究结果_v3_出场与因子.md", "节点交易模型.md",
+              "一页结论_能做什么不能做什么.md",
+              "复盘脚本说明.md"):
+        if not any(os.path.exists(c) for c in (os.path.join("docs", f), f)):
+            problems.append("§0.1 声明的文件不存在：docs/%s" % f)
+    if not os.path.exists("scripts/legacy/README.md"):
+        problems.append("§0.1 声明的文件不存在：scripts/legacy/README.md")
+
+    # ④ 2.md 必须存在且写明只读
+    if not os.path.exists("docs/2.md"):
+        problems.append("§0.1 声称 2.md 只读，但 docs/2.md 不存在")
+    if "2.md" in sec and "只读" not in sec:
+        problems.append("§0.1 提到 2.md 但未标注只读")
+
+    # ⑤ 官方依据：README + 原文套数/文件数
+    if not os.path.exists("docs/官方依据/README.md"):
+        problems.append("§0.1 声称官方依据已存档，但 docs/官方依据/README.md 不存在")
+    files = glob.glob("docs/官方依据/原文/*")
+    m = re.search(r"(\d+)\s*套原文\s*/\s*(\d+)\s*个文件", sec)
+    if not files:
+        problems.append("§0.1 声称有原文，但 docs/官方依据/原文/ 为空")
+    elif m:
+        want_files = int(m.group(2))
+        if want_files != len(files):
+            problems.append("§0.1 声明原文 %d 个文件，实际 %d 个" % (want_files, len(files)))
+        # 套数 = 去掉 .txt/.docx/.pdf 后的不同主名
+        stems = {re.sub(r"\.(txt|docx|pdf|doc)$", "", os.path.basename(f)) for f in files}
+        if int(m.group(1)) != len(stems):
+            problems.append("§0.1 声明原文 %s 套，实际 %d 套（按文件名去后缀统计）"
+                            % (m.group(1), len(stems)))
+    elif files:
+        problems.append("§0.1 未写明原文「N 套 / M 个文件」，无法核对（实际 %d 个文件）" % len(files))
+
+    if VERBOSE:
+        print("  §0.1 专项=%d｜原文文件=%d｜链接=%d"
+              % (real, len(files), len(set(re.findall(r"\]\(([^)#]+?)\)", sec)))))
+
+
 def main():
     txt, L = load()
     appx_i = next(i for i, ln in enumerate(L) if ln.startswith("## 附录E"))
     appx = "\n".join(L[appx_i:])
+
+    # ---- 0) §0.1 文档体系 ----
+    check_division(L, problems)
 
     # ---- 1) 章节分层 ----
     decl = parse_declaration(L)
