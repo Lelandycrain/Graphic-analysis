@@ -125,6 +125,21 @@ def check_naming(L, problems):
             problems.append("§0.3 引用的代码文件不存在：%s" % path)
 
 
+def check_other_docs(problems):
+    """其他文档（README + docs/*.md）里不应再出现「板块阶段 S0~S5」（2.md 冻结豁免）。"""
+    import glob
+
+    pat = re.compile(r"(板块阶段|板块周期|板块)\s*(S[0-5])\b")
+    for f in sorted(glob.glob("docs/*.md") + glob.glob("*.md")):
+        if f.endswith("2.md") or f.endswith("A股短线交易知识问答.md"):
+            continue
+        s = io.open(f, encoding="utf-8").read()
+        for i, ln in enumerate(s.split("\n"), 1):
+            if pat.search(ln):
+                problems.append("%s:%d 仍用旧编号「板块 S*」（应为 PL*）：%s"
+                                % (f.replace("\\", "/"), i, ln.strip()[:60]))
+
+
 def main():
     txt, L = load()
     appx_i = next(i for i, ln in enumerate(L) if ln.startswith("## 附录E"))
@@ -163,6 +178,9 @@ def main():
 
     # ---- 2) §0.3 命名 ----
     check_naming(L, problems)
+
+    # ---- 2b) 其他文档的旧编号 ----
+    check_other_docs(problems)
 
     # ---- 3) 正文引用模块 ⊆ 附录E ----
     body_all = "\n".join(L[:appx_i])
