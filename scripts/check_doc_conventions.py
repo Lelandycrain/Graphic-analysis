@@ -71,6 +71,60 @@ def factor_evidence(body):
     return fences, thresh, refs
 
 
+def check_naming(L, problems):
+    """§0.3：前缀表的示例名 + 同义名登记表的规范名/别名 → 去 src/ 查是否存在。"""
+    import glob
+    import os
+
+    src = [(f, io.open(f, encoding="utf-8").read())
+           for f in glob.glob("src/**/*.py", recursive=True)]
+    if not src:
+        problems.append("§0.3 校验失败：未找到 src/**/*.py")
+        return
+
+    txt = "\n".join(L)
+    # 路径存在性只看「现行正文」（附录D 是历史记录，允许出现旧路径）
+    cut = txt.find("## 附录D")
+    txt_now = txt[:cut] if cut > 0 else txt
+
+    # (a) L1 前缀表：每个前缀至少要有 1 个真实存在的 `prefix*` 字段
+    pre = re.search(r"\*\*L1 前缀表\*\*.*?\n\n(\|.*?)\n\n", txt, re.S)
+    checked = 0
+    if pre:
+        for row in pre.group(1).splitlines():
+            m = re.match(r"\|\s*`([a-z]{2,4}_)(?:`\s*/\s*`([a-z]{2,4}_))?", row)
+            if not m:
+                continue
+            p1 = m.group(1)
+            hit = any(re.search(r'"%s[a-z0-9_]+"' % p1, s) for _, s in src)
+            checked += 1
+            if not hit and not ("设计态" in row or "纯文档标签" in row):
+                problems.append("§0.3 前缀 `%s` 在 src 中没有任何 `%s*` 字段（且未标设计态）" % (p1, p1))
+    if VERBOSE:
+        print("  §0.3 前缀行核对：%d 行" % checked)
+
+    # (b) 同义名登记表：规范名与别名都要能在 src 找到
+    reg = re.search(r"\*\*④ 同义名登记表.*?\n\n(\|.*?)\n\n", txt, re.S)
+    names = []
+    if reg:
+        for row in reg.group(1).splitlines():
+            cells = [c.strip() for c in row.strip().strip("|").split("|")]
+            if len(cells) < 3 or cells[0].startswith("概念") or set(cells[0]) <= {"-", ":"}:
+                continue
+            for cell in cells[1:3]:
+                names += re.findall(r"`([a-zA-Z_][\w]*)`", cell)
+    for n in sorted(set(names)):
+        if not any(re.search(r"\b%s\b" % re.escape(n), s) for _, s in src):
+            problems.append("§0.3 同义名表里的 `%s` 在 src 中找不到" % n)
+    if VERBOSE:
+        print("  §0.3 同义名核对：%d 个" % len(set(names)))
+
+    # (c) 前缀表里给的 `src/…py` 路径必须存在（仅现行正文）
+    for path in sorted(set(re.findall(r"`(src/[\w/]+\.py)`", txt_now))):
+        if not os.path.exists(path):
+            problems.append("§0.3 引用的代码文件不存在：%s" % path)
+
+
 def main():
     txt, L = load()
     appx_i = next(i for i, ln in enumerate(L) if ln.startswith("## 附录E"))
@@ -107,7 +161,10 @@ def main():
         if VERBOSE:
             print("  第 %-2s 章 层=%-14s 代码块=%d 阈值行=%d 引用=%d" % (num, layers[:14], f, th, rf))
 
-    # ---- 2) 正文引用模块 ⊆ 附录E ----
+    # ---- 2) §0.3 命名 ----
+    check_naming(L, problems)
+
+    # ---- 3) 正文引用模块 ⊆ 附录E ----
     body_all = "\n".join(L[:appx_i])
     refs = sorted(set(re.findall(r"src/[\w/]+\.py", body_all)))
     for mod in refs:

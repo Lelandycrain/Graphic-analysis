@@ -52,7 +52,7 @@
 | 1 | 认知 + 规则 + **因子** | 四段式总谱表（1.2.2 / 1.4.2 / 1.5.2）+ `config` |
 | 2 | 认知 + **因子** | `src/strategy/pattern.py`（P1~P8 形态判定） |
 | 3 | **仅认知** | ⓘ 标注（可执行部分见第 4 章 + 1.2.2 I 层） |
-| 4 | 认知 + **因子** | `src/factors/sector_stage.py`（S1~S5 阶段）、`sector_stage_table` |
+| 4 | 认知 + **因子** | `src/strategy/sector_stage.py`（S1~S5 阶段）、`sector_stage_table` |
 | 5 | **仅认知** | ⓘ 标注（RS 的可计算定义见 1.2.2 I4 + 13.x） |
 | 6 | **仅认知** | ⓘ 标注（「只买龙头」判据见 S3 / C6） |
 | 7 | 认知 + 规则 + **因子** | `src/factors/sentiment.py`、`pool_temp.temperature()` |
@@ -71,26 +71,46 @@
 
 ### 0.3 命名与编号约定（代码与文档必须一致）
 
-**① 因子前缀表**（`snake_case`；字段名尽量与 akshare / tushare 原始字段对齐，减少映射层）
+**① 名字分三层（先分清"层级前缀"与"字段名"，否则会误判违反约定）**
 
-| 前缀 | 层级 | 示例 | 代码现状（2026-11-23 核对） |
+| 层 | 用途 | 是否强制前缀 | 例子 |
 |---|---|---|---|
-| `mkt_` | 市场/大盘 | `mkt_pct_chg`、`mkt_vol_ratio`、`mkt_pos_20`、`mkt_style_small_large` | ✅ 已对齐（`strategy/pattern.py`、`factors/style.py`） |
-| `emo_` | 情绪 | `emo_limit_up_count`、`emo_break_rate`、`emo_stage` | ⚠️ 多裸名：`zt_count` / `zhaban_rate` / `max_board` / `prev_zt_premium`；温度列 `temperature` / `temperature_delta`（`sentiment.attach_temperature`） |
-| `sec_` | 板块 | `sec_rs_5d`、`sec_stage`、`sec_strength_score` | ⚠️ 裸名 `rs_5d` / `pct_chg_5d` / `max_drawdown_20d`；阶段由 `classify_sector_stage()` 返回，表列 `stage` / `stage_name`；`sec_strength_score` 由 `strength_scores()` 生成 |
-| `stk_` | 个股 | `stk_pct_5d`、`stk_strong_score`、`stk_trapped_ratio` | ⚠️ 裸名 `pct_chg_5d` / `ma_bullish` / `is_new_high` / `turnover`；均线列 `ma_bullish` / `ma_bullish_short` / `ma_bullish_partial`；筹码列 `trapped_60`；`stk_strong_score` 是 `strong_score.score_series()` 的**列名**，`stock_score()` 返回**字典**（键 `score` / `raw_score` / `direction` / `grade` / `open_ok`） |
-| `ldr_` | 龙头 | `ldr_board_count`、`ldr_first_seal_time`、`ldr_score` | ⚠️ 裸名 `board_count` / `first_seal_time` / `seal_fund`（`factors/leader.py`） |
-| `risk_` | 排雷 | `risk_is_st`、`risk_severe_abnormal`、`risk_deviation_level`、`info_abnormal_3d` | ✅ 主流已对齐；偏离值列是 `dev3` / `dev10` / `dev30`（`risk_filter.py`）；解禁/减持/质押/商誉见 `risk_events.py` |
-| `evt_` | 事件/日历 | `evt_shock_level`、`evt_event_pressure`、`evt_calendar_level` | 裸名 `shock_level` / `event_pressure` / `calendar_level`（`factors/events.py`、`calendar_m5.py`） |
-| `nat_` / `inst_` / `hm_` / `qnt_` | 资金类型（国家队/机构/游资/量化） | `nat_etf_inflow`、`inst_lhb_buy_ratio`、`hm_first_seal`、`qnt_cancel_rate` | ⏳ 未接入（8.2 是设计稿，不进回测） |
-| `fund_` | 财务 | `fund_roe`、`fund_ocf_to_profit`、`fund_growth` | ⚠️ 无 `fund_` 前缀：用 `roe_avg` / `roe_latest` / `cash_to_profit` / `debt_ratio_latest` / `revenue_growth_avg` / `profit_growth_avg`（`fundamental.py`） |
-| `sys_` | 交易者自身/系统 | `sys_stop_loss_rate`、`sys_drawdown` | 部分（`metrics.py`） |
+| **L1 层级前缀** | 只作「这个字段属于哪一层」的**语义标签** | 只有 9 组，且**不要求代码真的带前缀** | `mkt_` / `emo_` / `sec_` / `stk_` / `ldr_` / `risk_` / `evt_` / `fund_` / `sys_` |
+| **L2 代码字段名** | DataFrame 列名 / dict 键，**这才是"真名"** | ❌ 允许裸名 | `pct_chg_5d`、`ma_bullish`、`trapped_60`、`board_count` |
+| **L3 局部变量** | 函数内临时变量 | ❌ 不纳入约定 | `max_`、`dt_`、`win_`、`tmp_` |
+
+**L1 前缀表**（`snake_case`；字段名尽量与 akshare / tushare 原始字段对齐，减少映射层）
+
+| 前缀 | 层级 | 示例（文档口径） | 代码现状（v6.47 逐条 grep 核对） |
+|---|---|---|---|
+| `mkt_` | 市场/大盘 | `mkt_pct_chg`、`mkt_vol_ratio`、`mkt_pos_20` | ✅ 唯一一组**代码真的带前缀**（`src/strategy/pattern.py`） |
+| `emo_` | 情绪 | `emo_limit_up_count`、`emo_break_rate`、`emo_stage` | ⚠️ 裸名 `zt_count` / `zhaban_rate` / `max_board` / `prev_zt_premium`（`src/factors/sentiment.py`）；温度列 `temperature` / `temperature_delta` |
+| `sec_` | 板块 | `sec_rs_5d`、`sec_stage`、`sec_strength_score` | ⚠️ 裸名 `rs_5d` / `pct_chg_5d` / `max_drawdown_20d`（`src/factors/sector_strength.py`）；阶段 `stage` / `stage_name`（`src/strategy/sector_stage.py`）；评分由 `strength_scores()` 生成 |
+| `stk_` | 个股 | `stk_pct_5d`、`stk_strong_score`、`stk_trapped_ratio` | ⚠️ 裸名 `pct_chg_5d` / `ma_bullish` / `is_new_high` / `turnover`（`src/factors/technical.py`）；筹码 **`trapped_ratio`（`chips.py`）/ `trapped_60`（`research/factor_ic.py`）** 见 ④；`stk_strong_score` 是 `score_series()` 的**列名**，`stock_score()` 返回**字典** |
+| `ldr_` | 龙头 | `ldr_board_count`、`ldr_first_seal_time`、`ldr_score` | ⚠️ **代码未用 `ldr_` 前缀**（纯文档标签）：实际列 `board_count` / `first_seal_time` / `seal_fund`（`src/factors/leader.py`） |
+| `risk_` | 排雷 | `risk_is_st`、`risk_severe_abnormal`、`risk_deviation_level` | ✅ 主流对齐；偏离值列 `dev3` / `dev10` / `dev30`（`src/factors/risk_filter.py`）；四事件见 `risk_events.py` |
+| `evt_` | 事件/日历 | `evt_shock_level`、`evt_event_pressure`、`evt_calendar_level` | ⚠️ **代码未用 `evt_` 前缀**（纯文档标签）：实际键 `shock_level` / `event_pressure` / `calendar_level`，**均在 `src/factors/events.py`** |
+| `fund_` | 财务 | `fund_roe`、`fund_ocf_to_profit` | ⚠️ 无前缀：`roe_avg` / `cash_to_profit` / `debt_ratio_latest` / `profit_growth_avg`（`src/factors/fundamental.py`） |
+| `sys_` | 交易者自身/系统 | `sys_stop_loss_rate`、`sys_drawdown` | ⚠️ **代码未用 `sys_` 前缀**（纯文档标签）：实盘统计见 `src/backtest/metrics.py`（回测绩效），交易日志类指标尚未单独建模块 |
+| `nat_` / `inst_` / `hm_` / `qnt_` | 资金类型（国家队/机构/游资/量化） | `nat_etf_inflow`、`inst_lhb_buy_ratio` | ⏳ **设计态**（第 8.2 节），代码未接入 |
+
+**④ 同义名登记表（别名是允许的，但**必须登记**；未登记 = 违规，脚本会报）**
+
+| 概念 | 规范名（生产层） | 别名（何处） | 说明 |
+|---|---|---|---|
+| 涨停家数 | `zt_count` | `limit_up_count`（`pool_temp.py`） | 后者是 **THS 接口原始字段名**，解析时保留原名，避免二次映射 |
+| 连板高度 | `lbc` | `board_count`（`replay.py`）、`high_days`（THS 原文） | `high_days` 是"10天6板"字符串，`lbc` 是解析后的连续板数 |
+| 5 日涨幅 | `pct_chg_5d` | `ret_5d`（`research/factor_ic.py`） | 研究层/生产层各一套，见 13.2.1 |
+| 均线多头 | `ma_bullish` | `ma_bull`（`factor_ic.py`、`sector_strength.py`） | 同上；口径已在 v6.13 统一 |
+| 筹码获利比例 | `trapped_ratio`（`chips.py`） | `trapped_60`（`factor_ic.py`） | 研究层用 60 日窗口命名 |
+| 换手率 | `turnover`（`technical.py`） | `turnover_rate`（`data/cleaner.py` 原始字段） | 后者来自数据源，未改名 |
+| 封板率 / 炸板率 | `seal_rate`（`pool_temp.py`） | `zhaban_rate`（`sentiment.py`） | **互补**关系（seal=1−zhaban），不是同义，引用时写清 |
 
 **② 三条硬规则**
 
-1. **一个指标只允许一个名字**：同一因子在全文档 + 代码里同名同义，跨文档引用不得换名（例：代码列 `trapped_60` 不得在别处写成 `stk_trapped_ratio` 而不注明）。
-2. **文档名与代码名不一致时，以代码名 + 映射为准**：本文与附录A 统一写**代码真实列名**；前缀号（`emo_` / `stk_` / `ldr_`）只作为「层级归属」的语义标签，**不假装代码已经这么写**。新增因子**先在文档定归属前缀**（登记进本节前缀表），**代码可以用裸名**，但必须在附录A / 13.1 写明映射——**判据是「能按名字在代码里找到」，不是「名字必须带前缀」**（A7~A11 的 `seal_ratio` / `theme_purity` 等即属此类）。
-3. 本文第 1 章的 M/I/C/X 是**因素的分类编号**（想清逻辑用），本节前缀是**代码变量命名**（写实现用），两者互补、不冲突。
+1. **一个指标只允许一个"规范名"**：同一因子在全文档 + 代码里同名同义；确有别名（研究层/数据源原始字段）时**必须登记到 ④ 表**，否则视为违规。**判据由脚本执行**：`py scripts/check_doc_conventions.py` 会逐个去 `src/` 查名字是否存在。
+2. **文档名与代码名不一致时，以代码名 + 映射为准**：本文与附录A 统一写**代码真实列名**；L1 前缀（`emo_` / `stk_` / `ldr_` 等）只作层级标签，**不假装代码已经这么写**。新增因子先在文档定归属前缀，代码可用裸名，但必须在附录A / 13.1 写明映射——**判据是「能按名字在代码里找到」**。
+3. 第 1 章的 M/I/C/X 是**因素分类编号**（想清逻辑用），本节是**代码命名**（写实现用），两者互补、不冲突。
 
 **③ 编号命名空间**（同名不同义时，正文必须带限定词）
 
@@ -100,7 +120,7 @@
 | `L1~L5` / `D1~D6` / `S0~S7` | **周期内逐项框架**（长线 / 中线 / 短线） | 1.3.2 / 1.4.2 / 1.5.2 | `短线 S2`、`长线 L5` |
 | `G1~G7` | **开仓 AND 条件**（原 9.3 的 C1~C7，已改名避免与 C 层撞名） | 9.3 | `G1 情绪` |
 | `P1~P8` | 大盘量价形态 | 第 2 章 / `pattern.py` | `P5 放量滞涨` |
-| `S1~S5`（板块） | 板块周期阶段 | 第 4 章 / `sector_stage.py` | 必须写 `板块 S2`（与短线因素 `S2` 区分） |
+| `S1~S5`（板块） | 板块周期阶段 | 第 4 章 / `src/strategy/sector_stage.py` | 必须写 `板块 S2`（与短线因素 `S2` 区分） |
 | `F1~F10` | 短线因素实证编号 | 《短线收益率因素与分析框架》 | `F5 地位` |
 | `A1~A11` | 强势股打分项 | 13.1 | `A7 封板质量` |
 | `R13~R15` | 2.md 的排雷规则号（历史） | 2.md / 12.3.5 | `R14 严重异动` |
@@ -678,7 +698,7 @@ E[R_h] ≈ β_h · E[R_基准] + Σ_l w_l · 超额_l        →  报 20 / 50 / 
 
 ## 4. 板块周期划分与各阶段应对
 
-> ⓘ **认知为主，因子层已落地**（§0.2）：本章解释「板块为什么这样轮动」；**阶段的可计算判定**在 `src/factors/sector_stage.py`（`sector_stage_table`，S1~S5），用于 G2「个股属于主线」。
+> ⓘ **认知为主，因子层已落地**（§0.2）：本章解释「板块为什么这样轮动」；**阶段的可计算判定**在 `src/strategy/sector_stage.py`（`sector_stage_table`，S1~S5），用于 G2「个股属于主线」。
 
 你的划分"**主线主升 → 主线高位振荡 + 低位补涨 + 支线 → 多题材轮动 → 退潮**"是**正确**的，这是情绪周期在板块维度的典型映射。
 
@@ -1741,7 +1761,7 @@ th = risk_filter.severe_thresholds(board)   # {"up_10d":..., "up_30d":..., ...}
 | 排雷 `risk_` | `deviation_level`（四级）/ `risk_limit_down_next_day_score` | 第 12.3.3 / 12.3.4 节 | ✅ | `risk_filter.py` |
 | 事件 `evt_` | `shock_level`（none/euphoria/minor/major/crisis） | QVIX/人民币/美债 1·5 日跳变 + 指数方向 | ✅ | `src/factors/events.py` |
 | 事件 `evt_` | `event_pressure` / `calendar_level` | 事件日历（FOMC/CPI/大选/战争）T−1 提示 | ✅ | `data/macro/events.csv` + `events.py` |
-| 系统 `sys_` | `sys_stop_loss_rate` / `sys_drawdown` / `sys_win_rate` / `sys_profit_loss_ratio` | 交易日志统计 | 部分 | `metrics.py` |
+| 系统 `sys_` | `sys_stop_loss_rate` / `sys_drawdown` / `sys_win_rate` / `sys_profit_loss_ratio` | 交易日志统计 | **纯文档标签**（代码未用前缀） | `src/backtest/metrics.py`（仅回测绩效） |
 | 成本/成交 | `roundtrip_cost` / `impact_bp` / `is_yizi` / `participation` | 第 1.5 节 S6 | ✅ | `cost_model.py` / `liquidity.py` |
 
 ---
@@ -1928,6 +1948,7 @@ th = risk_filter.severe_thresholds(board)   # {"up_10d":..., "up_30d":..., ...}
 | **v6.44** | 2026-11-25 | **产业链拆解再加一档：跨界进入 vs 沾边**：① 新增 `THEME_ALIAS` 主题关键词表（机器人/人形机器人/AI/芯片/国企改革/流感/乡村振兴/医疗器械…），`theme_keywords()` 缺省用概念名去后缀；② 核心行业**外**的个股按涨停理由判定：**含主题关键词 → 「跨界进入」**（真做这个业务的跨行业公司，如宁波东力「人形机器人+精密减速器」、九阳「机器人投资」、中京电子「…人形机器人」、利君「机器人概念」）；**不含 → 「沾边」**（只是概念标签里有它，如金新农理由「生猪养殖+猪饲料」、百傲化学「回购+半导体设备」）；③ `chain_breakdown(..., theme=...)` 传入概念名，`run_review_ths.py` 同步；④ 实测 11-25：机器人概念 → 中游2（铁流/克来，汽车核心行业）+ **跨界进入5**（宏达高科/宁波东力/九阳/中京电子/利君）+ **其他3**（证通电子/金新农/百傲化学，理由与机器人无关）；国企改革 → 跨界进入9（含獐子岛「国企改革」、杭州解百「杭州国资」）+ 其他4；流感/仿制药 → 核心内正常分层，仅福瑞达(化妆品)、赤天化(尿素) 归「沾边」；⑤ 测试：`test_chain_breakdown.py` 扩到 **8 项**（新增跨界/沾边区分、关键词表），五文件合跑 **27/27 PASS** |
 | **v6.45** | 2026-11-26 | **报告加「★ 结论」段（数据规则生成）+ 补 1.6.3 表 B 缺口 + 修异动公告计数**：① 新增「**★ 结论**」段，紧跟「★ 关键信息」，**5 条由数据规则自动生成**：a) 风格（上证 vs 创业板，判断高低切换 / 成长占优）；b) 情绪性质（跌停≥涨停一半→跌停潮；涨停≥100→普涨高潮；炸板率≥45%→高分歧；否则缩量结构性）并给阶段与仓位；c) 资金去向（最大净流出概念→最大净流入概念 + 行业端）；d) 主线性质（调 `chain_breakdown` 判「真产业链/跨行业标签」并给核心覆盖率）；e) 动作（仓位上限、禁隔夜家数、首封时段）。② **补上 1.6.3 表 B 的缺口**：`20 ≤ T < 45` 且 `ΔT ≤ 0` 原代码兜底成 `ice`、文档未定义 → 现明确**归 `divergence`（修复区回落）**；表 B 从 9 行扩到 11 行（拆出 `T<20` 兜底、`20~45 且 ΔT≤0`、`45~55`、`70~80`），文档与 `sentiment.classify_cycle_temperature` 逐行一致。实测 11-25：T=43.3/ΔT=−6.8 → **divergence**、仓位上限从 20% 改为 **40%**（`cycle_cap.divergence`）。③ **修异动公告计数**：`parse_ths_events` 默认取近 **30 条**（原 8 条），摘要与 C2 段都改为**扫全部事件 + 日期窗口 [T−30d, T+7d]**（公告常次日发布），实测同一日计数由 7 家修正为 **18 家**。④ 报告正文删除重复定义（`_META/_NAMES/_REASONS/fbt_bins` 统一在摘要前预取）。⑤ 测试：六文件合跑 **37/37 PASS**（含情绪温度分类既有用例，确认表 B 变更未破坏既有阶段判定） |
 | **v6.46** | 2026-11-26 | **§0.2 从「每节三层」改为「按章声明 + 机器校验」（2.md 合并遗留问题的根治）**：① **问题定位**：0.2 原文写「每一节都按这个顺序读/写」，但全文只有 1.2.2/1.4.2/1.5.2 三张表用了四段式；且 0.2 用「认知层/规则层/因子层」、正文用「作用机理/指标与阈值/决策动作/失效条件」，两套术语并存（2.md 合并遗留）。② **改为按章声明**：0.2 新增「章节分层声明」表（16 章逐章标注 层 / 因子层落点），并明确「因子层」在本文件的**等价写法**=伪代码块 / 阈值表 / `config` 或 `src/…py` 引用 / 四段式表的「指标与阈值」列。③ **补齐标注与落点**：第 2 章 → `src/strategy/pattern.py`（P1~P8）；第 4 章 → `src/factors/sector_stage.py`（S1~S5）；第 7 章 → `src/factors/sentiment.py` + `pool_temp.py`；第 9 章 → `entry_rules.py`；**第 8、15 章经复查并非纯认知**（8.2 有四类资金识别公式、15.3 有模块落点表）→ 声明为「认知 + 因子（设计态/落点表）」，正文注明「未接入、不进回测」。④ **附录E 补 10 类模块**：`risk_budget` / `capital_flow` / `stock_valuation` / `cost_budget` / `tail_gate` / `status` / `cleaner`（data_validate）/ `config.py` / `market_state` / `sector_strength` / `governance` / `pool_temp` / `ths_fund` / `chain_breakdown` / `sina_quotes` / `market_flow` / `exit_plan` / `tradability`，并把 `status_rank`、`next_auction_gap`、`data_validate` 三个只写函数名的引用补上模块路径。⑤ **新增自检脚本** `scripts/check_doc_conventions.py`：解析 0.2 的声明表，逐章校验「仅认知章必须有 ⓘ」「声明含因子必须有证据」「落点模块须在正文且在附录E」；另校验「正文引用的 src/…py ⊆ 附录E」、修订记录升序无重复、围栏成对、表格列数一致、附录 A→F 单调。实测 `py scripts/check_doc_conventions.py` → **✓ 全部通过（exit 0）**，修复前共报 14 项问题（含我上轮误把第 8/15 章标成「仅认知」）。⑥ 后续改动章节时，先改 0.2 声明表再改正文，跑脚本即知是否跑偏 |
+| **v6.47** | 2026-11-26 | **§0.3 命名与编号约定可校验化（2.md 合并遗留）**：① **问题定位**（逐条 grep 实测）：a) 0.3 只列 10 组前缀，却与代码里 100+ 个 `xx_` 混在一起，读者会误判 `ma_bullish`／`trapped_60` 违反约定——其实它们是**字段名**，不是层级前缀；b) **2 处文件位置写错**：`trapped_60` 实际在 `src/research/factor_ic.py`（`chips.py` 里是 `trapped_ratio`）、`calendar_level` 实际在 `src/factors/events.py`（不是 `calendar_m5.py`）；c) **6 组同义名从未登记**：`trapped_60`/`trapped_ratio`、`board_count`/`lbc`/`high_days`、`turnover`/`turnover_rate`、`zt_count`/`limit_up_count`（THS 原始字段）、`pct_chg_5d`/`ret_5d`、`ma_bullish`/`ma_bull`；d) `ldr_` / `evt_` / `sys_` 三组前缀**代码里根本没用**，文档却写得像在用。② **改法**：0.3 拆成「**名字三层**」（L1 层级前缀 / L2 代码字段名 / L3 局部变量）——明确只有 `mkt_` 真的带前缀，其余为纯文档标签；新增「**同义名登记表**」7 行（概念 / 规范名 / 别名 / 说明），规定**别名允许但必须登记，未登记即违规**；三组未使用的前缀标注「代码未用该前缀（纯文档标签）」。③ **路径纠错**：`src/factors/sector_stage.py` → `src/strategy/sector_stage.py`；`src/strategy/engine.py` → `src/backtest/engine.py`；`liquidity.py` → `src/research/liquidity.py`；`src/strategy/metrics.py` → `src/backtest/metrics.py`。④ **校验脚本扩展**（`scripts/check_doc_conventions.py`）：新增 §0.3 三项——前缀表每行须在 `src` 找到 `prefix*` 字段（或标「设计态/纯文档标签」）、同义名表的规范名与别名逐个去 `src` 查存在、现行正文引用的 `src/…py` 必须真实存在（附录D 历史记录豁免）。实测 **✓ 全部通过（exit 0）**；修复前报 6 项（3 个前缀无落点 + 3 个路径错误） |
 ## 附录E 与代码的对应关系（速查）
 
 | 文档章节 | 代码模块 | 说明 |
@@ -2008,10 +2029,10 @@ th = risk_filter.severe_thresholds(board)   # {"up_10d":..., "up_30d":..., ...}
 | **X7 尾盘闸门** | `src/strategy/tail_gate.py` | `block_open` / `block_overnight`（位置≥80% 禁隔夜的风险侧规则） |
 | **C6 地位/形态** | `src/factors/status.py` | `status_rank`（连板/首封/封单综合地位）+ `first_board_grade`（首板分档） |
 | **数据质检** | `src/data/cleaner.py` | `data_validate`：所有字段进模型前必须过质检（16.4） |
-| **次日竞价（未来数据）** | `src/strategy/engine.py` / `liquidity.py` | `next_auction_gap` 仅用于盘前/盘中决策，**回测严禁使用** |
+| **次日竞价（未来数据）** | `src/backtest/engine.py` / `src/research/liquidity.py` | `next_auction_gap` 仅用于盘前/盘中决策，**回测严禁使用** |
 | **配置读取** | `src/config.py` + `config/config.yaml` | 全部阈值的唯一来源（§0.5）；`CONFIG` 单例 |
 | **大盘形态/市场状态** | `src/strategy/pattern.py` / `src/factors/market_state.py` | `mkt_pattern`（P1~P8）、`STAGE_CAP`（阶段仓位表） |
-| **板块强度/阶段** | `src/factors/sector_strength.py` / `sector_stage.py` | `strength_scores` / `counter_scores` / `classify_sector_stage` / `sector_stage_table` |
+| **板块强度/阶段** | `src/factors/sector_strength.py` / `src/strategy/sector_stage.py` | `strength_scores` / `counter_scores` / `classify_sector_stage` / `sector_stage_table` |
 | **公司治理** | `src/factors/governance.py` | 质押/减持/商誉阈值（12.1 四事件复用） |
 | **情绪温度（池子口径）** | `src/factors/pool_temp.py` | `parse_pool_stats` / `temperature`（60 日分位，report 用） |
 | **资金流/龙虎榜（THS）** | `src/factors/ths_fund.py` | `fetch_fund_flow`（`field/je` 排序）/ `fetch_longhu` |
