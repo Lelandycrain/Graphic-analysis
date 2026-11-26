@@ -268,7 +268,7 @@ def check_division(L, problems):
     for f in ("1.md", "回测报告_v1.md", "回测报告_v2_F1F8.md",
               "研究结果_v3_出场与因子.md", "节点交易模型.md",
               "一页结论_能做什么不能做什么.md",
-              "复盘脚本说明.md"):
+              "复盘脚本说明.md", "文档维护流程.md"):
         if not any(os.path.exists(c) for c in (os.path.join("docs", f), f)):
             problems.append("§0.1 声明的文件不存在：docs/%s" % f)
     if not os.path.exists("scripts/legacy/README.md"):
