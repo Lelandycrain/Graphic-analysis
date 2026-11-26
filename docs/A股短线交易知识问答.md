@@ -193,7 +193,39 @@
 - **判定与展示分离**：涉及「是否触发」的比例一律存小数（`0.05`）；公式里用小数、括号里给百分比（`5%`）。
 - **代码字面量也算权威**：有些参数只存在于代码（`portfolio.drawdown_scale(halve_at=0.15, halt_at=0.25)`、`exit_plan.MEASURED` 的 `stop_pct` / `max_hold_days`），config 里没有同名项；此时**以代码默认值为准**，改动必须登记附录D。⚠️ 注意 `config.yaml: max_hold_days` 是 **M2 `credit_crunch` 的持有期**，与 `exit_plan.max_hold_days` **同名不同义**，引用时必须带命名空间。
 - **快照类文件不算参数**：`data/cache/pe_history.csv`、`pool_history_ths.json`、`fin_metrics.json` 只存**观测值**（PE/PB、池子读数、财务读数），不是阈值定义；它们的**窗口/门槛**（如温度 60 日、PE 分位需 5 日历史）才属于参数，统一在 `config.yaml` 或 16.6 标注。
-- **命名空间必须带**：`decision` 类调用中，凡是同名不同义的键（`max_hold_days` = M2 信用事件持有期 vs `exit_plan` 的持股天数）必须写全路径。
+- **命名空间必须带**：凡是同名不同义的键必须写全路径。**已发现的撞名对**（易混，务必带前缀）：
+
+| 撞名 | 路径 A（含义） | 路径 B（含义） |
+|---|---|---|
+| `max_hold_days` | `position`/M2 `credit_crunch`（信用事件持有期） | `exit_plan.MEASURED`（打板 3 日 / 低吸 5 日） |
+| `max_loss` / `risk` | `position.max_loss_per_trade=0.02`（**组合单笔最大亏损占总资金**） | `risk_budget.max_risk_per_trade=0.01`（**单笔风险预算上限**，本文「单笔风险 ≤1%」指这个） |
+| `stop_loss_pct` | `position.stop_loss_pct=0.05`（组合兜底止损） | `exit_plan.MEASURED.stop_pct`（实测：打板 −3% / 低吸 −5%） |
+| `cap` | `cycle_cap`（情绪阶段上限） | `bucket_cap`（连板高度分档上限） |
+
+**⑥ 参数登记表（§0.5 唯一清单；脚本会拿它和 `config.yaml` 实际值比对）**
+
+| config 路径 | 文档值 | 使用处 |
+|---|---|---|
+| `position.cycle_cap` | ice .20 / repair .30 / fermentation .70 / climax .80 / divergence .40 / retreat .00 | 1.6.3 表B、14.1、X4 |
+| `position.max_single_position` | 0.30（单票上限 30%） | 14.1 |
+| `risk_budget.max_risk_per_trade` | 0.01（单笔风险 ≤1%） | 9.3 X4、14.1 |
+| `position.max_loss_per_trade` | 0.02（组合单笔最大亏损；**≠ 上一条**） | 14.1 兜底 |
+| `position.max_positions` | 4（同时持仓上限） | 14.1 |
+| `risk.deviation_method` | interval（区间相减） | 12.3.1 |
+| `risk.severe_deviation_10d` / `_30d` | 1.0 / 2.0 | 12.2 |
+| `risk.severe_by_board.bse` | up 1.5/3.0、down −0.6/−0.75 | 12.2 |
+| `risk.abnormal_deviation_3d` | 0.2/0.2/0.3/0.3/0.4 | 12.2 |
+| `risk.severe_abnormal.times` | 4/4/3/3/3 | 12.2 |
+| `risk.warning_levels` | red 0.90 / orange 0.80 / yellow 0.65 | 12.3 |
+| `selection.ma_periods` | [5,10,20,30,60,90,120,250] | 13.1 A1 |
+| `rules.lot_size` | 100 | 16.1 |
+| `strong_score.direction` | reverse | 13.2.2 |
+| `strong_score.open_threshold` | 60 | 9.3 G3 |
+| `status.first_board` | pos 0.8/0.5、pct20 0.5、lu20 3、hist_board 2、dev_warn 0.8 | 附录A、C6 |
+| `sentiment.temperature` | window 60、ice_max 20、repair_max 45、divergence_min 55、fermentation_max 70、climax_min 80 | 1.6.3 表B |
+| `data.request_interval` | 0.5 秒 | 附录F |
+
+> 校验规则：`py scripts/check_doc_conventions.py` 会逐行检查 ⑥ 表里的路径在 `CONFIG` 中**是否存在**，并对**标量值**做数值比对（字典/列表只校验路径）；路径不存在直接报错。
 
 
 ## 目录
@@ -2001,6 +2033,7 @@ th = risk_filter.severe_thresholds(board)   # {"up_10d":..., "up_30d":..., ...}
 | **v6.48** | 2026-11-26 | **板块阶段 S0~S5 → PL0~PL5 改名（消除与短线因素 S0~S7 的撞号）**：① **撞号事实**：短线因素框架是 `S0~S7`（1.5.2），板块周期阶段也是 `S1~S5`（第 4 章），文档只能靠「必须写『板块 S2』」来区分——这正是 2.md 合并时两套编号并列留下的问题。② **改名方案**：板块阶段改为 **`PL0~PL5`**（Plate Level，0 无信号 / 1 启动发酵 / 2 主线主升 / 3 高位振荡+补涨 / 4 多题材轮动 / 5 退潮），语义与阈值不变，**只换编号**。③ **代码同步**：`src/strategy/sector_stage.py` 的 `STAGES`、`STAGE_NAME`、`STAGE_PLAN` 键与所有返回值（43 处）；`src/output/signal_report.py` 注释；`config.yaml` 的 6 处注释（`retreat_pct` / `rotation_pct_abs` / `oscillation_leader_pct` / `rise_board_min` / `start_zt_min`）。④ **测试同步**：`test_sector_stage.py`（30 处）、`test_factors_extra.py`（3 处）改为断言 `PL*`；合跑 `test_sector_stage` + `test_factors_extra` + `test_signal_report_helpers` + `test_strength` + `test_entry_rules` = **36 passed**。⑤ **文档同步**：0.3 ③ 编号命名空间表改为 `PL0~PL5（板块）`并去掉「必须写板块 S2」的限定词要求；0.2 声明表第 4 章落点、第 4 章 ⓘ 行、9.3 G2 判据 `stage in ("PL1","PL2","PL3")`、9.5 主线条件、16.6 数据源表、附录E 板块行 全部改 `PL`。⑥ **不改的部分**：`trend_stage.py` 的 I2 产业趋势阶段（`N0/S1/S2/S3/D`，渗透率 S 曲线）与短线因素 `S0~S7` 属另外两套编号，保持原样——脚本已扫描确认 `src/` 中不再有板块语境下的 `"S0"~"S5"`。⑦ 自检：`py scripts/check_doc_conventions.py` → **✓ 全部通过** |
 | **v6.49** | 2026-11-26 | **PL 改名扩散到全部文档 + 自检脚本加一条防回退规则**：① 扫描 `docs/*.md` + `README.md` 共 30 份文档，找出所有仍用「板块阶段 S0~S5」的位置——实测 **4 处**：`README.md`（输出层说明）、`docs/概念辨析_产业行业概念题材.md`（题材定义行）、`docs/因素专项_C5_筹码结构.md`（低吸组合行），以及 `docs/2.md`（3 处）。② 前三处已改为 `PL0~PL5` / `PL1`；`2.md` **按 0.1 的冻结约定不改**，改在 0.1 的 2.md 行显式注明「内含旧编号 `S1~S5`＝现在的 `PL0~PL5`，引用时一律换算成 PL」。③ **未误改**：`docs/因素专项_I2_产业趋势阶段.md` 里的 `S1/S2/S3`（渗透率阶段，与 `N0/D` 同体系）属 I2 产业趋势，共 10 处，全部保持原样——两套 `S` 是不同含义，不能一起替换。④ **自检脚本新增** `check_other_docs()`：扫 `README.md` 与 `docs/*.md`，若出现「板块阶段/板块周期 + S0~S5」即报错（`2.md` 与本文豁免）；这样以后再有人写回旧编号，`py scripts/check_doc_conventions.py` 会直接失败。⑤ 实测：**✓ 全部通过（EXIT=0）**，修订记录 94 条 |
 | **v6.50** | 2026-11-26 | **§0.4 从「每个数字都必须带标记」改为「判定阈值必须带标记 + 四种标注方式 + 登记表」（2.md 遗留）**：① **实测基线**：全文四档标记共出现 54 次（硬约束 25 / 需回测校准 13 / 可调参数 10 / 实测校准 6），而「疑似阈值行」有 **176 行**，只有 **9 行**带标记（**5%**）；第 7/9/12/13/14 章 **0%**——说明「每个数字都必须带标记」这条从未被执行（也不可能执行：全文还有上千个日期/编号/家数/样本量）。② **改法**：a) 先划范围——只有参与「是否触发/是否入选」判定的边界值才算阈值，编号、日期、样本量、当日读数、恒等系数**不标**；b) 给出**四种标注方式**（单元格内 / **表注默认档** / 伪代码注释 / 正文行内），并明确「表注默认档」是整列同档时的推荐写法（既省事又可校验）；c) 新增 **⑤ 阈值登记表**（15 行）：参数 / 值 / 标记 / 定义处 / 出处，成为 §0.4 的**唯一清单**。③ **落地**：给第 7、9、12、13、14 章各加一行「本章阈值默认为 [需回测校准]，例外就地标注」的表注，把这五章的标记覆盖率从 0% 提到「已声明默认档」；`[实测校准]` 6 处全部补齐出处（其中 2.27% 溢价闸门原写 `output/premium_study_report.txt` 实际不存在 → 改为 `src/strategy/tradability.py` + `docs/因素专项_X6_可成交性与流动性.md`）。④ **脚本新增** `check_thresholds()`：校验 ①关键章必须有默认档表注 ②`[实测校准]` 必须带 `.py`/`output/`/`.md` 出处③⑤登记表里的 `.py`/`.md`/`config` 路径必须存在（`output/` 报告缺失只给提示、不判失败）。⑤ 实测：**✓ 全部通过（EXIT=0）**，95 条修订记录 |
+| **v6.51** | 2026-11-26 | **§0.5 从「口头优先级」改为「参数登记表 + 撞名对 + 脚本比对 config」（2.md 遗留）**：① **实测发现一处易混**：`position.max_loss_per_trade = 0.02`（**组合单笔最大亏损**）与 `risk_budget.max_risk_per_trade = 0.01`（**单笔风险预算上限**）—— 本文全篇写的「单笔风险 ≤1%」指的是后者，但两键同含 `max_loss/risk`，引用不写全路径就会搞错；另有 `stop_loss_pct`（`position` 0.05 兜底 vs `exit_plan.MEASURED` −3%/−5% 实测）与 `cap`（`cycle_cap` 阶段 vs `bucket_cap` 连板分档）两对撞名。② **新增「撞名对」表**（4 行）：把容易混的键成对列出并写明各自含义，规定引用必须带命名空间。③ **新增「⑥ 参数登记表」**（18 行，唯一清单）：`「config 路径 / 文档值 / 使用处」`，覆盖 position / risk / selection / rules / strong_score / status / sentiment / data 各段；从此正文只写「见 0.5 ⑥」，不再复制数字。④ **脚本新增** `check_config_registry()`：逐行拿登记表的路径去 `CONFIG` 里查——**路径不存在直接报错**，标量值做数值比对（如 `position.max_single_position=0.30`、`strong_score.open_threshold=60`）；字典/列表只校验路径（避免格式差异误报）。同轮修复脚本自身一个 bug：从 `scripts/` 目录执行时 `from src.config import CONFIG` 会 `ModuleNotFoundError` → 在入口把仓库根加入 `sys.path`。⑤ 实测：**18 条路径全部命中**、`✓ 全部通过（EXIT=0）`，96 条修订记录 |
 ## 附录E 与代码的对应关系（速查）
 
 | 文档章节 | 代码模块 | 说明 |

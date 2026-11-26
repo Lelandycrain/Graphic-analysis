@@ -17,8 +17,12 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 import sys
+
+# 允许从 scripts/ 目录执行：把仓库根加入 sys.path（供 `from src.config import CONFIG`）
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 DOC = "docs/A股短线交易知识问答.md"
 VERBOSE = "--verbose" in sys.argv
@@ -189,6 +193,50 @@ def check_thresholds(L, problems):
             problems.append("§0.4 登记表出处文件不存在：%s" % f)
 
 
+def check_config_registry(L, problems):
+    """§0.5：⑥ 参数登记表的 config 路径必须存在；标量值要一致。"""
+    import re as _re
+
+    from src.config import CONFIG
+
+    txt = "\n".join(L)
+    reg = _re.search(r"\*\*⑥ 参数登记表.*?\n\n(\|.*?)\n\n", txt, _re.S)
+    if not reg:
+        problems.append("§0.5 未找到「⑥ 参数登记表」")
+        return
+
+    def get(path):
+        cur = CONFIG
+        for k in path.split("."):
+            if not isinstance(cur, dict) or k not in cur:
+                return None, False
+            cur = cur[k]
+        return cur, True
+
+    n = 0
+    for row in reg.group(1).splitlines():
+        cells = [c.strip() for c in row.strip().strip("|").split("|")]
+        if len(cells) < 3:
+            continue
+        paths = _re.findall(r"`([a-z_]+(?:\.[a-z_0-9]+)+)`", cells[0])
+        if not paths:
+            continue
+        for path in paths:
+            val, ok = get(path)
+            n += 1
+            if not ok:
+                problems.append("§0.5 登记表路径在 config 中不存在：%s" % path)
+                continue
+            # 标量值比对：文档值里出现该数字才认为一致
+            if isinstance(val, (int, float)) and not isinstance(val, bool):
+                nums = _re.findall(r"-?\d+(?:\.\d+)?", cells[1])
+                if nums and not any(abs(float(x) - float(val)) < 1e-9 for x in nums):
+                    problems.append("§0.5 %s config=%.4g，但登记表写的是「%s」"
+                                    % (path, val, cells[1][:40]))
+    if VERBOSE:
+        print("  §0.5 登记表核对：%d 条路径" % n)
+
+
 def main():
     txt, L = load()
     appx_i = next(i for i, ln in enumerate(L) if ln.startswith("## 附录E"))
@@ -233,6 +281,9 @@ def main():
 
     # ---- 2c) §0.4 阈值标记 ----
     check_thresholds(L, problems)
+
+    # ---- 2d) §0.5 参数登记表 ----
+    check_config_registry(L, problems)
 
     # ---- 3) 正文引用模块 ⊆ 附录E ----
     body_all = "\n".join(L[:appx_i])
