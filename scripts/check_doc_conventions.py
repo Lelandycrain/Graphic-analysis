@@ -304,6 +304,46 @@ def check_division(L, problems):
               % (real, len(files), len(set(re.findall(r"\]\(([^)#]+?)\)", sec)))))
 
 
+def check_doc_refs(problems):
+    """其他文档（README + docs/*.md，2.md 冻结豁免）里引用的代码路径必须存在。"""
+    import glob
+
+    pat_src = re.compile(r"`(src/[\w/]+\.py)`")
+    pat_scr = re.compile(r"`(scripts/[\w/]+\.py)`")
+    pat_root = re.compile(r"`((?:run_|download_|rebuild_|main)[\w]*\.py)`")
+    pat_cfg = re.compile(r"`(config/[\w./]+\.(?:yaml|yml))`")
+
+    # src 下所有模块的 basename，供裸 `xxx.py` 解析
+    src_files = [f.replace("\\", "/") for f in glob.glob("src/**/*.py", recursive=True)]
+    src_names = {os.path.basename(f) for f in src_files}
+
+    for f in sorted(glob.glob("docs/*.md") + ["README.md"]):
+        if f.endswith("2.md") or f.endswith("A股短线交易知识问答.md"):
+            continue
+        s = io.open(f, encoding="utf-8").read()
+        for i, ln in enumerate(s.split("\n"), 1):
+            # 豁免：明确写「已删除/已归档」且给出 git 取回命令的历史条目
+            if "git show" in ln or "已删" in ln:
+                continue
+            for path in pat_src.findall(ln) + pat_scr.findall(ln) + pat_root.findall(ln):
+                if not os.path.exists(path):
+                    problems.append("%s:%d 引用的代码不存在：%s" % (f.replace("\\", "/"), i, path))
+            for path in pat_cfg.findall(ln):
+                if not os.path.exists(path):
+                    problems.append("%s:%d 引用的配置不存在：%s" % (f.replace("\\", "/"), i, path))
+            # 裸 xxx.py（不带目录）：只要 src/ 或根目录有一个同名文件即视为有效
+            for name in re.findall(r"`([\w]+\.py)`", ln):
+                if os.path.exists(name) or name in src_names:
+                    continue
+                # 跳过明显是“示例/伪代码”的（如 test_ 或 变量名）
+                if name.startswith(("test_", "your_", "xxx")):
+                    continue
+                problems.append("%s:%d 引用的模块找不到：%s" % (f.replace("\\", "/"), i, name))
+
+    if VERBOSE:
+        print("  其他文档引用核对：src 模块 %d 个" % len(src_files))
+
+
 def main():
     txt, L = load()
     appx_i = next(i for i, ln in enumerate(L) if ln.startswith("## 附录E"))
@@ -348,6 +388,9 @@ def main():
 
     # ---- 2b) 其他文档的旧编号 ----
     check_other_docs(problems)
+
+    # ---- 2b2) 其他文档引用的代码路径 ----
+    check_doc_refs(problems)
 
     # ---- 2c) §0.4 阈值标记 ----
     check_thresholds(L, problems)
