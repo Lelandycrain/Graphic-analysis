@@ -241,20 +241,20 @@ pattern:
   confirm_window: 3           # 多日确认窗口（众数，否则 P0 混沌）
 
 # ------------------------------------------------------------
-# 板块阶段（S1~S5 判定阈值，见 docs 第 4 章 / strategy/sector_stage.py）
+# 板块阶段（PL0~PL5 判定阈值，见 docs 第 4 章 / strategy/sector_stage.py）
 # ------------------------------------------------------------
 sector_stage:
-  retreat_pct: -0.02          # S5 退潮：板块跌幅 < -2%
+  retreat_pct: -0.02          # PL5 退潮：板块跌幅 < -2%
   retreat_zt_max: 1           # 且涨停家数 <= 1
-  rotation_pct_abs: 0.01      # S4 轮动：|板块涨跌幅| < 1%
+  rotation_pct_abs: 0.01      # PL4 轮动：|板块涨跌幅| < 1%
   rotation_zt_max: 2
   rotation_board_max: 1
-  oscillation_leader_pct: 0.02  # S3：龙头涨幅 < 2% 或断板
+  oscillation_leader_pct: 0.02  # PL3：龙头涨幅 < 2% 或断板
   oscillation_zt_min: 3         # 且板块涨停 >= 3（仍有补涨）
-  rise_board_min: 3           # S2 主升：龙头连板 >= 3
+  rise_board_min: 3           # PL2 主升：龙头连板 >= 3
   rise_zt_min: 5              # 且涨停 >= 5
   rise_breadth_min: 0.60      # 且广度 > 0.6
-  start_zt_min: 1             # S1 启动：涨停 1~3 家
+  start_zt_min: 1             # PL1 启动：涨停 1~3 家
   start_zt_max: 3
   start_board_max: 2
   confirm_days: 3             # 连续 3 日同阶段 -> 确认

@@ -94,7 +94,7 @@ class DailySignalGenerator:
             else {}
         )
 
-        # 板块阶段（S1~S5）：涨停池必填；有候选池日线时用真实日收益算涨幅与广度
+        # 板块阶段（PL1~PL5）：涨停池必填；有候选池日线时用真实日收益算涨幅与广度
         sector_stage = sector_stage_table(zt, daily_map=daily_map, config=self.config)
 
         # M2 货币信用 / M1 全球流动性 / E 层事件：同一份日报里合成（取更严一侧）

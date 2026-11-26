@@ -200,9 +200,9 @@ def test_sector_stage_table():
     assert {"sector", "stage", "cap", "stage_name"} <= set(table.columns)
     energy = table[table["sector"] == "新能源"].iloc[0]
     assert energy["limit_up_count"] == 5 and energy["board_max"] == 4
-    assert energy["stage"] == "S2" and energy["cap"] == 0.70
+    assert energy["stage"] == "PL2" and energy["cap"] == 0.70
     coal = table[table["sector"] == "煤炭"].iloc[0]
-    assert coal["stage"] == "S1"
+    assert coal["stage"] == "PL1"
     assert sector_stage_table(pd.DataFrame()).empty
 
 
@@ -217,7 +217,7 @@ def test_report_renders_pattern_and_sectors():
                       "max_board": 4, "prev_zt_premium": 0.03},
         "market_pattern": {"pattern": "P1", "name": "放量上涨", "confirmed": True, "action": "进攻"},
         "sector_stage": pd.DataFrame([{
-            "sector": "新能源", "stage": "S2", "stage_name": "主线主升",
+            "sector": "新能源", "stage": "PL2", "stage_name": "主线主升",
             "limit_up_count": 5, "board_max": 4, "cap": 0.7,
         }]),
     }
