@@ -170,13 +170,19 @@ def cluster(g, col):
 BUCKETS = [(0, .5, "<50%"), (.5, .65, "50~65%"), (.65, .8, "65~80%"),
            (.8, .9, "80~90%"), (.9, 1.0, "90~100%"), (1.0, 99, "≥100%")]
 
+B10 = [(0, .5, "<50%"), (.5, .6, "50~60%"), (.6, .7, "60~70%"), (.7, .8, "70~80%"),
+       (.8, .9, "80~90%"), (.9, 1.0, "90~100%"), (1.0, 99, "≥100%")]
+B30 = [(0, 1.0, "<100%"), (1.0, 1.2, "100~120%"), (1.2, 1.4, "120~140%"),
+       (1.4, 1.6, "140~160%"), (1.6, 1.8, "160~180%"), (1.8, 2.0, "180~200%"),
+       (2.0, 99, "≥200%")]
 
-def table(col, tag, base):
+
+def table(col, tag, base, buckets=None):
     lines.append("\n" + "-" * 96)
     lines.append("### 按 %s 分档" % tag)
     lines.append("%-9s %6s %9s %9s %7s %9s %9s %9s"
                  % ("档位", "N", "T+1均值", "超额", "胜率", "cluster t", "T+3均值", "T+5均值"))
-    for lo, hi, name in BUCKETS:
+    for lo, hi, name in (buckets or BUCKETS):
         sub = ev[(ev[col] >= lo) & (ev[col] < hi)]
         if sub.empty:
             continue
@@ -191,9 +197,53 @@ def table(col, tag, base):
 base = stats(ev["r1"])
 lines.append("\n基准（全部强势样本）：N=%d｜T+1 均值 %+.2f%%｜胜率 %.1f%%"
              % (base["n"], base["mean"], 100 * base["wr"]))
-table("ratio", "红线占比 max(dev10/阈值10, dev30/阈值30)", base)
-table("r10", "10 日红线占比 dev10/阈值10", base)
-table("r30", "30 日红线占比 dev30/阈值30", base)
+# 绝对偏离值分档（用户口径）
+ev["d10"] = ev["dev10"] / 100.0
+ev["d30"] = ev["dev30"] / 100.0
+table("d10", "10 日偏离值（红线 100%）", base, B10)
+table("d30", "30 日偏离值（红线 200%）", base, B30)
+
+# 组合标记：A=10日≥80% / B=30日≥160%（只标注不剔除）
+lines.append("\n" + "-" * 96)
+lines.append("### 组合标记（只标注、不剔除）")
+lines.append("%-28s %6s %9s %9s %7s %9s %9s %9s"
+             % ("标记", "N", "T+1均值", "超额", "胜率", "cluster t", "T+3均值", "T+5均值"))
+ev["flag"] = "无"
+ev.loc[ev["d10"] >= 0.8, "flag"] = "10日≥80%"
+ev.loc[ev["d30"] >= 1.6, "flag"] = "30日≥160%"
+ev.loc[(ev["d10"] >= 0.8) & (ev["d30"] >= 1.6), "flag"] = "双达标"
+ev.loc[(ev["d10"] >= 1.0) | (ev["d30"] >= 2.0), "flag"] = "越线(严重异动)"
+for name in ("无", "10日≥80%", "30日≥160%", "双达标", "越线(严重异动)"):
+    sub = ev[ev["flag"] == name]
+    if sub.empty:
+        continue
+    st1, cl1 = stats(sub["r1"]), cluster(sub, "r1")
+    st3, st5 = stats(sub["r3"]), stats(sub["r5"])
+    lines.append("%-28s %6d %+8.2f%% %+8.2f%% %6.1f%% %9.2f %+8.2f%% %+8.2f%%"
+                 % (name, st1["n"], st1["mean"], st1["mean"] - base["mean"],
+                    100 * st1["wr"], cl1.get("t", float("nan")), st3["mean"], st5["mean"]))
+
+# 横截面检验：每日按 dev30 降序取前 10%/20%（冰山冷热式选法）
+lines.append("\n" + "-" * 96)
+lines.append("### 横截面检验：每日按 **dev30 降序** 取前 10% / 20%（冰山冷热式选法）")
+for q, lab in ((0.10, "前10%"), (0.20, "前20%")):
+    rows_q = []
+    for d, g in ev.groupby("date"):
+        if len(g) < 8:
+            continue
+        k = max(1, int(len(g) * q))
+        top = g.nlargest(k, "d30")
+        rows_q.append(top)
+    if not rows_q:
+        lines.append("  %s：样本不足" % lab)
+        continue
+    sub = pd.concat(rows_q, ignore_index=True)
+    st1, cl1 = stats(sub["r1"]), cluster(sub, "r1")
+    st3, st5 = stats(sub["r3"]), stats(sub["r5"])
+    lines.append("  %s：N=%-4d T+1=%+.2f%%（超额 %+.2f%%，胜率 %.1f%%，t=%.2f，%d 日）｜T+3=%+.2f%%｜T+5=%+.2f%%"
+                 % (lab, st1["n"], st1["mean"], st1["mean"] - base["mean"],
+                    100 * st1["wr"], cl1.get("t", float("nan")), cl1.get("days", 0),
+                    st3["mean"], st5["mean"]))
 
 for tag, s, e in (("2019-2023", "2019-01-01", "2023-12-31"),
                   ("2024-2026", "2024-01-01", "2026-11-30")):
