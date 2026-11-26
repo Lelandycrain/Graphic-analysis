@@ -99,6 +99,7 @@ def main() -> None:
     args = sys.argv[1:]
     dry = "--dry-run" in args
     skip_fin = "--skip-fin" in args
+    skip_prefetch = "--skip-prefetch" in args
     arg = next((a for a in args if a.isdigit() and len(a) == 8), None)
     date, why = pick_date(arg)
 
@@ -107,10 +108,13 @@ def main() -> None:
     log.write("\n" + "=" * 60 + "\n%s 复盘任务｜目标日 %s（%s）\n"
               % (dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), date, why))
 
-    steps = [(["py", "run_pool_history.py", "--days", "8"], "池历史（T/ΔT 不断档）")]
+    steps = [(["py", "run_pool_history.py", "--days", "8"], "① 池历史（T/ΔT 不断档）")]
+    if not skip_prefetch:
+        steps.append((["py", "run_review_prefetch.py", date],
+                      "② 补数据：个股日线（同花顺）+ 基准指数 + 全A名称"))
     if not skip_fin:
-        steps.append((["py", "run_fin_metrics.py", "--date", date], "C1~C4 + PE 快照"))
-    steps.append((["py", "run_review_ths.py", date], "主复盘"))
+        steps.append((["py", "run_fin_metrics.py", "--date", date], "③ C1~C4 + PE 快照"))
+    steps.append((["py", "run_review_ths.py", date, "--no-fetch"], "④ 主复盘（数据已备好）"))
 
     print("复盘日：%s（%s）" % (date, why))
     for cmd, name in steps:

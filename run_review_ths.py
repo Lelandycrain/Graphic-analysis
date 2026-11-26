@@ -430,9 +430,9 @@ except Exception:  # noqa: BLE001
 log("# %s（%s）复盘｜同花顺口径 + 26 因素项" % (D, WD))
 for _w in (globals().get("_WARN") or []):
     log("⚠️ %s" % _w)
-log("数据源：涨停池=同花顺 dataapi（含涨停理由）｜炸板/跌停=东财 push2ex（THS 无接口）｜"
-    "指数=新浪 hq（非东财）｜成交额=新浪（沪深口径）｜个股日线=同花顺前复权（缺则当日补抓）｜"
-    "行业/概念/地域=THS 本地缓存｜估值=腾讯｜财务=新浪")
+log("数据源优先级：**同花顺 > 东财 > 其他**（§0.5）；本报告实际使用 —— "
+    "涨停池=THS｜炸板/跌停=东财（THS 无该接口）｜指数=新浪 hq｜成交额=新浪（沪深口径）｜"
+    "个股日线=THS 前复权｜基准指数=腾讯｜行业/概念/地域=THS 缓存｜估值=腾讯｜财务=新浪")
 log()
 
 # ---------- TL;DR ----------
@@ -643,8 +643,8 @@ for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"]))[:10]:
     log("     %s %-6s %-8s（%s｜%d板｜近20日%d次涨停）｜dev10 %s / dev30 %s｜%s·%s｜封单 %.2f亿｜换手 %.1f%%｜首封 %s｜%s"
         % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"],
            r.get("lu20") if r.get("lu20") is not None else -1,
-           ("%+.1f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
-           ("%+.1f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
+           ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
+           ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
            r["h1"], r["h3"],
            r["order_amount"] / 1e8, r["turnover"], r["fbt"], r["reason"][:20]))
 log("  C1~C4（同花顺 F10 财务/大事 + 腾讯估值）：见下方「C1~C4 基本面」段")
@@ -697,8 +697,8 @@ if _rl:
         _mark = "⚠️越线" if _ra >= 1.0 else ("⚠️贴线" if _ra >= 0.8 else "")
         log("     %s %-6s dev10 %s / dev30 %s → 红线占比 %.0f%% %s"
             % (r["code"], r["name"],
-               ("%+.1f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
-               ("%+.1f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
+               ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
+               ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
                100 * _ra, _mark))
     log("     ℹ️ 只作候选线索：≥80% 打 ⚠️ 不给优先权；≥100% 按 12.3 ORANGE/RED 禁开仓（见 9.3 G8）")
 log()
@@ -937,11 +937,13 @@ try:
             log("       未启动：%s" % "、".join(res["idle"][:6]))
 except Exception as e:  # noqa: BLE001
     log("   chain_map 计算失败：%s" % type(e).__name__)
-# ③ 名称族（题材命名炒作：羊字辈 / 金字辈 / 尾字同名）
+# ③ 名称族（题材命名炒作）+ **基准率检验**（避免把常见字误判成字辈）
 try:
+    from src.factors.review_theme import name_families
+
     fams = name_families(rows, min_n=3)
     if fams:
-        log("   ③ 名称族（≥3 家的同字/自述字辈）：")
+        log("   ③ 名称族（涨停理由自述的「X字辈」+ 谐音族 + 白名单尾字，≥3 家）：")
         for lab, names in fams[:6]:
             log("      %s %d 家：%s" % (lab, len(names), "、".join(names[:8])))
     else:
@@ -949,19 +951,41 @@ try:
 except Exception as e:  # noqa: BLE001
     log("   ③ 名称族失败：%s" % type(e).__name__)
 
+# ③-b 基准率检验：某个字在涨停池里的占比 vs 它在全 A 名称里的占比
+#     只有 观测率≫基准率 且 z≥2.33 才能说「X字辈成立」（名字带"金"本来就有 2.9%）
+try:
+    from run_name_meme_check import all_a_names, scan
+
+    uni = all_a_names()
+    zt_pairs = [(r["code"], r["name"]) for r in rows]
+    zh = scan(uni, zt_pairs, top=5)
+    if uni and zt_pairs:
+        log("   ③-b 字辈基准率检验（全 A %d 只 / 涨停 %d 只；z≥2.33 即 1%% 显著）："
+            % (len(uni), len(zt_pairs)))
+        if zh:
+            for _z, _ch, _base, _hit, _p0, _p1, _exp in zh:
+                _flag = "✅成立" if _z >= 2.33 else ("○弱成立" if _z >= 1.64 else "")
+                log("       「%s」全A %.2f%% → 涨停 %.2f%%（%d只，期望 %.1f）｜z=%.2f %s"
+                    % (_ch, 100 * _p0, 100 * _p1, _hit, _exp, _z, _flag))
+        else:
+            log("       无（无任何字达到 涨停命中≥2 且基准≥30）")
+        log("       ⚠️ 单字扫描属多重比较：10 个候选出 1 个 z>2.33 属正常，需连续多日复现才算稳定字辈")
+except Exception as e:  # noqa: BLE001
+    log("   ③-b 基准率检验失败：%s" % type(e).__name__)
+
 # ④ 地域
 regc = Counter(r["region"] or "未知" for r in rows)
 log("   ④ 地域（涨停家数）：" + "、".join("%s %d" % (k, v) for k, v in regc.most_common(8)))
 log()
 
 log("## 逐股明细（涨停 %d 只 + 炸板 %d 只）" % (len(rows), len(zrows)))
-log("  [涨停] 代码 名称 形态 高度｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿｜换手%")
+log("  [涨停] 代码 名称 形态 几天几板 当前连板｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿｜换手%")
 for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"])):
-    log("   %s %-6s %-10s %d板｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f｜%.1f"
-        % (r["code"], r["name"], r["kind"], r["lbc"],
+    log("   %s %-6s %-10s %-8s %d板｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f｜%.1f"
+        % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"],
            r.get("lu20") if r.get("lu20") is not None else "-",
-           ("%+.1f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
-           ("%+.1f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
+           ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
+           ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
            r["h1"], r["h3"], r["region"] or "-",
            "/".join(r["conc"][:3]) or "-", r["order_amount"] / 1e8, r["turnover"]))
 log("  [炸板] 代码 名称｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿")
@@ -969,13 +993,15 @@ for z in sorted(zrows, key=lambda x: -x["fund"]):
     log("   %s %-6s｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f"
         % (z["code"], z["name"],
            z.get("lu20") if z.get("lu20") is not None else "-",
-           ("%+.1f%%" % z["dev10"]) if z.get("dev10") is not None else "N/A",
-           ("%+.1f%%" % z["dev30"]) if z.get("dev30") is not None else "N/A",
+           ("%+.2f%%" % z["dev10"]) if z.get("dev10") is not None else "N/A",
+           ("%+.2f%%" % z["dev30"]) if z.get("dev30") is not None else "N/A",
            z["h1"], z["h3"], z["region"] or "-",
            "/".join(z["conc"][:3]) or "-", z["fund"] / 1e8))
 log()
 log("### 数据完整性")
-log("  日线补抓：%s｜基准指数：%s" % (DEV_ENSURE.get("_", "-"),
+log("  日线补抓：%s｜基准指数：%s" % (
+    "本轮跳过（由 run_review_prefetch.py 预取完成）" if "--no-fetch" in sys.argv
+    else DEV_ENSURE.get("_", "-"),
                                 "、".join("%s(%d)" % (k, len(v)) for k, v in DEV_STAT.items()) or "N/A"))
 log("  跌停口径：东财 %d 家｜THS 池 %s（THS 该接口的 limit_down_count 时有时无 → 以标注为准，不强行合并）"
     % (dt_n, ("%d 家" % THS_DT) if THS_DT is not None else "未返回"))
