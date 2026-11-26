@@ -1,0 +1,158 @@
+# -*- coding: utf-8 -*-
+"""校验《A股短线交易知识问答》是否符合第 0 章约定（§0.2 分层 / §0.3 命名 / §0.4 标记 / 结构）。
+
+用法：
+    py scripts/check_doc_conventions.py            # 全量校验，问题即非零退出
+    py scripts/check_doc_conventions.py --verbose  # 打印每章统计
+
+校验项：
+    1) §0.2 章节分层：从「章节分层声明」表解析每章应含的层
+       · 标「仅认知」的章 → 正文必须有「ⓘ 仅认知，不进模型」
+       · 声明含 规则/因子 的章 → 至少 1 处因子层证据（```代码块 / 阈值表 / config / src/…py）
+       · 表里给出的「因子层落点」模块 → 必须出现在该章正文 **且** 出现在附录E
+    2) 正文引用的 `src/….py` 必须能在附录E 查到
+    3) 附录D 修订记录：版本严格升序、无重复
+    4) 全文档：代码围栏成对、表格列数与表头一致、附录 A→F 单调
+"""
+from __future__ import annotations
+
+import io
+import re
+import sys
+
+DOC = "docs/A股短线交易知识问答.md"
+VERBOSE = "--verbose" in sys.argv
+try:                                   # Windows 控制台默认 GBK，统一转 UTF-8 输出
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
+
+problems: list[str] = []
+
+
+def load():
+    txt = io.open(DOC, encoding="utf-8").read()
+    return txt, txt.split("\n")
+
+
+def chapter_spans(L):
+    """返回 [(章号, 标题行号(1-based), 结束行号)]，只取 '## N.' 形式。"""
+    heads = [(i, ln) for i, ln in enumerate(L) if re.match(r"^## \d+\. ", ln)]
+    out = []
+    for k, (i, ln) in enumerate(heads):
+        num = re.match(r"^## (\d+)\.", ln).group(1)
+        end = heads[k + 1][0] if k + 1 < len(heads) else len(L)
+        # 若后面是附录，则截到附录前
+        for j in range(i + 1, end):
+            if L[j].startswith("## 附录"):
+                end = j
+                break
+        out.append((num, i, end))
+    return out
+
+
+def parse_declaration(L):
+    """解析 §0.2 的「章节分层声明」表 → {章号: (层文本, 落点文本)}。"""
+    start = next(i for i, ln in enumerate(L) if "章节分层声明" in ln)
+    decl = {}
+    for ln in L[start:start + 40]:
+        m = re.match(r"^\|\s*(\d+)\s*\|([^|]*)\|([^|]*)\|", ln)
+        if m:
+            decl[m.group(1)] = (m.group(2).strip(), m.group(3).strip())
+    return decl
+
+
+def factor_evidence(body):
+    fences = sum(1 for x in body if x.strip().startswith("```"))
+    thresh = sum(1 for x in body if x.strip().startswith("|")
+                 and any(w in x for w in ("阈值", "≥", "≤", ">", "<"))
+                 and not re.match(r"^\|[\s:\-|]+\|$", x.strip()))
+    refs = sum(1 for x in body if "config" in x or re.search(r"src/[\w/]+\.py", x))
+    return fences, thresh, refs
+
+
+def main():
+    txt, L = load()
+    appx_i = next(i for i, ln in enumerate(L) if ln.startswith("## 附录E"))
+    appx = "\n".join(L[appx_i:])
+
+    # ---- 1) 章节分层 ----
+    decl = parse_declaration(L)
+    if not decl:
+        problems.append("§0.2 未找到「章节分层声明」表")
+    spans = {num: (s, e) for num, s, e in chapter_spans(L)}
+    for num, (layers, anchor) in decl.items():
+        if num == "0" or num not in spans:
+            continue
+        s, e = spans[num]
+        lines_ = L[s:e]
+        body = "\n".join(lines_)
+        cog_only = "仅认知" in layers
+        has_rule = ("规则" in layers) or ("因子" in layers)
+        f, th, rf = factor_evidence(lines_)          # 传「行列表」，不是字符串
+        total = f + th + rf
+        if cog_only and "仅认知，不进模型" not in body:
+            problems.append("第 %s 章声明「仅认知」但正文缺少「ⓘ 仅认知，不进模型」标注" % num)
+        if cog_only and total >= 3:
+            problems.append("第 %s 章声明「仅认知」但正文有 %d 处因子层证据（应移除或改用词声明）"
+                            % (num, total))
+        if has_rule and total == 0:
+            problems.append("第 %s 章声明含规则/因子，但正文无任何因子层证据（代码块/阈值表/config/src 引用）"
+                            % num)
+        for mod in re.findall(r"src/[\w/]+\.py", anchor):
+            if mod.split("/")[-1] not in body:
+                problems.append("第 %s 章声明落点 %s，但正文未出现该模块名" % (num, mod))
+            if mod.split("/")[-1] not in appx:
+                problems.append("第 %s 章落点 %s 未在附录E 登记" % (num, mod))
+        if VERBOSE:
+            print("  第 %-2s 章 层=%-14s 代码块=%d 阈值行=%d 引用=%d" % (num, layers[:14], f, th, rf))
+
+    # ---- 2) 正文引用模块 ⊆ 附录E ----
+    body_all = "\n".join(L[:appx_i])
+    refs = sorted(set(re.findall(r"src/[\w/]+\.py", body_all)))
+    for mod in refs:
+        if mod.split("/")[-1] not in appx:
+            problems.append("正文引用 %s，但附录E 未登记" % mod)
+
+    # ---- 3) 修订记录 ----
+    vs = [tuple(int(x) for x in m.group(1).lstrip("v").split("."))
+          for m in re.finditer(r"^\|\s*\*\*(v[\d.]+)\*\*", txt, re.M)]
+    if vs != sorted(vs):
+        problems.append("附录D 修订记录版本非升序")
+    if len(vs) != len(set(vs)):
+        problems.append("附录D 修订记录存在重复版本号")
+
+    # ---- 4) 结构 ----
+    if txt.count("```") % 2:
+        problems.append("代码围栏数量为奇数（%d）" % txt.count("```"))
+    hdr, bad = None, []
+    for i, ln in enumerate(L, 1):
+        if ln.startswith("|"):
+            n = len(re.findall(r"(?<!\\)\|", ln))
+            if re.match(r"^\|[\s:\-|]+\|$", ln):
+                continue
+            if hdr is None:
+                hdr = n
+            elif n != hdr:
+                bad.append(i)
+        else:
+            hdr = None
+    if bad:
+        problems.append("表格列数错位 %d 处（首处行 %s）" % (len(bad), bad[:3]))
+    apps = [ln.split()[1] for ln in L if re.match(r"^## 附录[A-F]", ln)]
+    if apps != sorted(apps):
+        problems.append("附录顺序非 A→F：%s" % apps)
+
+    # ---- 输出 ----
+    print("引用模块：%d 个（正文）" % len(refs))
+    print("修订记录：%d 条，末条 v%s" % (len(vs), ".".join(map(str, vs[-1])) if vs else "-"))
+    if problems:
+        print("\n发现 %d 个问题：" % len(problems))
+        for p in problems:
+            print("  ✗", p)
+        sys.exit(1)
+    print("\n✓ 第 0 章约定全部通过")
+
+
+if __name__ == "__main__":
+    main()
