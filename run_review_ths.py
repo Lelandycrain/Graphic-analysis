@@ -44,15 +44,15 @@ PREV = (pd.Timestamp(D) - pd.tseries.offsets.BDay(1)).strftime("%Y%m%d")
 OUT = "output/review_%s_ths.txt" % D
 os.makedirs("output", exist_ok=True)
 O = io.open(OUT, "w", encoding="utf-8")
-
+_WARN0 = []                      # 取数告警（写正文开头）
 
 def log(s=""):
     O.write(str(s) + "\n")
     O.flush()
 
-
 def ths_pool(date):
-    out, total = [], 0
+    """返回 (明细, 家数, payload)。payload 里有 limit_down_count 等聚合字段。"""
+    out, total, payload = [], 0, {}
     for page in (1, 2, 3):
         u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=%d&limit=100"
              "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
@@ -60,17 +60,20 @@ def ths_pool(date):
         try:
             js = requests.get(u, headers=UA_THS, timeout=12).json() or {}
         except Exception as e:  # noqa: BLE001
-            log("[warn] THS 涨停池失败 %s" % type(e).__name__)
+            _WARN0.append("THS 涨停池失败 %s" % type(e).__name__)
             break
         d = js.get("data") or {}
+        if d:
+            for _k, _v in d.items():          # 合并：后面的页可能把 limit_down_count 覆盖成 null
+                if _v not in (None, "", [], {}) or _k not in payload:
+                    payload[_k] = _v
         pg = d.get("page") or {}
         total = int(pg.get("total") or total)
         info = d.get("info") or []
         out += info
         if not info or len(out) >= total:
             break
-    return out, total
-
+    return out, total, payload
 
 def em_pool(kind, date, size=400):
     try:
@@ -83,13 +86,39 @@ def em_pool(kind, date, size=400):
     except Exception:  # noqa: BLE001
         return [], 0
 
+def ths_dt_count(date):
+    """THS 涨停池接口的聚合字段（limit_down_count）只在**小 limit** 时返回，单独取一次。"""
+    u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=1&limit=5"
+         "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
+         % (FIELDS, date))
+    try:
+        d = (requests.get(u, headers=UA_THS, timeout=10).json() or {}).get("data") or {}
+        v = d.get("limit_down_count")
+        return int(v) if v is not None else None
+    except Exception:  # noqa: BLE001
+        return None
 
-zt, zt_n = ths_pool(D)
+zt, zt_n, ZT_PAYLOAD = ths_pool(D)
 zb, zb_n = em_pool("ZB", D)
 dt, dt_n = em_pool("DT", D)
-pzt, _ = ths_pool(PREV)
+pzt, _, _ = ths_pool(PREV)
 pzt_codes = {str(x.get("code")).zfill(6) for x in pzt}
 today_codes = {str(x.get("code")).zfill(6) for x in zt}
+
+# 跌停：THS 池自带 limit_down_count（与东财口径并列，不强行统一）
+try:
+    THS_DT = ths_dt_count(D)
+except Exception:  # noqa: BLE001
+    THS_DT = None
+# 最高板：池历史里的 max_board（按 high_days 值）与「当前连板」是两个口径，并列展示
+POOL_MAX = None
+try:
+    for _it in json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8")):
+        if _it.get("date") == D:
+            POOL_MAX = int(_it.get("max_board") or 0) or None
+            break
+except Exception:  # noqa: BLE001
+    pass
 
 # ---- THS 本地：行业 / 概念 / 地域 ----
 SC = json.load(open("data/cache/ths_stock_concepts.json", encoding="utf-8"))["data"]
@@ -106,28 +135,23 @@ for c, it in SC.items():
     if isinstance(it, dict) and it.get("h3"):
         IND3.setdefault(it["h3"], set()).add(c)
 
-
 def ths_ind(code):
     it = SC.get(code) or {}
     if not isinstance(it, dict):
         return ("", "", "")
     return (it.get("h1") or "", it.get("h2") or "", it.get("h3") or "")
 
-
 def ths_reg(code):
     it = SC.get(code) or {}
     return (it.get("r") or "").strip() if isinstance(it, dict) else ""
-
 
 def ths_conc(code, k=3):
     it = SC.get(code) or {}
     names = (it.get("c") or []) if isinstance(it, dict) else []
     return names
 
-
 # ---- 指数（新浪，非东财；腾讯兜底） ----
 IDX = {}
-
 
 def _sina_idx():
     u = "https://hq.sinajs.cn/list=s_sh000001,s_sz399001,s_sz399006"
@@ -146,12 +170,10 @@ def _sina_idx():
         if nm:
             IDX[nm] = (float(parts[1]), float(parts[3]))
 
-
 try:
     _sina_idx()
 except Exception as e:  # noqa: BLE001
     log("[warn] 新浪指数 %s" % type(e).__name__)
-
 
 def board_of(hd):
     """'4天3板' → 3；'首板' → 1"""
@@ -160,7 +182,6 @@ def board_of(hd):
     except Exception:  # noqa: BLE001
         return 1
 
-
 def fbt_of(x):
     t = x.get("first_limit_up_time")
     try:
@@ -168,7 +189,6 @@ def fbt_of(x):
         return ts.strftime("%H:%M")
     except Exception:  # noqa: BLE001
         return "-"
-
 
 rows = []
 for x in zt:
@@ -199,21 +219,17 @@ except Exception:  # noqa: BLE001
     pass
 DATES = sorted(HIST)
 
-
 def _prev_dates(d, n=12):
     i = DATES.index(d) if d in DATES else len(DATES)
     return DATES[max(0, i - n):i][::-1]        # 由近及远
 
-
 PD = _prev_dates(D)
-
 
 def _in_pool(d, key, code):
     for x in ((HIST.get(d) or {}).get(key) or []):
         if str(x.get("c") or x.get("code") or "").zfill(6) == code:
             return True
     return False
-
 
 for r in rows:
     c = r["code"]
@@ -243,13 +259,11 @@ from src.data.sina_quotes import daily_bars, position_60  # noqa: E402
 
 POS = {}
 
-
 def _pos_one(c):
     try:
         return c, position_60(daily_bars(c, 70))
     except Exception:  # noqa: BLE001
         return c, None
-
 
 with ThreadPoolExecutor(max_workers=6) as ex:
     for c, p in ex.map(_pos_one, [r["code"] for r in rows]):
@@ -285,7 +299,6 @@ MAIN = [h for h in heat if h["n"] >= 8 and h["ratio"] >= 0.03][:3]
 SUB = [h for h in heat if h["n"] >= 3 and h not in MAIN][:5]
 reason_of = {r["code"]: r["reason"] for r in rows}
 
-
 def _catalysts(codes, top=6):
     kw = Counter()
     for c in codes:
@@ -294,7 +307,6 @@ def _catalysts(codes, top=6):
             if p:
                 kw[p] += 1
     return kw.most_common(top)
-
 
 # ================= 报告 =================
 WD = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[pd.Timestamp(D).weekday()]
@@ -371,9 +383,56 @@ for _r in rows:
         fbt_bins["竞价" if _hhmm <= 925 else "9:30-10:00" if _hhmm < 1000 else
                  "10:00-11:30" if _hhmm < 1130 else "13:00-14:00" if _hhmm < 1400 else "14:00 后"] += 1
 
+# ---------- 补日线（同花顺优先）→ dev10/dev30 与近 20 日涨停次数 ----------
+DEV_ENSURE = {"_": "skipped"}
+DEV_STAT = {}
+try:
+    from src.data.review_bars import (ensure_bars, dev_pack, limit_up_count,
+                                      load_bars, load_index_map, trading_calendar)
+    from src.utils import get_limit_pct
+
+    _codes = [r["code"] for r in rows] + [z["code"] for z in zrows]
+    if "--no-fetch" not in sys.argv:
+        DEV_ENSURE = ensure_bars(_codes, D)                 # 只补「今日涨停+炸板」这些票
+    _im = load_index_map(["000002", "399107", "399102", "000688", "899050"], 70)
+    _end = "%s-%s-%s" % (D[:4], D[4:6], D[6:8])
+    _cal = trading_calendar(_im, _end)
+    for _r in rows + zrows:
+        _r.update(dev_pack(_r["code"], _im, _end, _cal))
+        try:
+            _lim = float(get_limit_pct(_r["code"])) * 100.0
+        except Exception:  # noqa: BLE001
+            _lim = 10.0
+        _r["lu20"] = limit_up_count(load_bars(_r["code"]), _end, 20, _lim)
+    DEV_STAT = _im
+except Exception as _e:  # noqa: BLE001
+    _WARN = ["补日线/偏离值失败 %s" % type(_e).__name__]
+
+# ---------- 全市场成交额（新浪简版行情：字段6=成交额万元；沪深口径，不含北交所） ----------
+AMT = {}
+try:
+    _q = requests.get("https://hq.sinajs.cn/list=s_sh000001,s_sz399001",
+                      headers={"User-Agent": "Mozilla/5.0",
+                               "Referer": "https://finance.sina.com.cn/"}, timeout=8)
+    _q.encoding = "gbk"
+    _tot = 0.0
+    for _ln in _q.text.splitlines():
+        if "=" not in _ln:
+            continue
+        _p = _ln.split("=", 1)[1].strip().strip('";').split(",")
+        if len(_p) >= 6:
+            _tot += float(_p[5]) / 1e4          # 万元 → 亿元
+    if _tot > 0:
+        AMT["hs"] = _tot
+except Exception:  # noqa: BLE001
+    pass
+
 log("# %s（%s）复盘｜同花顺口径 + 26 因素项" % (D, WD))
+for _w in (globals().get("_WARN") or []):
+    log("⚠️ %s" % _w)
 log("数据源：涨停池=同花顺 dataapi（含涨停理由）｜炸板/跌停=东财 push2ex（THS 无接口）｜"
-    "指数=新浪 hq（非东财）｜行业/概念/地域=THS 本地缓存｜估值=腾讯｜财务=新浪")
+    "指数=新浪 hq（非东财）｜成交额=新浪（沪深口径）｜个股日线=同花顺前复权（缺则当日补抓）｜"
+    "行业/概念/地域=THS 本地缓存｜估值=腾讯｜财务=新浪")
 log()
 
 # ---------- TL;DR ----------
@@ -381,11 +440,25 @@ log("## ★ 关键信息（先看这一段）")
 try:
     idx_txt = " ｜ ".join("%s %+.2f%%" % (k, v[1]) for k, v in IDX.items())
     log("  **指数**：%s" % (idx_txt or "N/A"))
+    if AMT.get("hs"):
+        log("  **成交额**：沪深两市 **%.0f 亿**（新浪口径，未含北交所）" % AMT["hs"])
     zb_r = (zb_n / (zt_n + zb_n) * 100) if (zt_n + zb_n) else 0
-    log("  **情绪**：涨停 **%d**｜炸板 %d（率 %.0f%%）｜**跌停 %d**｜最高 %d 板｜连板 %d｜晋级率 %.0f%%"
-        % (zt_n, zb_n, zb_r, dt_n, max((r["lbc"] for r in rows), default=0),
+    log("  **情绪**：涨停 **%d**｜炸板 %d（率 %.0f%%）｜**跌停 %d**%s｜最高 %d 板%s｜连板 %d｜晋级率 %.0f%%"
+        % (zt_n, zb_n, zb_r, dt_n,
+           ("（THS 口径 %d）" % THS_DT) if THS_DT is not None and THS_DT != dt_n else "",
+           max((r["lbc"] for r in rows), default=0),
+           ("（池口径 %d）" % POOL_MAX) if POOL_MAX and POOL_MAX != max((r["lbc"] for r in rows), default=0) else "",
            sum(1 for r in rows if r["lbc"] >= 2),
            100 * len(pzt_codes & today_codes) / len(pzt_codes) if pzt_codes else 0))
+    _dv = [r for r in rows if r.get("dev10") is not None]
+    if _dv:
+        log("  **偏离值**（dev10 口径，%d/%d 只有日线）：≥80%% **%d 家**｜≥100%% **%d 家**｜"
+            "dev30 ≥160%% **%d 家**｜dev30 ≥200%% **%d 家**"
+            % (len(_dv), len(rows),
+               sum(1 for r in _dv if r["dev10"] >= 80),
+               sum(1 for r in _dv if r["dev10"] >= 100),
+               sum(1 for r in _dv if (r.get("dev30") or 0) >= 160),
+               sum(1 for r in _dv if (r.get("dev30") or 0) >= 200)))
     if _T and not _T.get("error"):
         from src.factors.sentiment import classify_cycle_temperature as _cls
         _stage = _cls({"temperature": _T.get("temperature"),
@@ -541,10 +614,39 @@ log("     形态：%s" % " ｜ ".join("%s %d" % (k, v) for k, v in
                               Counter(r["kind"] for r in rows).most_common()))
 log("     连板高度分布：%s" % " ｜ ".join("%d板 %d" % (k, v) for k, v in
                                 sorted(Counter(r["lbc"] for r in rows).items(), reverse=True)))
+_dv = [r for r in rows if r.get("dev10") is not None]
+if _dv:
+    def _band(v, edges):
+        for lo, hi, lab in edges:
+            if v is None:
+                return "N/A"
+            if lo <= v < hi:
+                return lab
+        return "-"
+    d10 = Counter(_band(r["dev10"], [(-1e9, 0, "<0%"), (0, 50, "0~50%"), (50, 80, "50~80%"),
+                                     (80, 100, "80~100%"), (100, 1e9, "≥100%")]) for r in _dv)
+    d30 = Counter(_band(r.get("dev30"), [(-1e9, 0, "<0%"), (0, 100, "0~100%"), (100, 160, "100~160%"),
+                                         (160, 200, "160~200%"), (200, 1e9, "≥200%")]) for r in _dv)
+    log("     dev10 分布（红线 100%%）：%s" % " ｜ ".join("%s %d" % (k, v) for k, v in
+                                                   sorted(d10.items(), key=lambda kv: kv[0])))
+    log("     dev30 分布（红线 200%%）：%s" % " ｜ ".join("%s %d" % (k, v) for k, v in
+                                                   sorted(d30.items(), key=lambda kv: kv[0])))
+_lu = [r for r in rows if r.get("lu20") is not None]
+if _lu:
+    log("     近 20 日涨停次数：%s ｜ **多涨停型（≥3 次且非连板）%d 家**"
+        % (" ｜ ".join("%s %d" % (k, v) for k, v in Counter(
+            "0 次" if r["lu20"] == 0 else "1~2 次" if r["lu20"] < 3 else "3~4 次" if r["lu20"] < 5 else "≥5 次"
+            for r in _lu).most_common()),
+           sum(1 for r in _lu if r["lu20"] >= 3 and r["lbc"] < 2)))
+log("     ⚠️ 连板高度已不是强势股主流判据：红线试探/断板反包型（多涨停但非连续）才是；见 12.3.3 与 C6 专项 §新范式")
 for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"]))[:10]:
-    log("     %s %-6s %-8s（%s｜%d板）｜%s·%s｜封单 %.2f亿｜换手 %.1f%%｜首封 %s｜%s"
-        % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"], r["h1"], r["h3"],
-           r["order_amount"] / 1e8, r["turnover"], r["fbt"], r["reason"][:24]))
+    log("     %s %-6s %-8s（%s｜%d板｜近20日%d次涨停）｜dev10 %s / dev30 %s｜%s·%s｜封单 %.2f亿｜换手 %.1f%%｜首封 %s｜%s"
+        % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"],
+           r.get("lu20") if r.get("lu20") is not None else -1,
+           ("%+.1f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
+           ("%+.1f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
+           r["h1"], r["h3"],
+           r["order_amount"] / 1e8, r["turnover"], r["fbt"], r["reason"][:20]))
 log("  C1~C4（同花顺 F10 财务/大事 + 腾讯估值）：见下方「C1~C4 基本面」段")
 log()
 
@@ -581,6 +683,24 @@ else:
     log("  X4 仓位：阶段 N/A → 仅给硬约束：单票 ≤30%、单笔风险 ≤1%")
 log("  X5 数据质量：涨停=THS(%d)｜炸板/跌停=东财(%d/%d)｜行业/概念/地域=THS 缓存(5657 只)"
     % (zt_n, zb_n, dt_n))
+# X7 红线接近度：强势股「秀肌肉」会贴线试探，这里按 max(dev10/100%, dev30/200%) 排序
+_rl = []
+for r in rows:
+    if r.get("dev10") is None:
+        continue
+    _ratio = max(r["dev10"] / 100.0, (r.get("dev30") or 0) / 200.0)
+    _rl.append((_ratio, r))
+if _rl:
+    _rl.sort(key=lambda x: -x[0])
+    log("  X7 红线接近度 TOP6（= max(dev10/100%, dev30/200%)；贴线=秀肌肉，越线=风险）：")
+    for _ra, r in _rl[:6]:
+        _mark = "⚠️越线" if _ra >= 1.0 else ("⚠️贴线" if _ra >= 0.8 else "")
+        log("     %s %-6s dev10 %s / dev30 %s → 红线占比 %.0f%% %s"
+            % (r["code"], r["name"],
+               ("%+.1f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
+               ("%+.1f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
+               100 * _ra, _mark))
+    log("     ℹ️ 只作候选线索：≥80% 打 ⚠️ 不给优先权；≥100% 按 12.3 ORANGE/RED 禁开仓（见 9.3 G8）")
 log()
 
 # ---------- 资金面 / 情绪面 / 新闻面 ----------
@@ -752,7 +872,6 @@ _META = {c: (SC.get(c) if isinstance(SC.get(c), dict) else {}) for c in today_co
 _NAMES = {r["code"]: r["name"] for r in rows}
 _REASONS = {r["code"]: r["reason"] for r in rows}
 
-
 def _emit(prefix, i, h, n_cat=6):
     bd = chain_breakdown(h["codes"], _META, _NAMES, _REASONS, theme=h["name"])
     log("   %s%d【%s】涨停 %d／成分 %d = %.1f%%"
@@ -763,7 +882,6 @@ def _emit(prefix, i, h, n_cat=6):
         log("          %s %d 家：%s" % (pos, v["n"], "；".join(v["stocks"])))
     log("        催化：%s" % "、".join("%s×%d" % (k, v) for k, v in _catalysts(h["codes"], n_cat)))
 
-
 for i, h in enumerate(MAIN, 1):
     _emit("主线", i, h)
 if not MAIN:
@@ -772,16 +890,25 @@ for i, h in enumerate(SUB, 1):
     _emit("支线", i, h, 3)
 log()
 
-log("## 产业链梳理（数据驱动：概念 → 行业环节；chain_map 自上而下）")
-# ① 概念 × THS 三级行业：看每个热概念的涨停股落在哪些环节
-for n, hit, tot in ch[:5]:
-    members = today_codes & CONC.get(n, set())
-    sub = Counter("%s·%s" % ((ths_ind(c)[1] or "?"), (ths_ind(c)[2] or "?")) for c in members)
-    if not members:
-        continue
-    log("   [%s] 涨停 %d 只，环节分布：%s" % (
-        n, len(members), "；".join("%s %d" % (k, v) for k, v in sub.most_common(4))))
-# ② chain_map 产业链上下位
+log("## 产业链梳理（① 数据驱动落点 → ② 已知上下游 → ③ 名称族 → ④ 地域）")
+# ① 数据驱动：**不限 chain_map**，把当日涨停里所有「概念≥5 家」的方向都落到 THS 三级行业
+try:
+    from src.factors.review_theme import concept_landing, format_landing, name_families
+
+    _conc_map = {}
+    for r in rows:
+        _conc_map[r["code"]] = ths_conc(r["code"])
+    landing = concept_landing(rows, _conc_map, min_n=5, top=3)
+    _chain_names = {"机器人", "AI算力"}
+    log("   ① 数据驱动落点（涨停 ≥5 家的概念，按家数排序；chain_map 之外的也列出）：")
+    for _d in landing[:8]:
+        for _ln in format_landing(_d, indent="      "):
+            log(_ln)
+except Exception as e:  # noqa: BLE001
+    log("   ① 数据驱动落点失败：%s" % type(e).__name__)
+
+# ② chain_map 产业链上下位（只对已配置的链给结构，不代表其他方向没主线）
+log("   ② 已知上下游结构（chain_map 已配置的链；未配置的方向见 ①）：")
 try:
     from src.factors.chain_heat import chain_strength, load_cached_members
 
@@ -810,24 +937,50 @@ try:
             log("       未启动：%s" % "、".join(res["idle"][:6]))
 except Exception as e:  # noqa: BLE001
     log("   chain_map 计算失败：%s" % type(e).__name__)
-# ③ 地域
+# ③ 名称族（题材命名炒作：羊字辈 / 金字辈 / 尾字同名）
+try:
+    fams = name_families(rows, min_n=3)
+    if fams:
+        log("   ③ 名称族（≥3 家的同字/自述字辈）：")
+        for lab, names in fams[:6]:
+            log("      %s %d 家：%s" % (lab, len(names), "、".join(names[:8])))
+    else:
+        log("   ③ 名称族：无（无 ≥3 家的同字/字辈）")
+except Exception as e:  # noqa: BLE001
+    log("   ③ 名称族失败：%s" % type(e).__name__)
+
+# ④ 地域
 regc = Counter(r["region"] or "未知" for r in rows)
-log("   地域（涨停家数）：" + "、".join("%s %d" % (k, v) for k, v in regc.most_common(8)))
+log("   ④ 地域（涨停家数）：" + "、".join("%s %d" % (k, v) for k, v in regc.most_common(8)))
 log()
 
 log("## 逐股明细（涨停 %d 只 + 炸板 %d 只）" % (len(rows), len(zrows)))
-log("  [涨停] 代码 名称 形态 高度｜THS三级行业｜地域｜概念(前3)｜封单亿｜换手%")
+log("  [涨停] 代码 名称 形态 高度｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿｜换手%")
 for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"])):
-    log("   %s %-6s %-10s %d板｜%s·%s｜%s｜%s｜%.2f｜%.1f"
-        % (r["code"], r["name"], r["kind"], r["lbc"], r["h1"], r["h3"], r["region"] or "-",
+    log("   %s %-6s %-10s %d板｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f｜%.1f"
+        % (r["code"], r["name"], r["kind"], r["lbc"],
+           r.get("lu20") if r.get("lu20") is not None else "-",
+           ("%+.1f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
+           ("%+.1f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
+           r["h1"], r["h3"], r["region"] or "-",
            "/".join(r["conc"][:3]) or "-", r["order_amount"] / 1e8, r["turnover"]))
-log("  [炸板] 代码 名称｜THS三级行业｜地域｜概念(前3)｜封单亿")
+log("  [炸板] 代码 名称｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿")
 for z in sorted(zrows, key=lambda x: -x["fund"]):
-    log("   %s %-6s｜%s·%s｜%s｜%s｜%.2f"
-        % (z["code"], z["name"], z["h1"], z["h3"], z["region"] or "-",
+    log("   %s %-6s｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f"
+        % (z["code"], z["name"],
+           z.get("lu20") if z.get("lu20") is not None else "-",
+           ("%+.1f%%" % z["dev10"]) if z.get("dev10") is not None else "N/A",
+           ("%+.1f%%" % z["dev30"]) if z.get("dev30") is not None else "N/A",
+           z["h1"], z["h3"], z["region"] or "-",
            "/".join(z["conc"][:3]) or "-", z["fund"] / 1e8))
+log()
+log("### 数据完整性")
+log("  日线补抓：%s｜基准指数：%s" % (DEV_ENSURE.get("_", "-"),
+                                "、".join("%s(%d)" % (k, len(v)) for k, v in DEV_STAT.items()) or "N/A"))
+log("  跌停口径：东财 %d 家｜THS 池 %s（THS 该接口的 limit_down_count 时有时无 → 以标注为准，不强行合并）"
+    % (dt_n, ("%d 家" % THS_DT) if THS_DT is not None else "未返回"))
+
+log("  最高板口径：当前连板 %d 板｜池历史 max_board（按 high_days）%s 板"
+    % (max((r["lbc"] for r in rows), default=0), POOL_MAX if POOL_MAX else "N/A"))
 O.close()
 print("done ->", OUT)
-log()
-
-

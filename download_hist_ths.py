@@ -35,12 +35,8 @@ UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.3
 SESSION = requests.Session()
 SESSION.headers.update(UA)
 
-N = int(sys.argv[1]) if len(sys.argv) > 1 else 0
-OFF = int(sys.argv[2]) if len(sys.argv) > 2 else 0
-SPAN = int(sys.argv[3]) if len(sys.argv) > 3 else 10 ** 9
-WORKERS = int(sys.argv[4]) if len(sys.argv) > 4 else 3
-FROM_YEAR = int(sys.argv[5]) if len(sys.argv) > 5 else 2024
-TO_YEAR = int(sys.argv[6]) if len(sys.argv) > 6 else 2026
+CFG = {"n": 0, "off": 0, "span": 10 ** 9, "workers": 3,
+       "y0": 2024, "y1": 2026, "codes": [], "force": False}
 
 
 def log(m):
@@ -85,6 +81,11 @@ def _get(url, retry=2):
 
 
 def fetch_year(code, year):
+    """THS 原始字段：date,open,high,low,close,volume,amount,**换手率%**,...,主力净额,主力净量。
+
+    ⚠️ 第 8 个字段（f[7]）是**换手率**，不是涨跌幅；涨跌幅在 `fetch()` 里用
+    前复权收盘价环比现算（跨年也能接上），避免把换手率当涨跌幅用。
+    """
     u = "https://d.10jqka.com.cn/v6/line/%s_%s/01/%d.js" % (ths_symbol(code), code, year)
     r = _get(u)
     r.encoding = "gbk"
@@ -102,16 +103,16 @@ def fetch_year(code, year):
             rows.append({"date": pd.Timestamp(f[0]),
                          "open": float(f[1]), "high": float(f[2]), "low": float(f[3]),
                          "close": float(f[4]), "volume": float(f[5]), "amount": float(f[6]),
-                         "pct_chg": float(f[7]) if len(f) > 7 and f[7] not in ("", "-") else None})
+                         "turnover": float(f[7]) if len(f) > 7 and f[7] not in ("", "-") else None})
         except Exception:  # noqa: BLE001
             continue
     return rows
 
 
-def fetch(code):
+def fetch(code, y0=None, y1=None):
     """分年抓取（all.js 只给年份索引，数据在 /{year}.js）。"""
     rows = []
-    for y in range(FROM_YEAR, TO_YEAR + 1):
+    for y in range(int(y0 or CFG["y0"]), int(y1 or CFG["y1"]) + 1):
         try:
             rows += fetch_year(code, y)
         except Exception:  # noqa: BLE001
@@ -119,31 +120,72 @@ def fetch(code):
     if not rows:
         raise ValueError("data 为空")
     df = pd.DataFrame(rows).drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
-    df["turnover"] = None
+    # 涨跌幅用前复权收盘价现算（THS 原始文本里没有涨跌幅列，只有换手率）
+    cl = df["close"]
+    df["pct_chg"] = (cl / cl.shift(1) - 1) * 100
     return df
 
 
-def one(code):
-    if exists_ths(code):
+def one(code, force=None):
+    force = CFG["force"] if force is None else force
+    if exists_ths(code) and not force:
         return code, "skip", 0
     try:
         df = fetch(code)
     except Exception as e:  # noqa: BLE001
         return code, "fail:" + type(e).__name__, 0
     tag = "THS%s" % str(df["date"].max())[:10].replace("-", "")
+    if force:                                   # 覆盖：先删同一只的所有旧 pkl
+        for old in [f for f in os.listdir(CACHE) if f.startswith(code + "_") and f.endswith(".pkl")]:
+            try:
+                os.remove(CACHE / old)
+            except Exception:  # noqa: BLE001
+                pass
     df.to_pickle(CACHE / ("%s_%s.pkl" % (code, tag)))
     return code, "ok", len(df)
 
 
+def _parse_args():
+    """位置参数 [N OFF SPAN WORKERS FROM TO] + 选项 --codes a,b,c / --force。"""
+    a = sys.argv[1:]
+    pos = [x for x in a if not x.startswith("--")]
+    if "--codes" in a:
+        CFG["codes"] = [c.strip() for c in a[a.index("--codes") + 1].split(",") if c.strip()]
+    CFG["force"] = "--force" in a
+    nums = []
+    for x in pos:
+        try:
+            nums.append(int(x))
+        except ValueError:
+            CFG["codes"] += [c.strip() for c in x.split(",") if c.strip()]
+    if len(nums) > 0:
+        CFG["n"] = nums[0]
+    if len(nums) > 1:
+        CFG["off"] = nums[1]
+    if len(nums) > 2:
+        CFG["span"] = nums[2]
+    if len(nums) > 3:
+        CFG["workers"] = nums[3]
+    if len(nums) > 4:
+        CFG["y0"] = nums[4]
+    if len(nums) > 5:
+        CFG["y1"] = nums[5]
+
+
 def main():
-    codes = codes_all()
-    if N and N < len(codes):
-        step = len(codes) / float(N)
-        codes = [codes[int(i * step)] for i in range(N)]
-    codes = codes[OFF:OFF + SPAN]
-    log("=== START n=%d off=%d span=%d workers=%d" % (len(codes), OFF, SPAN, WORKERS))
+    _parse_args()
+    if CFG["codes"]:
+        codes = list(dict.fromkeys(CFG["codes"]))
+    else:
+        codes = codes_all()
+        if CFG["n"] and CFG["n"] < len(codes):
+            step = len(codes) / float(CFG["n"])
+            codes = [codes[int(i * step)] for i in range(CFG["n"])]
+        codes = codes[CFG["off"]:CFG["off"] + CFG["span"]]
+    log("=== START n=%d off=%d span=%d workers=%d force=%s"
+        % (len(codes), CFG["off"], CFG["span"], CFG["workers"], CFG["force"]))
     t0, ok, skip, fail = time.time(), 0, 0, 0
-    with ThreadPoolExecutor(max_workers=WORKERS) as ex:
+    with ThreadPoolExecutor(max_workers=CFG["workers"]) as ex:
         for i, (c, st, n) in enumerate(ex.map(one, codes), 1):
             if st == "ok":
                 ok += 1
