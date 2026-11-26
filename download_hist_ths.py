@@ -32,11 +32,13 @@ LOG = ROOT / "dl_ths.txt"
 UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                     "(KHTML, like Gecko) Chrome/120.0 Safari/537.36",
       "Referer": "https://stockpage.10jqka.com.cn/"}
+SESSION = requests.Session()
+SESSION.headers.update(UA)
 
 N = int(sys.argv[1]) if len(sys.argv) > 1 else 0
 OFF = int(sys.argv[2]) if len(sys.argv) > 2 else 0
 SPAN = int(sys.argv[3]) if len(sys.argv) > 3 else 10 ** 9
-WORKERS = int(sys.argv[4]) if len(sys.argv) > 4 else 4
+WORKERS = int(sys.argv[4]) if len(sys.argv) > 4 else 3
 FROM_YEAR = int(sys.argv[5]) if len(sys.argv) > 5 else 2024
 TO_YEAR = int(sys.argv[6]) if len(sys.argv) > 6 else 2026
 
@@ -57,9 +59,34 @@ def exists_ths(code):
     return bool([f for f in os.listdir(CACHE) if f.startswith(code + "_THS")])
 
 
+def ths_symbol(code):
+    """THS 市场前缀：沪 sh / 深 sz / 北 bj。"""
+    c = str(code).zfill(6)
+    if c[0] == "6":
+        return "sh"
+    if c[:2] in ("43", "83", "87", "92") or c[0] in ("4", "8", "9"):
+        return "bj"
+    return "sz"
+
+
+def _get(url, retry=2):
+    """带重试的 GET（THS 会 502/超时，退避后重试）。"""
+    last = None
+    for k in range(retry + 1):
+        try:
+            r = SESSION.get(url, timeout=12)
+            if r.status_code == 200 and "quotebridge" in r.text[:80]:
+                return r
+            last = "status=%s" % r.status_code
+        except Exception as e:  # noqa: BLE001
+            last = type(e).__name__
+        time.sleep(1.2 * (k + 1))
+    raise ValueError(last or "unknown")
+
+
 def fetch_year(code, year):
-    u = "https://d.10jqka.com.cn/v6/line/hs_%s/01/%d.js" % (code, year)
-    r = requests.get(u, headers=UA, timeout=15)
+    u = "https://d.10jqka.com.cn/v6/line/%s_%s/01/%d.js" % (ths_symbol(code), code, year)
+    r = _get(u)
     r.encoding = "gbk"
     m = re.search(r"\((\{.*\})\)", r.text, re.S)
     if not m:
@@ -124,9 +151,12 @@ def main():
                 skip += 1
             else:
                 fail += 1
-            if i % 25 == 0:
-                log("  %d/%d ok=%d skip=%d fail=%d (%.0fs)"
-                    % (i, len(codes), ok, skip, fail, time.time() - t0))
+            if i % 50 == 0 or i == len(codes):
+                el = time.time() - t0
+                rate = i / el if el else 0
+                eta = (len(codes) - i) / rate if rate else 0
+                log("  %d/%d ok=%d skip=%d fail=%d (%.0fs, %.2f/s, ETA %.0fmin)"
+                    % (i, len(codes), ok, skip, fail, el, rate, eta / 60))
     log("=== DONE ok=%d skip=%d fail=%d (%.0fs)" % (ok, skip, fail, time.time() - t0))
 
 
