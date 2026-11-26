@@ -82,7 +82,8 @@ for c in codes:
     cl = pd.to_numeric(d["close"], errors="coerce")
     op = pd.to_numeric(d["open"], errors="coerce")
     hi = pd.to_numeric(d["high"], errors="coerce")
-    pct = pd.to_numeric(d["pct_chg"], errors="coerce")
+    # ⚠️ 旧 pkl 的 pct_chg 列装的是**换手率**（THS 原始 f[7]），必须用收盘价现算
+    pct = (cl / cl.shift(1) - 1) * 100
     amt = pd.to_numeric(d["amount"], errors="coerce")
     lim = LIMIT[board(c)]
     sealed = ((pct >= lim * 0.97) & ((hi - cl).abs() <= cl * 2e-3)).astype(float)
