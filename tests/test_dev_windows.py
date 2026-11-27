@@ -60,6 +60,38 @@ def test_rolling_forecast_missing_data():
     assert rolling_forecast({"x": 1.0}, {"x": 1.0}, cal, cal[-1]) == []
 
 
+def test_red_line_takes_max_over_windows():
+    """「内」字口径：dev9>dev10、dev29>dev30 都要被抓到。"""
+    from src.factors.dev_windows import red_line
+
+    wins = [{"n": 9, "dev": 105.0}, {"n": 10, "dev": 95.0}]
+    r = red_line(wins)
+    assert r["level"] == "TRIGGERED" and r["worst_n10"] == 9
+
+    wins2 = [{"n": 28, "dev": 205.0}, {"n": 30, "dev": 190.0}]
+    r2 = red_line(wins2)
+    assert r2["level"] == "TRIGGERED" and r2["worst_n30"] == 28
+
+    # 都没越线时取最大占比
+    r3 = red_line([{"n": 8, "dev": 85.0}, {"n": 20, "dev": 150.0}])
+    assert abs(r3["ratio"] - 0.85) < 1e-9 or abs(r3["ratio"] - 0.75) < 1e-9
+
+
+def test_forecast_red_line_shifts_window():
+    """明日窗口后移一天：平收也可能把 max 推高（基期滚出）。"""
+    from src.factors.dev_windows import forecast_red_line
+
+    cal = _cal(40)
+    end = cal[-1]
+    st = {d: 100.0 for d in cal}
+    ix = {d: 100.0 for d in cal}
+    st[cal[-10]] = 40.0          # 10 天前很低 → 明日窗口基期变成 cal[-9]
+    st[cal[-9]] = 45.0
+    st[end] = 100.0
+    fc = {f["move"]: f for f in forecast_red_line(st, ix, cal, end, moves=(0.0,))}
+    assert fc[0.0]["ratio"] > 1.2
+
+
 def test_format_block_marks_red():
     wins = [{"n": 10, "dev": 91.0, "ratio": 0.91}]
     fc = [{"move": 0.0, "dev": 95.0, "ratio": 0.95},

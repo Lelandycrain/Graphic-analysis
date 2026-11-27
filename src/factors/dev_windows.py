@@ -134,6 +134,103 @@ def format_dev_block(wins: List[Dict], level: Tuple[str, Optional[float]],
             L.append("  ⚠️ 明日存在**越线**情形（≥100%）→ 触发严重异常波动")
         elif hi >= 0.90:
             L.append("  ⚠️ 明日可能进入 RED（≥90%）→ 禁隔夜")
-        elif hi >= 0.80:
-            L.append("  ⚠️ 明日仍在 ORANGE（≥80%）→ 禁开仓")
+    return L
+
+
+def red_line(wins: List[Dict], thr10: float = 100.0,
+             thr30: float = 200.0) -> Dict:
+    """按「连续 N 个交易日**内**」的保守口径给红线占比。
+
+    交易所原文是「连续十个交易日内…达到 +100%」「连续三十个交易日内…+200%」，
+    "内" 意味着**区间内任一子窗口达标即成立**，所以：
+        ratio10 = max{ dev_n / 100% : n = 3..10 }
+        ratio30 = max{ dev_n / 200% : n = 3..30 }     # 覆盖 dev28/dev29 > dev30 的情形
+        ratio   = max(ratio10, ratio30)
+    wins 需含 n=3..30（由 dev_windows(..., windows=range(3,31)) 生成）。
+    """
+    def _best(lo: int, hi: int, thr: float):
+        best, bn = None, None
+        for w in wins:
+            if lo <= w["n"] <= hi:
+                r = w["dev"] / thr
+                if best is None or r > best:
+                    best, bn = r, w["n"]
+        return best, bn
+
+    r10, n10 = _best(3, 10, thr10)
+    r30, n30 = _best(3, 30, thr30)
+    cand = [x for x in (r10, r30) if x is not None]
+    if not cand:
+        return {"ratio": None, "level": "no_data", "ratio10": None, "ratio30": None}
+    ratio = max(cand)
+    if ratio >= 1.0:
+        level = "TRIGGERED"
+    elif ratio >= 0.90:
+        level = "RED"
+    elif ratio >= 0.80:
+        level = "ORANGE"
+    elif ratio >= 0.65:
+        level = "YELLOW"
+    else:
+        level = "NORMAL"
+    return {"ratio": ratio, "level": level, "ratio10": r10, "worst_n10": n10,
+            "ratio30": r30, "worst_n30": n30}
+
+
+def forecast_red_line(stock_closes: Dict[str, float], idx_closes: Dict[str, float],
+                      calendar: Sequence[str], end: str,
+                      moves: Sequence[float] = (0.0, 0.03, 0.05, 0.08),
+                      thr10: float = 100.0, thr30: float = 200.0,
+                      idx_move: float = 0.0) -> List[Dict]:
+    """**明日**红线占比推演（与 red_line 同口径，但窗口整体后移一天）。
+
+    明日 n 日窗口基期 = calendar 中 end 往前 (n−1) 个交易日（因为明天多算一天）。
+    """
+    if end not in calendar or end not in stock_closes or end not in idx_closes:
+        return []
+    i = calendar.index(end)
+    out = []
+    for m in moves:
+        c1 = stock_closes[end] * (1 + m)
+        i1 = idx_closes[end] * (1 + idx_move)
+        r10 = r30 = None
+        for n in range(3, 31):
+            k = i - (n - 1)
+            if k < 0:
+                continue
+            base = calendar[k]
+            c0, i0 = stock_closes.get(base), idx_closes.get(base)
+            if None in (c0, i0) or not c0 or not i0:
+                continue
+            dev = (c1 / c0 - 1) * 100 - (i1 / i0 - 1) * 100
+            if n <= 10:
+                r = dev / thr10
+                r10 = r if r10 is None else max(r10, r)
+            r = dev / thr30
+            r30 = r if r30 is None else max(r30, r)
+        cand = [x for x in (r10, r30) if x is not None]
+        if not cand:
+            continue
+        out.append({"move": m, "ratio": max(cand), "ratio10": r10, "ratio30": r30})
+    return out
+
+
+def format_red_line(rl: Dict, fc: List[Dict]) -> List[str]:
+    """一行红线 + 一行明日推演（取更严者执行）。"""
+    L = []
+    if rl.get("ratio") is not None:
+        L.append("  红线（含「内」）：**%.1f%%** → %s｜10日线 %.1f%%（n=%s）｜30日线 %.1f%%（n=%s）"
+                 % (100 * rl["ratio"], LEVEL_CN.get(rl["level"], rl["level"]),
+                    100 * rl["ratio10"], rl.get("worst_n10"),
+                    100 * rl["ratio30"], rl.get("worst_n30")))
+    if fc:
+        seg = "｜".join("%s %.1f%%" % (
+            "平收" if abs(f["move"]) < 1e-9 else ("涨%.0f%%" % (100 * f["move"])),
+            100 * f["ratio"]) for f in fc)
+        L.append("  明日推演（同口径）：%s" % seg)
+        worst = max(f["ratio"] for f in fc)
+        if worst >= 1.0:
+            L.append("  ⚠️ 明日存在**越线**（≥100%）→ 按禁开仓处理")
+        elif worst >= 0.90:
+            L.append("  ⚠️ 明日进入 RED（≥90%）→ 禁隔夜")
     return L
