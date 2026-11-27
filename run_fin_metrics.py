@@ -26,14 +26,34 @@ UA_THS = {"User-Agent": "Mozilla/5.0", "Referer": "https://data.10jqka.com.cn/"}
 FIELDS = "199112,10,9001,330323,330324,330325,9002,330329"
 
 
-def zt_codes(date: str) -> list:
-    u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=1&limit=100"
-         "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s" % (FIELDS, date))
-    try:
-        d = (requests.get(u, headers=UA_THS, timeout=12).json() or {}).get("data") or {}
-        return [str(x.get("code")).zfill(6) for x in (d.get("info") or [])]
-    except Exception:  # noqa: BLE001
-        return []
+def zt_codes(date: str, limit: int = 0) -> list:
+    """当日涨停池代码（**翻页取满**，v6.72）。
+
+    旧版只取 page=1&limit=100 → 极端行情（413 家）会静默截断成 100 只。
+    现改为按 `limit_up_count.today.num` 翻页，最多 8 页；`limit>0` 时再截断。
+    """
+    FIELDS_FULL = ("199112,10,9001,330323,330324,330325,9002,330329,133971,133970,"
+                   "1968584,3475914,9004,9005")
+    out, total = [], 0
+    for page in range(1, 9):
+        u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=%d&limit=100"
+             "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
+             % (page, FIELDS_FULL, date))
+        try:
+            d = (requests.get(u, headers=UA_THS, timeout=12).json() or {}).get("data") or {}
+        except Exception:  # noqa: BLE001
+            break
+        info = d.get("info") or []
+        luc = d.get("limit_up_count") or {}
+        if not total and isinstance(luc, dict) and luc.get("today"):
+            total = int((luc["today"] or {}).get("num") or 0)
+        out += [str(x.get("code")).zfill(6) for x in info]
+        if not info or (total and len(out) >= total) or len(out) >= 800:
+            break
+    out = list(dict.fromkeys(out))
+    if limit > 0:
+        out = out[:limit]
+    return out
 
 
 def main() -> None:
@@ -42,7 +62,8 @@ def main() -> None:
     if "--codes" in args:
         codes = [c.strip().zfill(6) for c in args[args.index("--codes") + 1].split(",")]
     else:
-        codes = zt_codes(date)
+        lim = int(args[args.index("--limit") + 1]) if "--limit" in args else 0
+        codes = zt_codes(date, limit=lim)
     if not codes:
         print("无股票池（%s）" % date)
         return

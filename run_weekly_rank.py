@@ -104,7 +104,26 @@ with ThreadPoolExecutor(max_workers=10) as ex:
             break
         for x in arr:
             NAMES[str(x.get("code")).zfill(6)] = x.get("name") or ""
-L.append("名称 %d 只" % len(NAMES))
+L.append("名称 %d 只（新浪）" % len(NAMES))
+
+
+def tx_names(codes):
+    """腾讯 qt 批量补名称（新浪 hs_a 偶尔返回空时的兜底）。"""
+    qs = ",".join(("sh" if c[0] == "6" else "bj" if c[:2] in ("43", "83", "87", "92")
+                   else "sz") + c for c in codes)
+    try:
+        r = requests.get("https://qt.gtimg.cn/q=" + qs,
+                         headers={"User-Agent": "Mozilla/5.0",
+                                  "Referer": "https://gu.qq.com/"}, timeout=12)
+        r.encoding = "gbk"
+        for ln in r.text.splitlines():
+            if '"' not in ln:
+                continue
+            p = ln.split('"')[1].split("~")
+            if len(p) > 2:
+                NAMES[str(p[2]).zfill(6)] = p[1]
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def one(code):
@@ -148,6 +167,9 @@ with ThreadPoolExecutor(max_workers=8) as ex:
 L.append("可算 %d 只｜因 pkl 未到 %s 跳过 %d 只" % (len(res), END, stale))
 L.append("")
 L.append("## 本周涨幅 TOP30")
+if not NAMES:
+    tx_names([v["code"] for v in sorted(res, key=lambda x: -x["wk"])[:30]])
+    L.append("（名称来源：腾讯 qt 兜底，%d 只）" % len(NAMES))
 L.append("代码   名称       周涨幅    dev10    dev30   红线   级别")
 for v in sorted(res, key=lambda x: -x["wk"])[:30]:
     L.append("%s %-8s %+7.2f%% %8s %8s %6s %s"
