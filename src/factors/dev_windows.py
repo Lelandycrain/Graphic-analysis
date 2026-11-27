@@ -1,0 +1,139 @@
+# -*- coding: utf-8 -*-
+"""偏离值「全窗口 + 滚动预警」模块（合规判定与前瞻分离）。
+
+为什么需要它
+-----------
+交易所只认 **3 日（异常波动）/ 10 日（+100%）/ 30 日（+200%）** 三个窗口，
+但窗口是**每日滚动重算**的：明天算"连续 10 个交易日"时，基期会往后挪一天。
+所以同一只股票今天 `dev9` 很高、`dev10` 却不那么高（基期差异），
+而 **今天的 dev9 恰好就是明天的 dev10**（只差明天一天的涨跌）。
+
+结论：**判定/禁开仓只用 dev10 / dev30（官方口径）**；
+`dev7/dev8/dev9/dev11` 与"明日推演"只作**前瞻预警**，不能写进否决规则。
+
+对外函数
+--------
+dev_windows(stock_closes, idx_closes, calendar, end) -> [{n, stock, index, dev, thr, ratio}]
+official_level(dev10, dev30, thr10=100, thr30=200) -> (level, ratio)
+rolling_forecast(stock_closes, idx_closes, calendar, end, moves) -> [{move, dev10, ratio}]
+format_dev_block(...) -> [str]
+"""
+from __future__ import annotations
+
+from typing import Dict, List, Optional, Sequence, Tuple
+
+from src.data.review_bars import window_return
+
+# 展示/预警用的窗口（官方只有 10/30，其余仅前瞻）
+WINDOWS: Tuple[int, ...] = (3, 5, 7, 8, 9, 10, 11, 30)
+# 官方阈值（%）：3 日 = 异常波动（按板块 20/30/40），10 日 = 100，30 日 = 200
+THRESH = {3: 20.0, 10: 100.0, 30: 200.0}
+# 四级预警（红线占比 = dev / 阈值）
+LEVELS = ((0.90, "RED"), (0.80, "ORANGE"), (0.65, "YELLOW"))
+LEVEL_CN = {"TRIGGERED": "已触发", "RED": "红", "ORANGE": "橙", "YELLOW": "黄",
+            "NORMAL": "正常", "no_data": "无数据"}
+
+
+def _thr(n: int, thr3: float = 20.0) -> float:
+    if n == 3:
+        return thr3
+    if n <= 10:
+        return THRESH[10]
+    return THRESH[30]
+
+
+def dev_windows(stock_closes: Dict[str, float], idx_closes: Dict[str, float],
+                calendar: Sequence[str], end: str,
+                windows: Sequence[int] = WINDOWS,
+                thr3: float = 20.0) -> List[Dict]:
+    """给定窗口的区间偏离（个股区间涨跌幅 − 基准指数区间涨跌幅）。"""
+    out: List[Dict] = []
+    for n in windows:
+        a = window_return(stock_closes, calendar, end, n)
+        b = window_return(idx_closes, calendar, end, n)
+        if a is None or b is None:
+            continue
+        dev = a - b
+        thr = _thr(n, thr3)
+        out.append({"n": n, "stock": a, "index": b, "dev": dev,
+                    "thr": thr, "ratio": dev / thr if thr else None})
+    return out
+
+
+def official_level(dev10: Optional[float], dev30: Optional[float],
+                   thr10: float = 100.0, thr30: float = 200.0) -> Tuple[str, Optional[float]]:
+    """只按**官方窗口**给等级：触发 / 红 / 橙 / 黄 / 正常。"""
+    ratios = []
+    if dev10 is not None:
+        ratios.append(dev10 / thr10)
+    if dev30 is not None:
+        ratios.append(dev30 / thr30)
+    if not ratios:
+        return "no_data", None
+    r = max(ratios)
+    if r >= 1.0:
+        return "TRIGGERED", r
+    for lo, name in LEVELS:
+        if r >= lo:
+            return name, r
+    return "NORMAL", r
+
+
+def rolling_forecast(stock_closes: Dict[str, float], idx_closes: Dict[str, float],
+                     calendar: Sequence[str], end: str,
+                     moves: Sequence[float] = (0.0, 0.03, 0.05, 0.08),
+                     idx_move: float = 0.0,
+                     n: int = 10) -> List[Dict]:
+    """**明日** n 日窗口的偏离推演（基期滚出窗口一天）。
+
+    明日 dev_n = 个股[明日]/个股[基期] − 1 − (指数[明日]/指数[基期] − 1)
+    其中基期 = calendar 中 end 往前 (n−1) 个交易日。
+    """
+    if end not in calendar or end not in stock_closes or end not in idx_closes:
+        return []
+    i = calendar.index(end)
+    if i - (n - 1) < 0:
+        return []
+    base = calendar[i - (n - 1)]
+    c0, i0 = stock_closes.get(base), idx_closes.get(base)
+    c1, i1 = stock_closes[end], idx_closes[end]
+    if None in (c0, i0, c1, i1) or not c0 or not i0:
+        return []
+    out = []
+    for m in moves:
+        cn = c1 * (1 + m)
+        iN = i1 * (1 + idx_move)
+        dev = (cn / c0 - 1) * 100 - (iN / i0 - 1) * 100
+        out.append({"move": m, "dev": dev, "ratio": dev / THRESH[10]})
+    return out
+
+
+def format_dev_block(wins: List[Dict], level: Tuple[str, Optional[float]],
+                     fc: List[Dict], thr3: float = 20.0) -> List[str]:
+    """把窗口/官方判定/明日推演格式化成可读文本。"""
+    L = []
+    if wins:
+        parts = []
+        for w in wins:
+            mark = "**dev%d %+.2f%%（%.1f%%）**" % (w["n"], w["dev"], 100 * w["ratio"]) \
+                if w["n"] == 10 else "dev%d %+.2f%%" % (w["n"], w["dev"])
+            parts.append(mark)
+        L.append("  " + " ｜ ".join(parts))
+    lv, r = level
+    if r is not None:
+        L.append("  官方口径（10/30 日）：%s（红线占比 %.1f%%）%s"
+                 % (LEVEL_CN.get(lv, lv), 100 * r,
+                    " → **禁开仓**" if r >= 0.80 else ""))
+    if fc:
+        seg = "｜".join("%s → dev10 %.1f%%（红线 %.0f%%）" % (
+            "平收" if abs(f["move"]) < 1e-9 else ("涨%.0f%%" % (100 * f["move"])),
+            f["dev"], 100 * f["ratio"]) for f in fc)
+        L.append("  明日推演（指数按 0%%；10 日窗口基期后移一天）：%s" % seg)
+        hi = max(f["ratio"] for f in fc)
+        if hi >= 1.0:
+            L.append("  ⚠️ 明日存在**越线**情形（≥100%）→ 触发严重异常波动")
+        elif hi >= 0.90:
+            L.append("  ⚠️ 明日可能进入 RED（≥90%）→ 禁隔夜")
+        elif hi >= 0.80:
+            L.append("  ⚠️ 明日仍在 ORANGE（≥80%）→ 禁开仓")
+    return L

@@ -61,9 +61,33 @@ def em(kind):
 
 zb, zb_n = em("ZB")
 dtp, dt_n = em("DT")
+# 北交所涨停（THS 池 filter 不支持 BJ → 新浪 hs_bjs 全量，30% 限幅）
+bj_zt, bj_amt = [], 0.0
+try:
+    SINA_BJ = ("https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+               "Market_Center.getHQNodeData?page=%d&num=100&sort=symbol&asc=1"
+               "&node=hs_bjs&symbol=&_s_r_a=page")
+    for _p in (1, 2, 3, 4):
+        r = requests.get(SINA_BJ % _p, headers=UA_S, timeout=8)
+        arr = json.loads(r.text) if r.text.strip().startswith("[") else []
+        if not arr:
+            break
+        for x in arr:
+            try:
+                bj_amt += float(x.get("amount") or 0)
+                if float(x.get("changepercent") or 0) >= 29.0:
+                    bj_zt.append("%s %s" % (x.get("code"), x.get("name")))
+            except Exception:  # noqa: BLE001
+                pass
+except Exception:  # noqa: BLE001
+    pass
 zb_rate = 100 * zb_n / (len(zt) + zb_n) if (len(zt) + zb_n) else 0
-w("NOW %s" % datetime.now().strftime("%H:%M:%S"))
-w("涨停 %d｜炸板 %d（率 %.1f%%）｜跌停 %d" % (len(zt), zb_n, zb_rate, dt_n))
+w("NOW %s｜数据源：涨停池=同花顺（沪深口径）｜炸板/跌停=东财｜北交所=新浪 hs_bjs"
+  % datetime.now().strftime("%H:%M:%S"))
+w("涨停 **%d**（沪深，THS）+ **%d**（北交所，新浪）= **%d**｜炸板 %d（率 %.1f%%）｜跌停 %d"
+  % (len(zt), len(bj_zt), len(zt) + len(bj_zt), zb_n, zb_rate, dt_n))
+if bj_zt:
+    w("  北交所涨停：%s（成交额 %.1f 亿）" % ("、".join(bj_zt), bj_amt / 1e8))
 if zt:
     oa = sorted(float(x.get("order_amount") or 0) for x in zt)
     op = sum(1 for x in zt if int(x.get("open_num") or 0) > 0)

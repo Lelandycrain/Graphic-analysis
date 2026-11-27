@@ -24,6 +24,8 @@ except Exception:  # noqa: BLE001
 
 from src.data.review_bars import trading_calendar, window_return  # noqa: E402
 from src.data.sina_quotes import daily_bars                          # noqa: E402
+from src.factors.dev_windows import (dev_windows, format_dev_block,  # noqa: E402
+                                    official_level, rolling_forecast)
 from src.utils import get_benchmark_index, get_limit_pct            # noqa: E402
 
 UA_T = {"User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -83,7 +85,8 @@ def main_tags(code):
 
 
 cand = [x for x in zt if main_tags(str(x.get("code")).zfill(6))]
-codes = [str(x.get("code")).zfill(6) for x in cand]
+WATCH = ["002579"]                      # 自选/待查（即使今天没涨停也要取实时价）
+codes = list(dict.fromkeys([str(x.get("code")).zfill(6) for x in cand] + WATCH))
 
 # ③ 一次性取实时价（新浪批量）
 px = {}
@@ -134,9 +137,14 @@ def metrics(code: str):
     cs = seq[-60:]
     lo, hi = min(cs), max(cs)
     pos = 100 * (seq[-1] - lo) / (hi - lo) if hi > lo else 50.0
+    wins = dev_windows(closes, idx, cal, last, thr3=lim)
+    lv = official_level(r10 - i10 if None not in (r10, i10) else None,
+                        r30 - i30 if None not in (r30, i30) else None)
+    fc = rolling_forecast(closes, idx, cal, last)
     return {"dev10": (r10 - i10) if None not in (r10, i10) else None,
             "dev30": (r30 - i30) if None not in (r30, i30) else None,
-            "lu20": lu20, "pos60": pos, "bench": bcode}
+            "lu20": lu20, "pos60": pos, "bench": bcode,
+            "wins": wins, "level": lv, "fc": fc, "thr3": lim}
 
 
 rows = []
@@ -155,30 +163,34 @@ for x, m in _res:
                  "ratio": ratio, **m})
 
 rows.sort(key=lambda d: -d["oa"])
-w("涨停 %d｜主线相关 %d｜可算 dev %d" % (len(zt), len(cand), len(rows)))
+w("涨停 %d｜主线相关 %d｜可算 dev %d｜数据源：涨停池=同花顺（沪深口径，不含北交所）｜"
+  "指数=腾讯（含今日）｜个股=新浪日线+实时价补今日｜时间 %s"
+  % (len(zt), len(cand), len(rows), datetime.now().strftime("%H:%M:%S")))
 w("")
-w("## 主线强势股 TOP20（按封单）")
-w("代码   名称      高度     封单亿 换手% 开板 dev10      dev30     近20停 位置 红线 标的")
+w("## 主线强势股 TOP20（按封单；dev10/红线为**官方口径**，明日=平收推演）")
+w("代码   名称      高度     封单亿 开板 dev10     红线  明日平收 近20停 位置 标的")
 for d in rows[:20]:
-    w("%s %-6s %-9s %5.2f %5.1f %3d %8s %8s %4d %4.0f %4.0f%% %s"
-      % (d["code"], d["name"], d["hd"], d["oa"], d["tv"], d["op"],
+    lv, r = d["level"]
+    fc0 = next((f for f in d["fc"] if abs(f["move"]) < 1e-9), None)
+    w("%s %-6s %-9s %5.2f %3d %8s %5.0f%% %8s %4d %4.0f %s"
+      % (d["code"], d["name"], d["hd"], d["oa"], d["op"],
          ("%+.2f%%" % d["dev10"]) if d["dev10"] is not None else "N/A",
-         ("%+.2f%%" % d["dev30"]) if d["dev30"] is not None else "N/A",
-         d["lu20"], d["pos60"], 100 * d["ratio"], "、".join(d["tags"])))
+         100 * r if r is not None else 0,
+         ("%.1f%%" % fc0["dev"]) if fc0 else "-",
+         d["lu20"], d["pos60"], "、".join(d["tags"])))
 
 w("")
 w("## 中京电子 002579")
 row = next((x for x in zt if str(x.get("code")).zfill(6) == "002579"), None)
 m = metrics("002579")
 w("  今日涨停：%s｜高度 %s｜封单 %.2f 亿｜换手 %.1f%%｜开板 %d 次"
-  % ("是" if row else "否", (row or {}).get("high_days") or "首板",
+  % ("是" if row else "否", ((row or {}).get("high_days") or "-") if row else "-",
      float((row or {}).get("order_amount") or 0) / 1e8,
      float((row or {}).get("turnover_rate") or 0), int((row or {}).get("open_num") or 0)))
 if m:
-    w("  dev10 %s｜dev30 %s｜近20日涨停 %d｜60日位置 %.0f%%｜基准 %s"
-      % (("%+.2f%%" % m["dev10"]) if m["dev10"] is not None else "N/A",
-         ("%+.2f%%" % m["dev30"]) if m["dev30"] is not None else "N/A",
-         m["lu20"], m["pos60"], m["bench"]))
+    for ln in format_dev_block(m["wins"], m["level"], m["fc"], thr3=m["thr3"]):
+        w(ln)
+    w("  近20日涨停 %d｜60日位置 %.0f%%｜基准 %s" % (m["lu20"], m["pos60"], m["bench"]))
 w("  概念：%s" % "、".join((SC.get("002579") or {}).get("c") or []))
 w("  涨停理由：%s" % ((row or {}).get("reason_type") or "-"))
 io.open("output/intraday_main.txt", "w", encoding="utf-8").write("\n".join(L))
