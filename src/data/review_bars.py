@@ -236,6 +236,23 @@ def dev_pack(code: str, idx_map: Dict[str, Dict[str, float]], end: str,
         return out
     out["dev10"] = dev_n(bars, idx, end, 10, calendar)
     out["dev30"] = dev_n(bars, idx, end, 30, calendar)
+    # 官方口径用「N 个交易日内」→ 同时给出 ratio10 / ratio30 与各自取到最大值的 n
+    try:
+        from src.factors.dev_windows import dev_windows, red_line
+        from src.utils import get_limit_pct
+        try:
+            lim = float(get_limit_pct(code)) * 100.0
+        except Exception:  # noqa: BLE001
+            lim = 10.0
+        closes = {str(d)[:10]: float(c) for d, c in
+                  zip(bars["date"], pd.to_numeric(bars["close"], errors="coerce"))
+                  if pd.notna(c)}
+        wins = dev_windows(closes, idx, calendar, end, windows=range(3, 31), thr3=lim)
+        out["wins"] = wins
+        out["red"] = red_line(wins)
+    except Exception:  # noqa: BLE001
+        out["wins"] = []
+        out["red"] = {}
     return out
 
 

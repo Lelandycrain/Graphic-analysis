@@ -692,19 +692,26 @@ _rl = []
 for r in rows:
     if r.get("dev10") is None:
         continue
-    _ratio = max(r["dev10"] / 100.0, (r.get("dev30") or 0) / 200.0)
+    _red = r.get("red") or {}
+    _ratio = _red.get("ratio")
+    if _ratio is None:
+        _ratio = max((r.get("dev10") or 0) / 100.0, (r.get("dev30") or 0) / 200.0)
     _rl.append((_ratio, r))
 if _rl:
     _rl.sort(key=lambda x: -x[0])
-    log("  X7 红线接近度 TOP6（= max(dev10/100%, dev30/200%)；贴线=秀肌肉，越线=风险）：")
+    log("  X7 红线占用率 TOP6（官方口径「N 个交易日内」：ratio10=max(dev_n/100%,n=3..10)、"
+        "ratio30=max(dev_n/200%,n=3..30)，取大者）：")
     for _ra, r in _rl[:6]:
         _mark = "⚠️越线" if _ra >= 1.0 else ("⚠️贴线" if _ra >= 0.8 else "")
-        log("     %s %-6s dev10 %s / dev30 %s → 红线占比 %.0f%% %s"
+        _rd = r.get("red") or {}
+        log("     %s %-6s ratio10 %s ｜ratio30 %s → 红线占比 %.2f%% %s"
             % (r["code"], r["name"],
-               ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
-               ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
+               ("%.2f%%(n=%s)" % (100 * _rd["ratio10"], _rd.get("worst_n10")))
+               if _rd.get("ratio10") is not None else "N/A",
+               ("%.2f%%(n=%s)" % (100 * _rd["ratio30"], _rd.get("worst_n30")))
+               if _rd.get("ratio30") is not None else "N/A",
                100 * _ra, _mark))
-    log("     ℹ️ 只作候选线索：≥80% 打 ⚠️ 不给优先权；≥100% 按 12.3 ORANGE/RED 禁开仓（见 9.3 G8）")
+    log("     ℹ️ ≥80.00% 打 ⚠️ 不给优先权；≥100.00% 按 12.3 禁开仓（见 9.3 G8 / 12.3.3.4）")
 log()
 
 # ---------- 资金面 / 情绪面 / 新闻面 ----------

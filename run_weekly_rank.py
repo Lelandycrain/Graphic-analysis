@@ -151,7 +151,9 @@ def one(code):
     rl = red_line(wins)
     r10 = next((w["dev"] for w in wins if w["n"] == 10), None)
     r30 = next((w["dev"] for w in wins if w["n"] == 30), None)
-    return {"code": code, "wk": wk, "d10": r10, "d30": r30,
+    return {"code": code, "wk": wk, "dev10": r10, "dev30": r30,
+            "r10": rl["ratio10"], "n10": rl["worst_n10"],
+            "r30": rl["ratio30"], "n30": rl["worst_n30"],
             "ratio": rl["ratio"], "level": rl["level"], "pkl": os.path.basename(fn)}
 
 
@@ -170,12 +172,12 @@ L.append("## 本周涨幅 TOP30")
 if not NAMES:
     tx_names([v["code"] for v in sorted(res, key=lambda x: -x["wk"])[:30]])
     L.append("（名称来源：腾讯 qt 兜底，%d 只）" % len(NAMES))
-L.append("代码   名称       周涨幅    dev10    dev30   红线   级别")
+L.append("代码   名称       周涨幅    ratio10(n)   ratio30(n)   红线     级别")
 for v in sorted(res, key=lambda x: -x["wk"])[:30]:
-    L.append("%s %-8s %+7.2f%% %8s %8s %6s %s"
+    L.append("%s %-8s %+7.2f%% %9s %12s %6s %s"
              % (v["code"], NAMES.get(v["code"], "")[:8], v["wk"],
-                ("%+.2f%%" % v["d10"]) if v["d10"] is not None else "-",
-                ("%+.2f%%" % v["d30"]) if v["d30"] is not None else "-",
+                ("%.2f%%(n=%s)" % (100 * v["r10"], v["n10"])) if v["r10"] is not None else "-",
+                ("%.2f%%(n=%s)" % (100 * v["r30"], v["n30"])) if v["r30"] is not None else "-",
                 ("%.1f%%" % (100 * v["ratio"])) if v["ratio"] is not None else "-",
                 v["level"]))
 vals = sorted(v["wk"] for v in res)
