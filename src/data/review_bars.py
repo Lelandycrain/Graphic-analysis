@@ -107,25 +107,57 @@ def last_date(code: str) -> Optional[str]:
 
 
 def refresh_ths_bars(code: str, y0: int = 2024, y1: int = 2026) -> str:
-    """用同花顺重抓一只（覆盖旧 pkl）。返回 ok / fail:xxx。"""
+    """刷新一只票的日线：**保留历史 + 避免复权基准错位**（v6.71）。
+
+    1. 先只抓 2026（1 次请求），与本地旧数据比**重叠日期**收盘价
+    2. 重叠一致（≤0.5%）→ 复权基准未变 → **合并**（旧行 + 新行）
+    3. 重叠不一致 → 期间除权，旧行不可用 → **全量重抓 2024–2026** 覆盖
+    4. 无本地数据 → 全量重抓
+    返回：ok:new / ok:merge / ok:refetch / ok:merge-unaligned / fail:xxx
+    """
     try:
         from download_hist_ths import fetch                     # 复用同一份解析
     except Exception:  # noqa: BLE001
         return "fail:import"
+    old = load_bars(code)
     try:
-        df = fetch(code, y0, y1)
-    except Exception as e:  # noqa: BLE001
-        return "fail:%s" % type(e).__name__
-    if df is None or df.empty:
-        return "fail:empty"
-    tag = "THS%s" % str(df["date"].max())[:10].replace("-", "")
-    for old in glob.glob(os.path.join(CACHE, "%s_*.pkl" % code)):
+        new = fetch(code, 2026, 2026)
+    except Exception:  # noqa: BLE001
         try:
-            os.remove(old)                                     # 覆盖：避免新旧两份并存
+            new = fetch(code, y0, y1)
+        except Exception as e:  # noqa: BLE001
+            return "fail:%s" % type(e).__name__
+    if new is None or new.empty:
+        return "fail:empty"
+    merged, mode = new, "new"
+    if old is not None and not old.empty:
+        o = old.set_index("date")["close"].astype(float)
+        n = new.set_index("date")["close"].astype(float)
+        common = o.index.intersection(n.index)
+        aligned = True
+        if len(common):
+            diff = ((n[common] - o[common]).abs() / o[common]).max()
+            aligned = bool(diff <= 0.005)
+        if aligned:
+            keep = old[~old["date"].isin(new["date"])]
+            merged = pd.concat([keep, new], ignore_index=True)
+            mode = "merge"
+        else:
+            try:
+                full = fetch(code, y0, y1)
+                if full is not None and not full.empty:
+                    merged, mode = full, "refetch"
+            except Exception:  # noqa: BLE001
+                mode = "merge-unaligned"
+    merged = merged.drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
+    tag = "THS%s" % str(merged["date"].max())[:10].replace("-", "")
+    for f in glob.glob(os.path.join(CACHE, "%s_*.pkl" % code)):
+        try:
+            os.remove(f)
         except Exception:  # noqa: BLE001
             pass
-    df.to_pickle(os.path.join(CACHE, "%s_%s.pkl" % (code, tag)))
-    return "ok"
+    merged.to_pickle(os.path.join(CACHE, "%s_%s.pkl" % (code, tag)))
+    return "ok:%s" % mode
 
 
 def ensure_bars(codes: List[str], target: str, workers: int = 4,

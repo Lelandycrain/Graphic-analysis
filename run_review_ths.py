@@ -51,9 +51,13 @@ def log(s=""):
     O.flush()
 
 def ths_pool(date):
-    """返回 (明细, 家数, payload)。payload 里有 limit_down_count 等聚合字段。"""
+    """返回 (明细, 家数, payload)。payload 里有 limit_down_count 等聚合字段。
+
+    ⚠️ 分页上限必须够大：极端行情涨停可达 400+ 家（2026-11-27 实测 404），
+    只翻 3 页（300 条）会静默截断 → 这里翻到 8 页并校验是否取满。
+    """
     out, total, payload = [], 0, {}
-    for page in (1, 2, 3):
+    for page in range(1, 9):
         u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=%d&limit=100"
              "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
              % (page, FIELDS, date))

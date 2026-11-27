@@ -66,7 +66,7 @@ w("今日（指数口径）= %s" % TODAY)
 
 # ② 涨停池
 zt = []
-for pg in (1, 2, 3):
+for pg in range(1, 9):
     u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=%d&limit=100"
          "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s" % (pg, F, D))
     d = (requests.get(u, headers=UA_T, timeout=12).json() or {}).get("data") or {}

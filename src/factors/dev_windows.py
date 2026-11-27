@@ -185,6 +185,7 @@ def forecast_red_line(stock_closes: Dict[str, float], idx_closes: Dict[str, floa
     """**明日**红线占比推演（与 red_line 同口径，但窗口整体后移一天）。
 
     明日 n 日窗口基期 = calendar 中 end 往前 (n−1) 个交易日（因为明天多算一天）。
+    每条结果都带 ratio10/ratio30 与各自取到最大值的 n（便于复核）。
     """
     if end not in calendar or end not in stock_closes or end not in idx_closes:
         return []
@@ -194,6 +195,7 @@ def forecast_red_line(stock_closes: Dict[str, float], idx_closes: Dict[str, floa
         c1 = stock_closes[end] * (1 + m)
         i1 = idx_closes[end] * (1 + idx_move)
         r10 = r30 = None
+        n10 = n30 = None
         for n in range(3, 31):
             k = i - (n - 1)
             if k < 0:
@@ -205,32 +207,36 @@ def forecast_red_line(stock_closes: Dict[str, float], idx_closes: Dict[str, floa
             dev = (c1 / c0 - 1) * 100 - (i1 / i0 - 1) * 100
             if n <= 10:
                 r = dev / thr10
-                r10 = r if r10 is None else max(r10, r)
+                if r10 is None or r > r10:
+                    r10, n10 = r, n
             r = dev / thr30
-            r30 = r if r30 is None else max(r30, r)
+            if r30 is None or r > r30:
+                r30, n30 = r, n
         cand = [x for x in (r10, r30) if x is not None]
         if not cand:
             continue
-        out.append({"move": m, "ratio": max(cand), "ratio10": r10, "ratio30": r30})
+        out.append({"move": m, "ratio": max(cand), "ratio10": r10, "ratio30": r30,
+                    "n10": n10, "n30": n30})
     return out
 
 
 def format_red_line(rl: Dict, fc: List[Dict]) -> List[str]:
-    """一行红线 + 一行明日推演（取更严者执行）。"""
+    """红线 + 明日推演（两位小数、标注取到最大值时的 n；取更严者执行）。"""
     L = []
     if rl.get("ratio") is not None:
-        L.append("  红线（含「内」）：**%.1f%%** → %s｜10日线 %.1f%%（n=%s）｜30日线 %.1f%%（n=%s）"
+        L.append("  今日红线 **%.2f%%** → %s ｜10日线 **%.2f%%**（n=%s）｜30日线 **%.2f%%**（n=%s）"
                  % (100 * rl["ratio"], LEVEL_CN.get(rl["level"], rl["level"]),
                     100 * rl["ratio10"], rl.get("worst_n10"),
                     100 * rl["ratio30"], rl.get("worst_n30")))
     if fc:
-        seg = "｜".join("%s %.1f%%" % (
+        seg = "｜".join("%s **%.2f%%**（10日线 %.2f%% n=%s｜30日线 %.2f%% n=%s）" % (
             "平收" if abs(f["move"]) < 1e-9 else ("涨%.0f%%" % (100 * f["move"])),
-            100 * f["ratio"]) for f in fc)
-        L.append("  明日推演（同口径）：%s" % seg)
+            100 * f["ratio"], 100 * (f.get("ratio10") or 0), f.get("n10"),
+            100 * (f.get("ratio30") or 0), f.get("n30")) for f in fc)
+        L.append("  明日推演：%s" % seg)
         worst = max(f["ratio"] for f in fc)
         if worst >= 1.0:
-            L.append("  ⚠️ 明日存在**越线**（≥100%）→ 按禁开仓处理")
+            L.append("  ⚠️ 明日存在**越线**（≥100.00%）→ 按禁开仓处理")
         elif worst >= 0.90:
-            L.append("  ⚠️ 明日进入 RED（≥90%）→ 禁隔夜")
+            L.append("  ⚠️ 明日进入 RED（≥90.00%）→ 禁隔夜")
     return L

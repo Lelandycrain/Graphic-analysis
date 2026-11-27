@@ -33,7 +33,7 @@ OUT = os.path.join("data", "cache", "pool_history_ths.json")
 def fetch_day(date: str) -> dict:
     """单日：聚合统计 + 涨停池明细（用于最高板/连板家数）。"""
     rows, payload = [], {}
-    for page in (1, 2):
+    for page in range(1, 9):
         u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=%d&limit=100"
              "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
              % (page, FIELDS, date))
