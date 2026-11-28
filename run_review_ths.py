@@ -59,7 +59,33 @@ def ths_pool(date):
         _WARN0.append("THS 涨停池为空（%s）" % date)
     return r["rows"], int(r["total"] or len(r["rows"])), r["payload"]
 
+def ths_pool_agg(date):
+    """THS 池聚合字段（**优先源**）：涨停/炸板(open_num)/跌停 家数。
+
+    接口在 `limit=5` 时返回 `limit_up_count` / `limit_down_count`：
+        limit_up_count.today.num        = 涨停家数
+        limit_up_count.today.history_num= 触板总数（涨停 + 炸板）
+        limit_up_count.today.open_num   = 炸板（开板）家数
+        limit_down_count.today.num      = 跌停家数
+    ⚠️ §0.5 要求「同花顺优先」：本函数是**第一顺位**，取不到才降级东财 `push2ex`。
+    """
+    u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=1&limit=5"
+         "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
+         % (FIELDS, date))
+    try:
+        d = (requests.get(u, headers=UA_THS, timeout=10).json() or {}).get("data") or {}
+        up = (d.get("limit_up_count") or {}).get("today") or {}
+        dn = (d.get("limit_down_count") or {}).get("today") or {}
+        zb = up.get("open_num")
+        if zb is None and up.get("history_num") is not None and up.get("num") is not None:
+            zb = int(up["history_num"]) - int(up["num"])
+        return {"zt": up.get("num"), "zb": zb, "dt": dn.get("num")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def em_pool(kind, date, size=400):
+    """东财池（**兜底源**，仅在 THS 聚合字段缺失时使用；使用时会写告警）。"""
     try:
         r = requests.get("https://push2ex.eastmoney.com/getTopic%sPool" % kind,
                          params={"ut": UT, "dpt": "wz.ztzt", "Pageindex": "0",
@@ -70,30 +96,28 @@ def em_pool(kind, date, size=400):
     except Exception:  # noqa: BLE001
         return [], 0
 
-def ths_dt_count(date):
-    """THS 涨停池接口的聚合字段（limit_down_count）只在**小 limit** 时返回，单独取一次。"""
-    u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=1&limit=5"
-         "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
-         % (FIELDS, date))
-    try:
-        d = (requests.get(u, headers=UA_THS, timeout=10).json() or {}).get("data") or {}
-        v = d.get("limit_down_count")
-        return int(v) if v is not None else None
-    except Exception:  # noqa: BLE001
-        return None
 
 zt, zt_n, ZT_PAYLOAD = ths_pool(D)
-zb, zb_n = em_pool("ZB", D)
-dt, dt_n = em_pool("DT", D)
+# ---- 炸板 / 跌停：**家数以同花顺池聚合为准**（§0.5 同花顺优先）；
+#      个股级明细只有东财有 → 明细仍取东财，并在报告标注「仅明细」
+AGG = ths_pool_agg(D)
+_zb_rows, _zb_tc = em_pool("ZB", D)
+_dt_rows, _dt_tc = em_pool("DT", D)
+zb, dt = _zb_rows, _dt_rows
+zb_n = AGG.get("zb") if AGG.get("zb") is not None else _zb_tc
+dt_n = AGG.get("dt") if AGG.get("dt") is not None else _dt_tc
+ZB_SRC = "THS 池 open_num" if AGG.get("zb") is not None else "东财 push2ex"
+DT_SRC = "THS 池 limit_down_count" if AGG.get("dt") is not None else "东财 push2ex"
+THS_DT = AGG.get("dt")
+if AGG.get("zb") is None or AGG.get("dt") is None:
+    _WARN0.append("家数降级东财（§0.5 例外）：炸板=%s｜跌停=%s" % (ZB_SRC, DT_SRC))
+if AGG.get("zb") is not None and _zb_tc and abs(int(_zb_tc) - int(zb_n)) > 0:
+    _WARN0.append("炸板家数差异：THS %s vs 东财明细 %s（以 THS 为准，明细仅列东财池）"
+                  % (zb_n, _zb_tc))
 pzt, _, _ = ths_pool(PREV)
 pzt_codes = {str(x.get("code")).zfill(6) for x in pzt}
 today_codes = {str(x.get("code")).zfill(6) for x in zt}
 
-# 跌停：THS 池自带 limit_down_count（与东财口径并列，不强行统一）
-try:
-    THS_DT = ths_dt_count(D)
-except Exception:  # noqa: BLE001
-    THS_DT = None
 # 最高板：池历史里的 max_board（按 high_days 值）与「当前连板」是两个口径，并列展示
 POOL_MAX = None
 try:
@@ -418,7 +442,7 @@ log("# %s（%s）复盘｜同花顺口径 + 26 因素项" % (D, WD))
 for _w in (globals().get("_WARN") or []):
     log("⚠️ %s" % _w)
 log("数据源优先级：**同花顺 > 东财 > 其他**（§0.5）；本报告实际使用 —— "
-    "涨停池=THS｜炸板/跌停=东财（THS 无该接口）｜指数=新浪 hq｜成交额=新浪（沪深京三市）｜"
+    "涨停池=THS｜**炸板/跌停家数=THS 池聚合（open_num / limit_down_count）**，个股明细=东财｜指数/成交额=新浪（沪深京）｜"
     "个股日线=THS 前复权｜基准指数=腾讯｜行业/概念/地域=THS 缓存｜估值=腾讯｜财务=新浪")
 log()
 

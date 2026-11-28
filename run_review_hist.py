@@ -229,8 +229,24 @@ if PC:
          _dt if _dt is not None else "N/A"))
 else:
     w("  炸板 / 跌停：N/A（本次未取到池聚合字段）")
-w("  成交额：见下「指数与量能」")
-w("  资金流 / 龙虎榜 / 外围 ETF / 新闻 / T-ΔT：N/A（无历史接口，只能当日落盘累积）")
+# 温度 T/ΔT（需要 pool_history 覆盖该日；v6.82 已回补至 2026-03-16）
+try:
+    from src.factors.pool_temp import temperature as _temp
+
+    _hist = json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8"))
+    if any(x.get("date") == D for x in _hist):
+        _r = _temp(_hist, D)
+        _parts = _r.get("parts") or {}
+        w("  **温度：T=%.1f（60 日分位）｜ΔT=%+.1f｜分项 涨停%.0f/封板%.0f/连板%.0f/最高板%.0f/跌停%.0f**"
+          % (_r.get("temperature") or 0, _r.get("temperature_delta") or 0,
+             _parts.get("zt", 0), _parts.get("seal_rate", 0), _parts.get("lianban", 0),
+             _parts.get("max_board", 0), _parts.get("dt", 0)))
+    else:
+        w("  温度 T/ΔT：N/A（池历史未覆盖该日）")
+except Exception as e:  # noqa: BLE001
+    w("  温度 T/ΔT：N/A（%s）" % type(e).__name__)
+w("  成交额：见上「指数与量能」")
+w("  资金流 / 龙虎榜 / 外围 ETF / 新闻：N/A（无历史接口，只能当日落盘累积）")
 w()
 
 w("## 三、结构")

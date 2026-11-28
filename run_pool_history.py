@@ -9,6 +9,7 @@
     py run_pool_history.py             # 近 70 个交易日
     py run_pool_history.py --days 120
     py run_pool_history.py --date 20261125   # 只补某一天
+    py run_pool_history.py --start 20260316 --end 20260812   # 回补历史区间（T/ΔT 用）
 """
 from __future__ import annotations
 
@@ -58,14 +59,23 @@ def main() -> None:
     args = sys.argv[1:]
     days = 70
     only = None
+    start = end_arg = None
     if "--days" in args:
         days = int(args[args.index("--days") + 1])
     if "--date" in args:
         only = args[args.index("--date") + 1]
+    if "--start" in args:
+        start = args[args.index("--start") + 1]
+    if "--end" in args:
+        end_arg = args[args.index("--end") + 1]
 
     hist = load_existing()
     if only:
         dates = [only]
+    elif start:
+        s = pd.Timestamp(start)
+        e = pd.Timestamp(end_arg) if end_arg else pd.Timestamp.today().normalize()
+        dates = [d.strftime("%Y%m%d") for d in pd.bdate_range(s, e)]
     else:
         end = pd.Timestamp.today().normalize()
         dates = [d.strftime("%Y%m%d")
