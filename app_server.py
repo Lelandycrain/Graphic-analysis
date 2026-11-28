@@ -114,6 +114,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._static("index.html")
         if path.startswith("/static/"):
             return self._static(path[len("/static/"):])
+        # PWA 根文件（manifest / sw / 图标）
+        if path in ("/manifest.json", "/sw.js", "/icon-192.png", "/icon-512.png",
+                    "/icon-512-maskable.png"):
+            return self._static(path.lstrip("/"))
         return self._json({"error": "not found", "path": path}, 404)
 
     def do_POST(self):

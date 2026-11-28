@@ -117,4 +117,11 @@ function render(txt){
 function esc(s){ return s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
 function toast(s){ $('#log').textContent = s; }
 
+/* PWA：注册 Service Worker（只在 http/https 下生效） */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
+
 boot();
