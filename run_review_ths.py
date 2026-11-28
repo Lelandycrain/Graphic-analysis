@@ -181,30 +181,59 @@ for x in zb:
                   "region": ths_reg(c), "conc": ths_conc(c),
                   "fund": float(x.get("fund") or 0), "zbc": int(x.get("zbc") or 0),
                   "fbt": int(x.get("fbt") or 0)})
-# ---- 连板高度 / 反包板（用历史涨停/炸板池判定，不靠猜） ----
+# ---- 连板高度 / 反包板（用**带代码的池历史**逐日回溯；不靠猜） ----
+# 口径（v6.79 修正）：连板 = 昨日涨停 ∩ 今日涨停，再向前逐日连续；
+#   旧实现用 `_rv_data.json` 的 hist，而该缓存只到 11-25（缺 11-26）→ 连板少算 18 家
+#   （2026-11-27：真连板 29 家，旧口径只报 11 家）。现优先用 pool_history_ths.json 的 zt_codes。
+ZT_BY_DATE = {}
+ZBC_BY_DATE = {}
+try:
+    for _it in json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8")):
+        if _it.get("date") and _it.get("zt_codes"):
+            ZT_BY_DATE[_it["date"]] = set(_it["zt_codes"])
+except Exception:  # noqa: BLE001
+    pass
 HIST = {}
 try:
     HIST = (json.load(open("_rv_data.json", encoding="utf-8")).get("hist") or {})
+    for _d, _h in HIST.items():
+        if _h.get("zb_pool"):
+            ZBC_BY_DATE[_d] = {str(x.get("c") or x.get("code") or "").zfill(6)
+                               for x in _h["zb_pool"]}
+        if _d not in ZT_BY_DATE and _h.get("zt_pool"):
+            ZT_BY_DATE[_d] = {str(x.get("c") or x.get("code") or "").zfill(6)
+                              for x in _h["zt_pool"]}
 except Exception:  # noqa: BLE001
     pass
-DATES = sorted(HIST)
+DATES = sorted(ZT_BY_DATE)
+# 历史缓存里没有「今日」时，用本轮抓取结果补上，保证从「前一交易日」起算
+if D not in ZT_BY_DATE and today_codes:
+    ZT_BY_DATE[D] = set(today_codes)
+    DATES = sorted(ZT_BY_DATE)
 
-def _prev_dates(d, n=12):
-    i = DATES.index(d) if d in DATES else len(DATES)
-    return DATES[max(0, i - n):i][::-1]        # 由近及远
+
+def _prev_dates(d, n=15):
+    """d 之前（不含 d）的日期，由近及远；d 不在历史里时按日期比较取更早者。"""
+    if d in DATES:
+        i = DATES.index(d)
+        return DATES[max(0, i - n):i][::-1]
+    earlier = [x for x in DATES if x < d]
+    return earlier[-n:][::-1]
+
 
 PD = _prev_dates(D)
 
+
 def _in_pool(d, key, code):
-    for x in ((HIST.get(d) or {}).get(key) or []):
-        if str(x.get("c") or x.get("code") or "").zfill(6) == code:
-            return True
-    return False
+    if key == "zt_pool":
+        return code in ZT_BY_DATE.get(d, ())
+    return code in ZBC_BY_DATE.get(d, ())
+
 
 for r in rows:
     c = r["code"]
     n = 0
-    for d in PD:                                # 连续涨停天数
+    for d in PD:                                # 连续涨停天数（从**前一交易日**起算）
         if _in_pool(d, "zt_pool", c):
             n += 1
         else:

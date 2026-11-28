@@ -31,7 +31,11 @@ OUT = os.path.join("data", "cache", "pool_history_ths.json")
 
 
 def fetch_day(date: str) -> dict:
-    """单日：聚合统计 + 涨停池明细（**统一抓取**：`src/data/ths_pool.py`）。"""
+    """单日：聚合统计 + 涨停池明细（**统一抓取**：`src/data/ths_pool.py`）。
+
+    额外保存 `zt_codes`（当日涨停代码）——供「连板=昨涨停∩今涨停」逐日回溯，
+    避免依赖只到某日的历史缓存（曾因 `_rv_data.json` 缺 11-26 导致连板少算 18 家）。
+    """
     from src.data.ths_pool import FIELDS_BASIC, fetch_limit_pool
 
     r = fetch_limit_pool(date, fields=FIELDS_BASIC, sleep=0.2)
@@ -39,6 +43,7 @@ def fetch_day(date: str) -> dict:
         return {}
     st = parse_pool_stats(r["payload"], r["rows"])
     st["date"] = date
+    st["zt_codes"] = sorted({str(x.get("code")).zfill(6) for x in r["rows"] if x.get("code")})
     return st
 
 def load_existing() -> dict:
@@ -68,7 +73,8 @@ def main() -> None:
     ok = 0
     LOG = os.path.join("data", "cache", "pool_history_ths.jsonl")
     for n, d in enumerate(dates, 1):
-        if d in hist and hist[d].get("zt") is not None and not only:
+        if (d in hist and hist[d].get("zt") is not None and hist[d].get("zt_codes")
+                and not only):
             continue
         try:
             st = fetch_day(d)

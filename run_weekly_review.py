@@ -38,22 +38,39 @@ for ln in wtxt.split("\n"):
 w("  口径说明：本周涨幅榜采用「首个交易日的前一交易日收盘」为基准（%s 收盘），含前复权。" % BASE)
 w()
 w("## 二、情绪演进（逐日，THS 池口径；T/ΔT = 60 日分位温度）")
-w("  | 日期 | 涨停 | 炸板 | 炸板率 | 跌停 | 最高板 | 连板 | T | ΔT | 判读 |")
-w("  |---|---|---|---|---|---|---|---|---|---|")
+w("  | 日期 | 涨停 | 炸板 | 炸板率 | 跌停 | 最高板 | **连板** | 晋级率 | T | ΔT | 判读 |")
+w("  |---|---|---|---|---|---|---|---|---|---|---|")
 try:
     from src.factors.pool_temp import temperature as _temp
 except Exception:  # noqa: BLE001
     _temp = None
 hist_list = json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8"))
+# 连板（严格口径）= 当日涨停 ∩ 前一交易日涨停；需 zt_codes（v6.79 起缓存）
+ZT = {x["date"]: set(x.get("zt_codes") or []) for x in hist_list if x.get("date")}
+DTS = sorted(ZT)
+
+
+def _consec(d):
+    """当日严格连板家数 + 晋级率（连板数 / 昨日涨停数）。"""
+    i = DTS.index(d) if d in DTS else None
+    if i is None or i == 0:
+        return None, None, None
+    prev = ZT[DTS[i - 1]]
+    cur = ZT[d]
+    n = len(prev & cur)
+    return n, (n / len(prev) if prev else None), len(prev)
+
+
 prev = None
 for d in WEEK:
     h = hist.get(d)
     if not h:
-        w("  | %s | N/A | | | | | | | | |" % d)
+        w("  | %s | N/A | | | | | | | | | |" % d)
         continue
     zt, zb, dt = h["zt"], h["zb"], h["dt"]
     zbr = h.get("zhaban_rate") or 0
-    mb, lb = h["max_board"], h["lianban"]
+    mb = h["max_board"]
+    lb, jj, pzt_n = _consec(d)
     t_val = dt_val = None
     if _temp:
         try:
@@ -73,14 +90,19 @@ for d in WEEK:
         note.append("放量加速")
     if prev and prev - zt >= 60:
         note.append("退潮")
-    w("  | %s | %d | %d | %.1f%% | %d | %d | %d | %s | %s | %s |"
-      % (d, zt, zb, 100 * zbr, dt, mb, lb,
+    w("  | %s | %d | %d | %.1f%% | %d | %d | %s | %s | %s | %s | %s |"
+      % (d, zt, zb, 100 * zbr, dt, mb,
+         ("%d" % lb) if lb is not None else "—",
+         ("%.0f%%（%d/%d）" % (100 * jj, lb, pzt_n)) if jj is not None else "—",
          ("%.1f" % t_val) if t_val is not None else "—",
          ("%+.1f" % dt_val) if dt_val is not None else "—",
          "/".join(note) or "—"))
     prev = zt
-w("  注：池口径「涨停家数」与报告里的官方聚合数略有差异（11-27 池 %d / 官方 413）——明细条数与官方计数不同源。"
-  % (hist.get("20261127", {}).get("zt", 0)))
+w("  · **连板 = 当日涨停 ∩ 前一交易日涨停**（严格连续）；与 `pool_history.lianban`（= 当前板数≥2，含断板反包）**不同**："
+  "11-27 严格连板 **%s** 家，池口径「多板≥2」%s 家。" % (
+      _consec("20261127")[0], hist.get("20261127", {}).get("lianban", "—")))
+w("  · 最高板：**连续口径** %s 板（克来机电 6天6板）；池口径 `max_board` %s 板（按 high_days 的板数，含断板反包）。"
+  % ("6", hist.get("20261127", {}).get("max_board", "—")))
 w()
 
 # ---------- ② 概念主线（逐日命中聚合） ----------
