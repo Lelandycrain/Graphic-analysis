@@ -517,7 +517,7 @@ SP.record("当日成交额", _AMT_SRC,
           "" if _AMT_SRC == "ths" else "THS today.js 未返回，降级新浪简版行情")
 
 log("# %s（%s）复盘｜同花顺口径 + 26 因素项" % (D, WD))
-for _w in (globals().get("_WARN") or []):
+for _w in (_WARN0 + (globals().get("_WARN") or [])):
     log("⚠️ %s" % _w)
 log("数据源优先级：**同花顺 > 东财 > 其他**（§0.5）；本报告实际使用 —— "
     "涨停池=THS｜**炸板/跌停家数=THS 池聚合（open_num / limit_down_count）**，个股明细=东财｜指数/成交额=新浪（沪深京）｜"
@@ -921,7 +921,29 @@ log()
 log("## 资金面（同花顺，按**净额**排序；免登录）")
 SP.record("板块资金流", "ths")     # /funds/gnzjl|hyzjl（field/je 排序）
 SP.record("龙虎榜", "ths")         # /market/longhu/
-SP.record("C1财务", "sina", "THS F10 无结构化财报字段（v6.32 实测），走新浪 vFD")
+_C1SRC = {}
+try:
+    _fm = json.load(io.open("data/cache/fin_metrics.json", encoding="utf-8"))
+    for _v in _fm.values():
+        _s = ((_v or {}).get("fin_src") or "unknown")
+        _C1SRC[_s] = _C1SRC.get(_s, 0) + 1
+except Exception:  # noqa: BLE001
+    pass
+_n_ths, _n_sina = _C1SRC.get("ths", 0), _C1SRC.get("sina", 0)
+_n_total = sum(_C1SRC.values())
+_n_known = _n_ths + _n_sina
+if _n_total and _n_ths >= 0.9 * _n_total:
+    SP.record("C1财务", "ths")
+    if _n_sina:
+        SP.record("C1财务", "sina", "%d 只 THS 财务解析失败降级新浪（THS %d 只）" % (_n_sina, _n_ths))
+elif _n_known:
+    SP.record("C1财务", "sina",
+              "来源标记不全：THS %d / 新浪 %d / 未标记 %d（THS 占比 <90%%，按多数源标注）"
+              % (_n_ths, _n_sina, _C1SRC.get("unknown", 0)))
+else:
+    SP.record("C1财务", "sina",
+              "当前 fin_metrics 缓存由 v6.84 前生成、**无来源标记**；THS 财务解析已于 v6.85 接入，"
+              "跑一次 `py run_fin_metrics.py --date %s` 即切 THS" % D)
 SP.record("C3估值", "tencent", "THS F10 估值非结构化；腾讯批量 40 只/请求")
 SP.record("外围指数", "tencent")
 SP.record("ETF行情", "tencent")
@@ -1108,8 +1130,8 @@ log("  日线补抓：%s｜基准指数：%s" % (
     "本轮跳过（由 run_review_prefetch.py 预取完成）" if "--no-fetch" in sys.argv
     else DEV_ENSURE.get("_", "-"),
                                 "、".join("%s(%d)" % (k, len(v)) for k, v in DEV_STAT.items()) or "N/A"))
-log("  跌停口径：东财 %d 家｜THS 池 %s（THS 该接口的 limit_down_count 时有时无 → 以标注为准，不强行合并）"
-    % (dt_n, ("%d 家" % THS_DT) if THS_DT is not None else "未返回"))
+log("  跌停口径：**THS 池 %s（首选）**｜东财明细 %d 家；差异属两家口径不同，以 THS 家数为准"
+    % (("%d 家" % THS_DT) if THS_DT is not None else "未返回/降级东财", dt_n))
 
 log("  最高板口径：当前连板 %d 板｜池历史 max_board（按 high_days）%s 板"
     % (max((r["lbc"] for r in rows), default=0), POOL_MAX if POOL_MAX else "N/A"))

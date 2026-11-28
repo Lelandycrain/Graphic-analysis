@@ -5,6 +5,7 @@
     py run_fin_metrics.py                 # 默认取当日涨停池里的股票
     py run_fin_metrics.py --codes 002579,600467
     py run_fin_metrics.py --date 20261125 --limit 60
+    py run_fin_metrics.py --date 20261127 --force-fin   # 强制重取财务（切换 THS 来源时用）
 产物：data/cache/fin_metrics.json   {code: {fin:{...}, val:{...}, unlock:[...], events:[...], ts:...}}
 """
 from __future__ import annotations
@@ -54,7 +55,8 @@ def main() -> None:
     def one(code: str) -> None:
         rec = cache.get(code) or {}
         try:
-            if (not rec.get("fin") or rec.get("fin_year") != year
+            if ("--force-fin" in sys.argv or not rec.get("fin")
+                    or rec.get("fin_year") != year
                     or rec.get("parse") != PARSE_VERSION):
                 # C1 财务：**同花顺优先**（api/stock/finance/{code}_main.json），失败降级新浪
                 _fin = fetch_ths_fin(code, year)
