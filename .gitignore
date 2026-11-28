@@ -33,3 +33,10 @@ data/*_log*.txt
 # 复盘流水线中间产物（每日重建，不入库）
 _rv_*.json
 config/ths_cookie.txt
+
+# 安卓构建产物与本地工具链（不入库）
+.tools/
+dist/
+android/build/
+android/local.properties
+*.iml

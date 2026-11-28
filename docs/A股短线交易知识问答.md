@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.86 | 复盘整跑暴露的 3 个问题全修：① 真 bug：报告顶部只打印 _WARN（异常时才赋值），_WARN0（取数告警：THS 降级/炸板差异/深成指/--fast）从来没打印过 … |
 | v6.87 | C1 财务切到同花顺（实测 413/413）+ 并发参数：① run_fin_metrics.py 新增 --workers（默认 4）；用 --force-fin --wor… |
 | v6.88 | 修 run_review_auto.py 的「假失败」（复盘其实成功，终端却报失败）：① 根因1：收尾判定写死 ok.get("主复盘")，但步骤键名早已改为「④ 主复盘（数据… |
 | v6.89 | 新增手机端（安卓 APP）方案 A 后端 + 移动网页：① app_server.py（零第三方依赖，标准库 ThreadingHTTPServer）：/api/health、… |
 | v6.90 | M3：PWA（可添加到主屏幕）：① web/manifest.json（standalone、竖屏、深色 theme、192/512/maskable 三个图标）；② web/… |
+| v6.91 | M4：安卓薄壳 APK（12.8KB）+ M5：GitHub Actions：① android/ 极简工程（Manifest + 一个 WebView Activity，地址… |
 
 ## 附录E 与代码的对应关系（速查）
 
