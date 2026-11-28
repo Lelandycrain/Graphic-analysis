@@ -1,0 +1,171 @@
+# -*- coding: utf-8 -*-
+"""手机端后端（**零第三方依赖**，仅标准库）。
+
+用法：
+    py app_server.py                 # 0.0.0.0:8000
+    py app_server.py --port 8100
+    $env:APP_TOKEN="xxxx"; py app_server.py    # 需要口令（手机端填同一个）
+
+接口：
+    GET  /api/health                → {ok, time, python, root}
+    GET  /api/kinds                 → 可用任务类型
+    POST /api/tasks   {kind,date}   → 提交任务，返回 {id}
+    GET  /api/tasks/<id>[?text=0]   → 查询状态/结果
+    GET  /api/latest?kind=&date=    → 最近一次结果（秒开）
+    GET  /api/running               → 正在跑的任务
+    GET  /                          → web/index.html
+    GET  /static/<file>             → web/ 下静态文件
+
+设计：手机只是客户端，Python 逻辑与数据缓存都留在本机（§0.5 数据源优先级不变）。
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import sys
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
+
+from src.web.tasks import KINDS, MANAGER  # noqa: E402
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+WEB = os.path.join(ROOT, "web")
+TOKEN = os.environ.get("APP_TOKEN", "").strip()
+CT = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
+      ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon"}
+
+
+def lan_ip() -> str:
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except Exception:  # noqa: BLE001
+        return "127.0.0.1"
+
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "GraphicAnalysis/1.0"
+    protocol_version = "HTTP/1.1"
+
+    def _send(self, code: int, body: bytes, ctype: str = "application/json; charset=utf-8"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, obj, code: int = 200):
+        self._send(code, json.dumps(obj, ensure_ascii=False, default=str).encode("utf-8"))
+
+    def _auth_ok(self, qs: dict) -> bool:
+        if not TOKEN:
+            return True
+        tok = self.headers.get("X-Token") or (qs.get("token", [""])[0])
+        return tok == TOKEN
+
+    def log_message(self, fmt, *args):
+        return
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type,X-Token")
+        self.send_header("Access-Control-Allow-Methods", "GET,POST,OPTIONS")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        path, _, raw = self.path.partition("?")
+        qs = urllib.parse.parse_qs(raw)
+        if path == "/api/health":
+            return self._json({"ok": True, "python": sys.version.split()[0], "root": ROOT,
+                               "token": bool(TOKEN)})
+        if not self._auth_ok(qs):
+            return self._json({"error": "token 无效"}, 401)
+        if path == "/api/kinds":
+            return self._json({k: v["label"] for k, v in KINDS.items()})
+        if path == "/api/running":
+            return self._json({"running": MANAGER.list_running()})
+        if path == "/api/latest":
+            kind = (qs.get("kind") or [""])[0]
+            date = (qs.get("date") or [""])[0]
+            r = MANAGER.latest(kind, date)
+            return self._json(r or {"error": "无结果"}, 200 if r else 404)
+        if path.startswith("/api/tasks/"):
+            tid = path.rsplit("/", 1)[-1]
+            r = MANAGER.get(tid, with_text=(qs.get("text", ["1"])[0] != "0"))
+            return self._json(r or {"error": "任务不存在"}, 200 if r else 404)
+        if path in ("/", "/index.html"):
+            return self._static("index.html")
+        if path.startswith("/static/"):
+            return self._static(path[len("/static/"):])
+        return self._json({"error": "not found", "path": path}, 404)
+
+    def do_POST(self):
+        path, _, raw = self.path.partition("?")
+        qs = urllib.parse.parse_qs(raw)
+        if not self._auth_ok(qs):
+            return self._json({"error": "token 无效"}, 401)
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else b"{}"
+        try:
+            data = json.loads(body.decode("utf-8") or "{}")
+        except Exception:  # noqa: BLE001
+            data = {}
+        if path == "/api/tasks":
+            kind = str(data.get("kind") or "").strip()
+            date = str(data.get("date") or "").strip()
+            try:
+                return self._json(MANAGER.submit(kind, date))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+        return self._json({"error": "not found", "path": path}, 404)
+
+    def _static(self, name: str):
+        name = name.replace("\\", "/").lstrip("/")
+        if ".." in name:
+            return self._json({"error": "bad path"}, 400)
+        p = os.path.join(WEB, name)
+        if not os.path.exists(p):
+            return self._json({"error": "静态文件不存在", "file": name}, 404)
+        ext = os.path.splitext(p)[1].lower()
+        with open(p, "rb") as f:
+            self._send(200, f.read(), CT.get(ext, "application/octet-stream"))
+
+
+def main() -> None:
+    port = 8000
+    args = sys.argv[1:]
+    if "--port" in args:
+        port = int(args[args.index("--port") + 1])
+    srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
+    ip = lan_ip()
+    print("=" * 56)
+    print("复盘 APP 后端已启动")
+    print("  本机访问： http://127.0.0.1:%d/" % port)
+    print("  手机访问： http://%s:%d/   （同一 Wi-Fi）" % (ip, port))
+    print("  口令：%s" % ("已启用（APP_TOKEN）" if TOKEN else "未启用（APP_TOKEN 为空）"))
+    print("=" * 56, flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止")
+
+
+if __name__ == "__main__":
+    main()

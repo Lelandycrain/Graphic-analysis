@@ -1,0 +1,146 @@
+# -*- coding: utf-8 -*-
+"""任务执行层：把现有命令行脚本包成「提交 → 后台跑 → 轮询状态 → 取结果」。
+
+设计要点（**不修改现有脚本**）
+    * 只用标准库（无 fastapi/uvicorn 依赖），受限环境也能跑；
+    * 每个任务一个线程执行 `subprocess.run([python, "run_xxx.py", ...])`；
+    * 结果 = 脚本 stdout/stderr + 产物文件（`output/*.txt`）大小与文本；
+    * 单用户场景：全局 `MANAGER`，带锁；同一 kind+date 已在跑则复用。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import io
+import os
+import subprocess
+import sys
+import threading
+import uuid
+from typing import Any, Dict, List, Optional
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+PY = sys.executable or "py"
+
+# kind → 脚本 / 参数模板 / 预期产物 / 超时 / 显示名
+KINDS: Dict[str, Dict[str, Any]] = {
+    "review": {"script": "run_review_auto.py", "args": ["{date}"],
+               "out": "output/review_{date}_ths.txt", "timeout": 1800, "label": "每日复盘（一键）"},
+    "review_fast": {"script": "run_review_auto.py",
+                    "args": ["{date}", "--skip-fin", "--skip-prefetch", "--fast"],
+                    "out": "output/review_{date}_ths.txt", "timeout": 900, "label": "每日复盘（快速）"},
+    "hist": {"script": "run_review_hist.py", "args": ["{date}"],
+             "out": "output/review_{date}_hist.txt", "timeout": 900, "label": "历史日复盘"},
+    "weekly": {"script": "run_weekly_review.py", "args": [],
+               "out": "output/weekly_review_{date}.txt", "timeout": 900, "label": "本周复盘"},
+    "intraday": {"script": "run_intraday_main.py", "args": [],
+                 "out": "output/intraday_main.txt", "timeout": 600, "label": "盘中实时"},
+    "dryrun": {"script": "run_review_auto.py", "args": ["--dry-run"], "out": "",
+               "timeout": 120, "label": "计划（dry-run）"},
+}
+
+
+class Task:
+    def __init__(self, kind: str, date: str):
+        self.id = uuid.uuid4().hex[:12]
+        self.kind = kind
+        self.date = date
+        self.status = "queued"          # queued → running → done / error
+        self.started = dt.datetime.now().isoformat(timespec="seconds")
+        self.finished: Optional[str] = None
+        self.returncode: Optional[int] = None
+        self.stdout = ""
+        self.stderr = ""
+        self.output = ""
+        self.output_size = 0
+        self.error: Optional[str] = None
+
+    def as_dict(self, with_text: bool = True) -> Dict[str, Any]:
+        d = {"id": self.id, "kind": self.kind,
+             "label": KINDS.get(self.kind, {}).get("label", self.kind),
+             "date": self.date, "status": self.status, "started": self.started,
+             "finished": self.finished, "returncode": self.returncode,
+             "output": self.output, "output_size": self.output_size, "error": self.error}
+        if with_text:
+            d["stdout"] = self.stdout
+            d["stderr"] = self.stderr
+            d["result_text"] = self._read_output() if self.status == "done" else ""
+        return d
+
+    def _read_output(self) -> str:
+        if not self.output or not os.path.exists(self.output):
+            return ""
+        try:
+            return io.open(self.output, encoding="utf-8", errors="replace").read()
+        except Exception:  # noqa: BLE001
+            return ""
+
+
+class TaskManager:
+    def __init__(self) -> None:
+        self._tasks: Dict[str, Task] = {}
+        self._lock = threading.Lock()
+        self._latest: Dict[str, str] = {}
+
+    def get(self, tid: str, with_text: bool = True) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            t = self._tasks.get(tid)
+        return t.as_dict(with_text) if t else None
+
+    def latest(self, kind: str, date: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            tid = self._latest.get("%s:%s" % (kind, date))
+            t = self._tasks.get(tid) if tid else None
+        return t.as_dict(True) if t else None
+
+    def list_running(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            return [t.as_dict(False) for t in self._tasks.values()
+                    if t.status in ("queued", "running")]
+
+    def submit(self, kind: str, date: str = "") -> Dict[str, Any]:
+        if kind not in KINDS:
+            raise ValueError("未知任务类型：%s（可选 %s）" % (kind, ",".join(KINDS)))
+        date = date or dt.datetime.now().strftime("%Y%m%d")
+        key = "%s:%s" % (kind, date)
+        with self._lock:
+            old = self._tasks.get(self._latest.get(key, ""))
+            if old and old.status in ("queued", "running"):
+                return {"reused": True, **old.as_dict(False)}
+            t = Task(kind, date)
+            self._tasks[t.id] = t
+            self._latest[key] = t.id
+        threading.Thread(target=self._run, args=(t,), daemon=True).start()
+        return {"reused": False, **t.as_dict(False)}
+
+    def _run(self, t: Task) -> None:
+        spec = KINDS[t.kind]
+        args = [a.format(date=t.date) for a in spec["args"]]
+        cmd = [PY, spec["script"]] + [a for a in args if a]
+        t.status = "running"
+        try:
+            p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace",
+                               timeout=spec["timeout"])
+            t.returncode = p.returncode
+            t.stdout = (p.stdout or "")[-20000:]
+            t.stderr = (p.stderr or "")[-8000:]
+            t.output = spec["out"].format(date=t.date) if spec["out"] else ""
+            t.output_size = (os.path.getsize(t.output)
+                             if t.output and os.path.exists(t.output) else 0)
+            # run_review_auto 的 1 表示某步失败；有产物仍算 done（手机要看报告）
+            if p.returncode == 0 or (p.returncode in (1, 2) and t.output_size > 0):
+                t.status = "done"
+            else:
+                t.status = "error"
+                t.error = "返回码 %s" % p.returncode
+        except subprocess.TimeoutExpired:
+            t.status = "error"
+            t.error = "超时（>%ss）" % spec["timeout"]
+        except Exception as e:  # noqa: BLE001
+            t.status = "error"
+            t.error = "%s: %s" % (type(e).__name__, e)
+        finally:
+            t.finished = dt.datetime.now().isoformat(timespec="seconds")
+
+
+MANAGER = TaskManager()

@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.84 | §0.5 ⑦-1 机制化（不再靠记性）：src/data/source_priority.py 新增 FIELDS 字段级登记表（首选源 / 允许降级源 / 是否必须写理由，共… |
 | v6.85 | 按用户要求重核同花顺（穷举 20+ 端点）+ 全面接入台账：① 新增 src/data/ths_market.py（指数 today.js 快照/年度线成交额；涨跌幅用前收现算… |
 | v6.86 | 复盘整跑暴露的 3 个问题全修：① 真 bug：报告顶部只打印 _WARN（异常时才赋值），_WARN0（取数告警：THS 降级/炸板差异/深成指/--fast）从来没打印过 … |
 | v6.87 | C1 财务切到同花顺（实测 413/413）+ 并发参数：① run_fin_metrics.py 新增 --workers（默认 4）；用 --force-fin --wor… |
 | v6.88 | 修 run_review_auto.py 的「假失败」（复盘其实成功，终端却报失败）：① 根因1：收尾判定写死 ok.get("主复盘")，但步骤键名早已改为「④ 主复盘（数据… |
+| v6.89 | 新增手机端（安卓 APP）方案 A 后端 + 移动网页：① app_server.py（零第三方依赖，标准库 ThreadingHTTPServer）：/api/health、… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1414,6 +1414,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **红线清单** | **`run_red_line_check.py`** | 官方「N 个交易日内」口径：ratio10/ratio30 + **明日推演**（平收/涨 3%/涨 5%）→ `output/red_line_<date>.txt` |
 | **附录D 索引同步** | **`scripts/sync_revision_index.py`** | 把《修订记录》末 5 条同步到主文档附录D；`--check` 只校验 |
 | **历史日复盘** | **`run_review_hist.py`** | 任意历史交易日：THS 历史涨停池 + 连板(昨∩今) + 行业/概念/地域 + 催化词频 + 首封节奏 + 梯队 + dev/红线（本地 pkl + `index_dev`）+ **成交额（THS 指数年度线 `zs_1A0001`/`zs_399106` ＋ 北证用东财 push2his）** + **炸板/跌停家数（THS 池聚合 `history_num`/`open_num`/`limit_down_count`，历史 date 有效）**；仅**资金流/龙虎榜/外围 ETF/新闻/T-ΔT** 标 N/A |
+| **手机端后端（APP）** | **`app_server.py`** + `src/web/tasks.py` | **零第三方依赖**（标准库 http.server）把脚本包成任务：`POST /api/tasks {kind,date}` → 后台跑 `run_review_auto/run_review_hist/run_weekly_review/run_intraday_main` → `GET /api/tasks/<id>` 取状态与报告文本；`/api/health`、`/api/latest`、`/api/running`；静态托管 `web/`（手机端 UI）；`APP_TOKEN` 可选口令 |
 | **X4 仓位/风险预算** | `src/strategy/risk_budget.py` | `kelly_risk` / `position_from_risk`：仓位 = 风险 ÷ 止损；凯利仅作上限参考；验证：`run_position_study.py`（**凯利（风险口径）→ 换算仓位** + **单笔风险扫描（终值/回撤/破产率）** + 负期望对照（蒙特卡洛）） |
 | **I6 增量资金** | `src/factors/capital_flow.py` | `northbound_flow` / `fetch_northbound`（北向已停实时披露 → 现以 ETF 代理，见 16.6）；验证：`run_flow_study_once.py`（北向 20 日累计→5/20 日（**+ 绝对额分档**）+ 新发基金→次月 + 宽基 ETF→次月 + **正交性** + **假零检测**） |
 | **C3 个股估值** | `src/factors/stock_valuation.py` | `stock_value_em` / `fetch_stock_valuation`（个股级有效、市场级无效；现接腾讯 PE/PB）；验证：`run_valuation_stock_study.py`（**PE 分位五档 → T+5/T+20（按日 cluster）** + 时间序列 IC + 当前读数） |
