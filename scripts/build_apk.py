@@ -22,6 +22,9 @@ BUILD = os.path.join(SRC, "build")
 DIST = os.path.join(ROOT, "dist")
 PKG = "com.leland.reviewapp"
 APK_NAME = "ReviewApp-debug.apk"
+EXE = ".exe" if os.name == "nt" else ""      # Windows 的 build-tools 带 .exe，Linux 不带
+AAPT = os.path.join(BT, "aapt" + EXE)
+ZIPALIGN = os.path.join(BT, "zipalign" + EXE)
 
 
 def jtool(name: str) -> str:
@@ -54,7 +57,7 @@ def main() -> None:
     res = os.path.join(SRC, "res")
 
     # ① 生成 R.java
-    run([os.path.join(BT, "aapt.exe"), "package", "-f", "-m",
+    run([AAPT, "package", "-f", "-m",
          "-J", os.path.join(BUILD, "gen"), "-M", manifest, "-S", res, "-I", jar])
 
     # ② 编译 Java（兼容 JDK8 与 JDK9+：9+ 用 --release 8，不能用 -bootclasspath）
@@ -103,16 +106,14 @@ def main() -> None:
 
     # ④ 打包资源 + manifest（未签名）
     unsigned = os.path.join(BUILD, "unsigned.apk")
-    run([os.path.join(BT, "aapt.exe"), "package", "-f", "-M", manifest, "-S", res,
-         "-I", jar, "-F", unsigned])
+    run([AAPT, "package", "-f", "-M", manifest, "-S", res, "-I", jar, "-F", unsigned])
 
     # ⑤ 放入 classes.dex（用 zip 追加）
-    run([os.path.join(BT, "aapt.exe"), "add", unsigned,
-         os.path.join(BUILD, "dex", "classes.dex")])
+    run([AAPT, "add", unsigned, os.path.join(BUILD, "dex", "classes.dex")])
 
     # ⑥ 对齐
     aligned = os.path.join(BUILD, "aligned.apk")
-    run([os.path.join(BT, "zipalign.exe"), "-f", "4", unsigned, aligned])
+    run([ZIPALIGN, "-f", "4", unsigned, aligned])
 
     # ⑦ debug 签名
     ks = os.path.join(BUILD, "debug.keystore")
@@ -122,8 +123,11 @@ def main() -> None:
              "-keysize", "2048", "-validity", "10000", "-dname",
              "CN=Android Debug,O=Android,C=US"])
     out = os.path.join(DIST, APK_NAME)
-    run([os.path.join(BT, "apksigner.bat"), "sign", "--ks", ks, "--ks-pass", "pass:android",
-         "--key-pass", "pass:android", "--out", out, aligned])
+    # 跨平台签名：直接调 lib/apksigner.jar（Windows 的 apksigner.bat 在 Linux 不存在）
+    run([jtool("java"), "-cp", os.path.join(BT, "lib", "apksigner.jar"),
+         "com.android.apksigner.ApkSignerTool", "sign",
+         "--ks", ks, "--ks-pass", "pass:android", "--key-pass", "pass:android",
+         "--out", out, aligned])
     print("\n完成：%s（%.1f KB）" % (out, os.path.getsize(out) / 1024), flush=True)
 
 
