@@ -78,7 +78,9 @@ def main() -> None:
         except Exception as e:  # noqa: BLE001
             print("%s ERR %s" % (code, type(e).__name__))
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    _wk = int(args[args.index("--workers") + 1]) if "--workers" in args else 4
+    print("并发 %d" % _wk)
+    with ThreadPoolExecutor(max_workers=_wk) as ex:
         list(ex.map(one, codes))
     save_cache(cache)
     if _C1.get("ths"):

@@ -932,7 +932,9 @@ except Exception:  # noqa: BLE001
 _n_ths, _n_sina = _C1SRC.get("ths", 0), _C1SRC.get("sina", 0)
 _n_total = sum(_C1SRC.values())
 _n_known = _n_ths + _n_sina
-if _n_total and _n_ths >= 0.9 * _n_total:
+if _n_ths and not _n_sina:      # 已标记的都来自 THS（未标记属旧日期条目，不算降级）
+    SP.record("C1财务", "ths")
+elif _n_total and _n_ths >= 0.9 * _n_total:
     SP.record("C1财务", "ths")
     if _n_sina:
         SP.record("C1财务", "sina", "%d 只 THS 财务解析失败降级新浪（THS %d 只）" % (_n_sina, _n_ths))
