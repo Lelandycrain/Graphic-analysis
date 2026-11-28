@@ -171,12 +171,27 @@ def ths_conc(code, k=3):
 from src.data.sina_quotes import index_amount, index_snapshot  # noqa: E402
 
 IDX = {}
+_IDX_SRC = "ths"
 try:
-    for _nm, _v in index_snapshot().items():
-        IDX[_nm] = (_v["close"], _v["pct"])
-except Exception as e:  # noqa: BLE001
-    log("[warn] 指数快照 %s" % type(e).__name__)
-SP.record("指数快照", "sina", "THS v6/realhead 对指数返回 502（实测），改用新浪简版行情")
+    from src.data.ths_market import market_snapshot as _ths_snap
+    _ts = _ths_snap()                       # 上证 / 创业板指 / 创业板综 / 深证综指
+except Exception:  # noqa: BLE001
+    _ts = {}
+try:
+    _sn = index_snapshot()                  # 新浪：补深成指等 THS 缺口
+except Exception:  # noqa: BLE001
+    _sn = {}
+for _nm, _v in _sn.items():
+    IDX[_nm] = (_v["close"], _v["pct"])
+for _nm in ("上证", "创业板"):                # THS 覆盖（同指数两源差 <0.01%）
+    if _nm in _ts:
+        IDX[_nm] = (_ts[_nm]["close"], _ts[_nm]["pct"])
+if not _ts:
+    _IDX_SRC = "sina"
+SP.record("指数快照", _IDX_SRC,
+          "" if _IDX_SRC == "ths" else "THS today.js 全部取不到，降级新浪简版行情")
+if _IDX_SRC == "ths" and "深成" in IDX:
+    _WARN0.append("深成指用新浪：THS zs_399001 返回 502（该指数 THS 无端点）")
 
 
 def board_of(hd):
@@ -443,13 +458,31 @@ except Exception as _e:  # noqa: BLE001
 
 # ---------- 全市场成交额（统一入口：沪深京三市，亿元） ----------
 AMT = {}
+_AMT_SRC = "ths"
 try:
-    AMT = index_amount()
-    SP.record("当日成交额", "sina",
-              "THS 当日累计成交额走 today.js（已在 run_intraday_amount 用）；本脚本沿用新浪沪深京简版，"
-              "两源 2026-11 交叉验证差 <0.1%")
+    from src.data.ths_market import market_amount as _ths_amt
+    _a = _ths_amt()
+    if _a.get("sh"):
+        AMT = {"sh": _a["sh"], "sz": _a["sz"], "hs": _a["hs"]}
 except Exception:  # noqa: BLE001
     pass
+if not AMT:
+    _AMT_SRC = "sina"
+    try:
+        AMT = index_amount()
+    except Exception:  # noqa: BLE001
+        pass
+try:                                        # 北证：THS zs_899050 404/504 → 新浪简版
+    _bj = index_amount().get("bj") or 0.0
+except Exception:  # noqa: BLE001
+    _bj = 0.0
+if _bj:
+    AMT["bj"] = _bj
+    AMT["hsz"] = AMT.get("hs", 0) + _bj
+    AMT["total"] = AMT["hsz"]
+    SP.record("北证成交额", "sina", "THS zs_899050 返回 404/504（实测），用新浪 s_bj899050")
+SP.record("当日成交额", _AMT_SRC,
+          "" if _AMT_SRC == "ths" else "THS today.js 未返回，降级新浪简版行情")
 
 log("# %s（%s）复盘｜同花顺口径 + 26 因素项" % (D, WD))
 for _w in (globals().get("_WARN") or []):

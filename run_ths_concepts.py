@@ -228,6 +228,11 @@ def build_industries(sc: Dict[str, Any]) -> Dict[str, Any]:
 
 def main(limit: int = 0, build_only: bool = False, sleep: float = 0.12,
          workers: int = 1) -> int:
+    from src.data import source_priority as SP
+    SP.record("行业概念地域", "ths")   # F10 逐股反查（concept/company/field.html）
+    if SP.violations():
+        print("⚠️ 数据源违规（§0.5）：%s" % SP.violations())
+        raise SystemExit(2)
     sc = load_sc()
     data = sc.setdefault("data", {})
     if build_only:
