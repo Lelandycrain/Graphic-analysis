@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.89 | 新增手机端（安卓 APP）方案 A 后端 + 移动网页：① app_server.py（零第三方依赖，标准库 ThreadingHTTPServer）：/api/health、… |
 | v6.90 | M3：PWA（可添加到主屏幕）：① web/manifest.json（standalone、竖屏、深色 theme、192/512/maskable 三个图标）；② web/… |
 | v6.91 | M4：安卓薄壳 APK（12.8KB）+ M5：GitHub Actions：① android/ 极简工程（Manifest + 一个 WebView Activity，地址… |
 | v6.92 | CI 转绿（首次推送暴露：全量 pytest 在 CI 上必失败）：仓库不含 data/cache（体积大、不入库），而 tests 里有一部分要读本地缓存/外部接口 → 首次… |
 | v6.93 | CI 出 APK 修复（跨平台）：scripts/build_apk.py 原先写死 Windows 工具名（aapt.exe / zipalign.exe / apksign… |
+| v6.94 | CI 出包收口：v6.93 的 apk job 已能成功构建 APK（aapt→javac→d8→zipalign→apksigner 全绿），仅 上传 APK 到 Relea… |
 
 ## 附录E 与代码的对应关系（速查）
 
