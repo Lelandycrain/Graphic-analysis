@@ -288,12 +288,24 @@
 
 
 > **⑦-1 硬规则（v6.83，踩过坑写进来）**：**同花顺有等价端点时必须先用同花顺**，禁止「没找到就换源」。
-> 已知可用且**曾被我误判为不存在**的同花顺端点：
-> · **历史成交额** = `d.10jqka.com.cn/v6/line/zs_{code}/01/{year}.js`（字段 7 = 成交额；沪 `zs_1A0001`、深 `zs_399106`）；
-> · **炸板/跌停家数** = 涨停池 payload 的 `limit_up_count.today.open_num` / `limit_down_count.today.num`（历史 date 有效）；
-> · **个股所属行业/概念/地域** = F10 逐股反查（`run_ths_concepts.py`，5657 只）；
-> · **龙虎榜** = `/market/longhu/`（**仅当日**，历史需每日落盘）。
-> 确证 THS 无该端点才可降级（如北证50 成交额：THS 404 → 东财 `push2his secid=0.899050`），
+> **实测结论（2026-11-28，逐个端点验证；免登录）**
+>
+> | 数据 | THS 是否可用 | 端点 / 说明 |
+> |---|---|---|
+> | 涨停池（含理由/首封/封单/开板次数） | ✅ | `dataapi/limit_up/limit_up_pool`（历史 `date` 有效） |
+> | 炸板家数 / 跌停家数 | ✅ | 同接口 `limit_up_count.today.open_num` / `limit_down_count.today.num` |
+> | **炸板/跌停「个股明细」** | ❌ | 实测 5 种写法（`type=broken`、`pool=broken`、`type=down`、`limit_up_broken_pool`、`limit_down_pool`）**均返回涨停池**（100 只 / total 413 完全相同）→ 只能取家数，明细用东财 |
+> | 指数快照 | ✅ | `v6/line/zs_{code}/01/today.js`（`1A0001` 上证 / `399006` 创业板指 / `399102` 创业板综 / `399106` 深证综指） |
+> | 当日成交额（沪深） | ✅ | 同上，字段 19＝成交额（元）；沪 9,297.77 亿 / 深 10,700.17 亿 与新浪一致 |
+> | 历史成交额 | ✅ | `v6/line/zs_{code}/01/{year}.js`（字段 7＝成交额） |
+> | 个股财务（C1） | ✅ | `basic.10jqka.com.cn/api/stock/finance/{code}_main.json`（`flashData` 双重 JSON，已解析：ROE/净利同比/营收同比/负债率/毛利率/EPS） |
+> | 行业/概念/地域 | ✅ | F10 `concept.html` / `company.html` / `field.html` 逐股反查 |
+> | **深证成指** | ❌ | `zs_399001` 返回 **502**（THS 无该指数端点）→ 用新浪 |
+> | **北证50** | ❌ | `zs_899050` 404 / `today.js` 504 → 用东财 `push2his secid=0.899050` |
+> | **估值（PE/PB）** | ❌（结构化） | `api/stock/value/*.json` 与 `value.html` 均返回 **0 字节**；F10 `index.html` 有「市盈率」但需 HTML 解析 → 暂用腾讯批量 |
+> | **外围指数 / ETF** | ❌ | `data.10jqka.com.cn/global/`、`/funds/etf/`、`q.10jqka.com.cn/fund/` 全部 **404** → 用腾讯 |
+> | **龙虎榜历史** | ❌ | `/market/longhu/` 只给当日；`/longhu/20261127/` 与 `?date=` 均返回同一份当日页 → 只能**每日落盘**累积 |
+>> 确证 THS 无该端点才可降级（如北证50 成交额：THS 404 → 东财 `push2his secid=0.899050`），
 > **机制化（v6.84，别再靠记性）**：`src/data/source_priority.py` 已建 **字段级登记表 `FIELDS`**（每项：首选源 / 允许降级源 / 是否必须写理由），取数处一律 `record(字段, 实际源, 理由)`；**未登记的字段直接 KeyError**，非首选源无理由 → `violations()` 非空，报告落盘后以 **退出码 2** 判失败。报告末尾固定输出「数据源台账」段（首选源一行 + 降级逐条 + 违规标 ✗）。新增取数：先登记字段，再写代码。
 > **且必须在报告首行写明「降级原因 + 替代源」并输出告警**；两家数值不一致时以 THS 为准并记录差异。
 
@@ -1344,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.80 | 新增 run_review_hist.py（历史日复盘）：任意历史交易日只算可回溯项——THS 历史涨停池（含涨停理由/首封/板数）、连板=昨涨停∩今涨停、行业/概念/地域、催… |
 | v6.81 | 历史复盘的「成交额/炸板/跌停」补齐（实测三源）：① 成交额：同花顺指数年度线 d.10jqka.com.cn/v6/line/zs_{code}/01/{year}.js（字… |
 | v6.82 | 修「该用同花顺却走东财」的根因：① run_review_ths.py 的炸板/跌停家数改为 THS 池聚合优先（limit_up_count.today.open_num、l… |
 | v6.83 | §0.5 增「⑦-1 同花顺优先」硬规则（踩坑记录）：列出 4 个曾被误判为「THS 不存在」的端点（历史成交额=指数年度线 js、炸板/跌停家数=池 payload open… |
 | v6.84 | §0.5 ⑦-1 机制化（不再靠记性）：src/data/source_priority.py 新增 FIELDS 字段级登记表（首选源 / 允许降级源 / 是否必须写理由，共… |
+| v6.85 | 按用户要求重核同花顺（穷举 20+ 端点）+ 全面接入台账：① 新增 src/data/ths_market.py（指数 today.js 快照/年度线成交额；涨跌幅用前收现算… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1356,6 +1368,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 |---|---|---|
 | 1.2 / 1.5 | `src/factors/*`、`src/strategy/*` | 因子与规则的落点见 1.2.2 与附录A |
 | 16.3 数据源 | `src/data/ths_pool.py`、`src/data/sina_quotes.py` | 涨停池唯一实现 `fetch_limit_pool` / `limit_up_codes`（含官方聚合家数）；行情与成交额统一入口 `hq_quote` / `index_snapshot` / `index_amount`（沪深京） |
+| **指数/成交额（THS）** | **`src/data/ths_market.py`** | `today_quote`（today.js 快照）/`year_kline`（历史成交额）/ `market_snapshot`（上证/创业板，涨跌幅用前收现算）/ `market_amount`（沪深）；深成指/北证50 THS 无端点 → 新浪/东财兜底 |
 | 第 2 章（量价形态） | `src/strategy/pattern.py` | `classify_pattern` / `tag_patterns` / `pattern_series` |
 | 16.6 复盘-题材聚合 | `src/factors/review_theme.py` | `concept_landing()`（涨停 ≥5 家的概念 → 一级行业集中度/三级落点/代表股）、`name_families()`（X字辈 + 白名单尾字）、`format_landing()` |
 | 12.3.3.3 全窗口预警 | `src/factors/dev_windows.py` | `dev_windows()`（多窗口偏离）/ `official_level()`（TRIGGERED/RED/ORANGE/YELLOW）/ `rolling_forecast()`（明日推演）/ `format_dev_block()` |

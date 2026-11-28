@@ -42,7 +42,7 @@ FIELDS: Dict[str, Dict] = {
     "炸板家数": {"prefer": ("ths",), "allow": ("ths", "em"), "need_reason": True},
     "跌停家数": {"prefer": ("ths",), "allow": ("ths", "em"), "need_reason": True},
     "历史成交额": {"prefer": ("ths",), "allow": ("ths", "em", "baostock"), "need_reason": True},
-    "当日成交额": {"prefer": ("ths",), "allow": ("ths", "sina"), "need_reason": True},
+    "当日成交额": {"prefer": ("ths",), "allow": ("ths", "sina"), "need_reason": True},  # THS today.js
     "行业概念地域": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "板块资金流": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "龙虎榜": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
@@ -50,10 +50,10 @@ FIELDS: Dict[str, Dict] = {
     # —— THS 不可用（允许降级，须写理由）——
     "炸板明细": {"prefer": ("em",), "allow": ("em",), "need_reason": False},
     "跌停明细": {"prefer": ("em",), "allow": ("em",), "need_reason": False},
-    "北证成交额": {"prefer": ("ths",), "allow": ("em",), "need_reason": True},
-    "指数快照": {"prefer": ("ths",), "allow": ("sina", "tencent"), "need_reason": True},
+    "北证成交额": {"prefer": ("ths",), "allow": ("ths", "em", "sina"), "need_reason": True},
+    "指数快照": {"prefer": ("ths",), "allow": ("ths", "sina", "tencent"), "need_reason": True},
     "基准指数日线": {"prefer": ("tencent",), "allow": ("tencent", "baostock"), "need_reason": True},
-    "C1财务": {"prefer": ("sina",), "allow": ("sina", "ths"), "need_reason": True},
+    "C1财务": {"prefer": ("ths",), "allow": ("ths", "sina"), "need_reason": True},  # THS finance api json
     "C3估值": {"prefer": ("tencent",), "allow": ("tencent", "ths"), "need_reason": True},
     "外围指数": {"prefer": ("tencent",), "allow": ("tencent",), "need_reason": False},
     "ETF行情": {"prefer": ("tencent",), "allow": ("tencent",), "need_reason": False},

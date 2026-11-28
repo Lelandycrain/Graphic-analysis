@@ -19,8 +19,9 @@ from concurrent.futures import ThreadPoolExecutor
 import requests
 
 from src.data.fin_metrics import (PARSE_VERSION, append_pe_snapshot, fetch_sina_fin,
-                                  fetch_tencent, fetch_ths_page, load_cache,
+                                  fetch_tencent, fetch_ths_fin, fetch_ths_page, load_cache,
                                   parse_ths_events, parse_ths_unlock, save_cache)
+from src.data import source_priority as SP  # noqa: E402  §0.5 ⑦-1 台账
 
 UA_THS = {"User-Agent": "Mozilla/5.0", "Referer": "https://data.10jqka.com.cn/"}
 FIELDS = "199112,10,9001,330323,330324,330325,9002,330329"
@@ -48,16 +49,26 @@ def main() -> None:
 
     # 估值：腾讯批量
     val = fetch_tencent(codes)
+    _C1 = {}
 
     def one(code: str) -> None:
         rec = cache.get(code) or {}
         try:
             if (not rec.get("fin") or rec.get("fin_year") != year
                     or rec.get("parse") != PARSE_VERSION):
-                rec["fin"] = fetch_sina_fin(code, year)
+                # C1 财务：**同花顺优先**（api/stock/finance/{code}_main.json），失败降级新浪
+                _fin = fetch_ths_fin(code, year)
+                if _fin:
+                    rec["fin"], rec["fin_src"] = _fin, "ths"
+                    _C1["ths"] = _C1.get("ths", 0) + 1
+                else:
+                    rec["fin"], rec["fin_src"] = fetch_sina_fin(code, year), "sina"
+                    _C1["sina"] = _C1.get("sina", 0) + 1
                 rec["fin_year"] = year
                 rec["parse"] = PARSE_VERSION
-            rec["unlock"] = parse_ths_unlock(fetch_ths_page(code, "equity"))
+
+            _src = rec.get("fin_src") or "sina"
+            _C1[_src] = _C1.get(_src, 0) + 1   # 缓存命中也要记账            rec["unlock"] = parse_ths_unlock(fetch_ths_page(code, "equity"))
             rec["events"] = parse_ths_events(fetch_ths_page(code, "event"), limit=30)
             rec["val"] = val.get(code) or rec.get("val") or {}
             rec["ts"] = date
@@ -68,6 +79,19 @@ def main() -> None:
     with ThreadPoolExecutor(max_workers=4) as ex:
         list(ex.map(one, codes))
     save_cache(cache)
+    if _C1.get("ths"):
+        SP.record("C1财务", "ths")
+    if _C1.get("sina"):
+        SP.record("C1财务", "sina",
+                  "THS finance api 对 %d 只未返回/解析失败（THS 成功 %d 只）"
+                  % (_C1.get("sina", 0), _C1.get("ths", 0)))
+    SP.record("C3估值", "tencent", "THS F10 估值仅 HTML（value.html 返回 0 字节），腾讯批量 40 只/请求")
+    for _ln in SP.format_ledger():
+        print(_ln)
+    _v = SP.violations()
+    if _v:
+        print("⚠️ 数据源违规 %d 条（§0.5）" % len(_v))
+        raise SystemExit(2)
     snap = append_pe_snapshot(date, val)          # I3：每日 PE/PB 快照（日后算分位）
     ok_fin = sum(1 for c in codes if (cache.get(c) or {}).get("fin"))
     ok_val = sum(1 for c in codes if (cache.get(c) or {}).get("val"))

@@ -153,6 +153,50 @@ def fetch_sina_fin(code: str, year: int) -> Dict[str, Any]:
         return {}
 
 
+def fetch_ths_fin(code: str, year: int) -> Dict[str, Any]:
+    """同花顺 F10 财务 JSON（**首选**）→ 与 parse_sina_fin 同键。
+
+    接口：https://basic.10jqka.com.cn/api/stock/finance/{code}_main.json
+    结构：{"flashData": "<JSON 字符串>", ...}；解出后：
+        title = ["科目\\时间", ["净利润","元",…], ["净利润同比增长率","",…], …]
+        report = [ [日期...], [净利润序列...], [同比序列...], … ]   # 与 title[1:] 一一对应
+    取**最近一期**（report[0][0]）。
+    """
+    u = "https://basic.10jqka.com.cn/api/stock/finance/%s_main.json" % str(code).zfill(6)
+    try:
+        r = requests.get(u, headers=UA_THS, timeout=12)
+        js = r.json() or {}
+        raw = js.get("flashData")
+        obj = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        title = obj.get("title") or []
+        rep = obj.get("report") or []
+        if not title or not rep:
+            return {}
+        dates = rep[0] if isinstance(rep[0], list) else []
+        period = str(dates[0]) if dates else ""
+        m: Dict[str, Any] = {}
+        for i, t in enumerate(title[1:], start=1):
+            name = (t[0] if isinstance(t, list) and t else str(t)).strip()
+            if i >= len(rep) or not isinstance(rep[i], list) or not rep[i]:
+                continue
+            v = rep[i][0]
+            try:
+                m[name] = float(str(v).replace(",", "").replace("%", ""))
+            except Exception:  # noqa: BLE001
+                continue
+        out: Dict[str, Any] = {"period": period}
+        for k, key in (("净资产收益率", "roe"), ("加权净资产收益率", "roe_w"),
+                       ("净利润同比增长率", "profit_yoy"), ("净利润增长率", "profit_yoy"),
+                       ("营业总收入同比增长率", "revenue_yoy"), ("营业收入增长率", "revenue_yoy"),
+                       ("资产负债率", "debt_ratio"), ("销售毛利率", "gross_margin"),
+                       ("基本每股收益", "eps"), ("摊薄每股收益", "eps")):
+            if k in m and key not in out:
+                out[key] = m[k]
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 def fetch_tencent(codes: List[str], batch: int = 40) -> Dict[str, Dict[str, Any]]:
     out: Dict[str, Dict[str, Any]] = {}
     for i in range(0, len(codes), batch):
