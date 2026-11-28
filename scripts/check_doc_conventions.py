@@ -138,6 +138,8 @@ def check_other_docs(problems):
     for f in sorted(glob.glob("docs/*.md") + glob.glob("*.md")):
         if f.endswith("2.md") or f.endswith("A股短线交易知识问答.md"):
             continue
+        if f.replace("\\", "/").endswith("docs/修订记录.md"):
+            continue          # 历史记录：允许出现旧编号
         s = io.open(f, encoding="utf-8").read()
         for i, ln in enumerate(s.split("\n"), 1):
             if pat.search(ln):
@@ -320,6 +322,8 @@ def check_doc_refs(problems):
     for f in sorted(glob.glob("docs/*.md") + ["README.md"]):
         if f.endswith("2.md") or f.endswith("A股短线交易知识问答.md"):
             continue
+        if f.replace("\\", "/").endswith("docs/修订记录.md"):
+            continue          # 历史记录：允许出现已删除脚本名（可 git 追溯）
         s = io.open(f, encoding="utf-8").read()
         for i, ln in enumerate(s.split("\n"), 1):
             # 豁免：明确写「已删除/已归档」且给出 git 取回命令的历史条目
@@ -405,13 +409,17 @@ def main():
         if mod.split("/")[-1] not in appx:
             problems.append("正文引用 %s，但附录E 未登记" % mod)
 
-    # ---- 3) 修订记录 ----
+    # ---- 3) 修订记录（v6.76 起完整版在 docs/修订记录.md） ----
+    rec_path = "docs/修订记录.md"
+    rec_txt = (io.open(rec_path, encoding="utf-8").read() if os.path.exists(rec_path) else txt)
     vs = [tuple(int(x) for x in m.group(1).lstrip("v").split("."))
-          for m in re.finditer(r"^\|\s*\*\*(v[\d.]+)\*\*", txt, re.M)]
+          for m in re.finditer(r"^\|\s*\*\*(v[\d.]+)\*\*", rec_txt, re.M)]
     if vs != sorted(vs):
-        problems.append("附录D 修订记录版本非升序")
+        problems.append("修订记录版本非升序（%s）" % rec_path)
     if len(vs) != len(set(vs)):
-        problems.append("附录D 修订记录存在重复版本号")
+        problems.append("修订记录存在重复版本号（%s）" % rec_path)
+    if not vs:
+        problems.append("修订记录为空：%s" % rec_path)
 
     # ---- 4) 结构 ----
     if txt.count("```") % 2:

@@ -51,33 +51,13 @@ def log(s=""):
     O.flush()
 
 def ths_pool(date):
-    """返回 (明细, 家数, payload)。payload 里有 limit_down_count 等聚合字段。
+    """返回 (明细, 明细条数, payload)（**统一实现**：`src/data/ths_pool.py`）。"""
+    from src.data.ths_pool import fetch_limit_pool
 
-    ⚠️ 分页上限必须够大：极端行情涨停可达 400+ 家（2026-11-27 实测 404），
-    只翻 3 页（300 条）会静默截断 → 这里翻到 8 页并校验是否取满。
-    """
-    out, total, payload = [], 0, {}
-    for page in range(1, 9):
-        u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=%d&limit=100"
-             "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
-             % (page, FIELDS, date))
-        try:
-            js = requests.get(u, headers=UA_THS, timeout=12).json() or {}
-        except Exception as e:  # noqa: BLE001
-            _WARN0.append("THS 涨停池失败 %s" % type(e).__name__)
-            break
-        d = js.get("data") or {}
-        if d:
-            for _k, _v in d.items():          # 合并：后面的页可能把 limit_down_count 覆盖成 null
-                if _v not in (None, "", [], {}) or _k not in payload:
-                    payload[_k] = _v
-        pg = d.get("page") or {}
-        total = int(pg.get("total") or total)
-        info = d.get("info") or []
-        out += info
-        if not info or len(out) >= total:
-            break
-    return out, total, payload
+    r = fetch_limit_pool(date)
+    if not r["rows"]:
+        _WARN0.append("THS 涨停池为空（%s）" % date)
+    return r["rows"], int(r["total"] or len(r["rows"])), r["payload"]
 
 def em_pool(kind, date, size=400):
     try:
@@ -154,30 +134,16 @@ def ths_conc(code, k=3):
     names = (it.get("c") or []) if isinstance(it, dict) else []
     return names
 
-# ---- 指数（新浪，非东财；腾讯兜底） ----
+# ---- 指数（统一入口 src/data/sina_quotes.index_snapshot；非东财） ----
+from src.data.sina_quotes import index_amount, index_snapshot  # noqa: E402
+
 IDX = {}
-
-def _sina_idx():
-    u = "https://hq.sinajs.cn/list=s_sh000001,s_sz399001,s_sz399006"
-    r = requests.get(u, headers={"User-Agent": "Mozilla/5.0",
-                                 "Referer": "https://finance.sina.com.cn/"}, timeout=8)
-    r.encoding = "gbk"
-    for line in r.text.splitlines():
-        if "=" not in line:
-            continue
-        key, val = line.split("=", 1)
-        parts = val.strip().strip('";').split(",")
-        if len(parts) < 4:
-            continue
-        nm = {"s_sh000001": "上证", "s_sz399001": "深成", "s_sz399006": "创业板"}.get(
-            key.split("_")[-1])
-        if nm:
-            IDX[nm] = (float(parts[1]), float(parts[3]))
-
 try:
-    _sina_idx()
+    for _nm, _v in index_snapshot().items():
+        IDX[_nm] = (_v["close"], _v["pct"])
 except Exception as e:  # noqa: BLE001
-    log("[warn] 新浪指数 %s" % type(e).__name__)
+    log("[warn] 指数快照 %s" % type(e).__name__)
+
 
 def board_of(hd):
     """'4天3板' → 3；'首板' → 1"""
@@ -412,22 +378,10 @@ try:
 except Exception as _e:  # noqa: BLE001
     _WARN = ["补日线/偏离值失败 %s" % type(_e).__name__]
 
-# ---------- 全市场成交额（新浪简版行情：字段6=成交额万元；沪深口径，不含北交所） ----------
+# ---------- 全市场成交额（统一入口：沪深京三市，亿元） ----------
 AMT = {}
 try:
-    _q = requests.get("https://hq.sinajs.cn/list=s_sh000001,s_sz399001",
-                      headers={"User-Agent": "Mozilla/5.0",
-                               "Referer": "https://finance.sina.com.cn/"}, timeout=8)
-    _q.encoding = "gbk"
-    _tot = 0.0
-    for _ln in _q.text.splitlines():
-        if "=" not in _ln:
-            continue
-        _p = _ln.split("=", 1)[1].strip().strip('";').split(",")
-        if len(_p) >= 6:
-            _tot += float(_p[5]) / 1e4          # 万元 → 亿元
-    if _tot > 0:
-        AMT["hs"] = _tot
+    AMT = index_amount()
 except Exception:  # noqa: BLE001
     pass
 
@@ -435,7 +389,7 @@ log("# %s（%s）复盘｜同花顺口径 + 26 因素项" % (D, WD))
 for _w in (globals().get("_WARN") or []):
     log("⚠️ %s" % _w)
 log("数据源优先级：**同花顺 > 东财 > 其他**（§0.5）；本报告实际使用 —— "
-    "涨停池=THS｜炸板/跌停=东财（THS 无该接口）｜指数=新浪 hq｜成交额=新浪（沪深口径）｜"
+    "涨停池=THS｜炸板/跌停=东财（THS 无该接口）｜指数=新浪 hq｜成交额=新浪（沪深京三市）｜"
     "个股日线=THS 前复权｜基准指数=腾讯｜行业/概念/地域=THS 缓存｜估值=腾讯｜财务=新浪")
 log()
 
@@ -444,8 +398,9 @@ log("## ★ 关键信息（先看这一段）")
 try:
     idx_txt = " ｜ ".join("%s %+.2f%%" % (k, v[1]) for k, v in IDX.items())
     log("  **指数**：%s" % (idx_txt or "N/A"))
-    if AMT.get("hs"):
-        log("  **成交额**：沪深两市 **%.0f 亿**（新浪口径，未含北交所）" % AMT["hs"])
+    if AMT.get("hsz"):
+        log("  **成交额**：沪深京 **%.0f 亿**（沪 %.0f ｜ 深 %.0f ｜ 北 %.0f）"
+            % (AMT["hsz"], AMT["sh"], AMT["sz"], AMT["bj"]))
     zb_r = (zb_n / (zt_n + zb_n) * 100) if (zt_n + zb_n) else 0
     log("  **情绪**：涨停 **%d**｜炸板 %d（率 %.0f%%）｜**跌停 %d**%s｜最高 %d 板%s｜连板 %d｜晋级率 %.0f%%"
         % (zt_n, zb_n, zb_r, dt_n,

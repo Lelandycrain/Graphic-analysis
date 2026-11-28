@@ -64,15 +64,9 @@ cal = trading_calendar(idx_map, "2999-12-31")
 TODAY = cal[-1] if cal else None
 w("今日（指数口径）= %s" % TODAY)
 
-# ② 涨停池
-zt = []
-for pg in range(1, 9):
-    u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=%d&limit=100"
-         "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s" % (pg, F, D))
-    d = (requests.get(u, headers=UA_T, timeout=12).json() or {}).get("data") or {}
-    zt += d.get("info") or []
-    if len(zt) >= int((d.get("page") or {}).get("total") or 0) or not d.get("info"):
-        break
+# ② 涨停池（统一实现）
+from src.data.ths_pool import fetch_limit_pool  # noqa: E402
+zt = fetch_limit_pool(D)["rows"]
 
 SC = json.load(io.open("data/cache/ths_stock_concepts.json", encoding="utf-8"))["data"]
 MAIN_KW = ("华为", "算力", "AI", "人工智能", "数据中心", "东数西算", "芯片", "光模块",
@@ -88,27 +82,11 @@ cand = [x for x in zt if main_tags(str(x.get("code")).zfill(6))]
 WATCH = ["002579"]                      # 自选/待查（即使今天没涨停也要取实时价）
 codes = list(dict.fromkeys([str(x.get("code")).zfill(6) for x in cand] + WATCH))
 
-# ③ 一次性取实时价（新浪批量）
-px = {}
-for i in range(0, len(codes), 60):
-    batch = codes[i:i + 60]
-    qs = ",".join(("sh" if c[0] == "6" else "bj" if c[:2] in ("43", "83", "87", "92")
-                   else "sz") + c for c in batch)
-    try:
-        r = requests.get("https://hq.sinajs.cn/list=" + qs, headers=UA_S, timeout=12)
-        r.encoding = "gbk"
-        for ln in r.text.splitlines():
-            if "=" not in ln:
-                continue
-            c = ln.split("=")[0].split("_")[-1][2:]
-            p = ln.split("=", 1)[1].strip().strip('";').split(",")
-            if len(p) > 3:
-                try:
-                    px[c] = float(p[3])
-                except Exception:  # noqa: BLE001
-                    pass
-    except Exception:  # noqa: BLE001
-        pass
+# ③ 一次性取实时价（统一入口：src/data/sina_quotes.hq_quote）
+from src.data.sina_quotes import hq_quote  # noqa: E402
+
+_q = hq_quote(codes)
+px = {c: v["price"] for c, v in _q.items() if v.get("price")}
 w("实时价取到 %d/%d 只" % (len(px), len(codes)))
 
 

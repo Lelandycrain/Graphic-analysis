@@ -31,27 +31,15 @@ OUT = os.path.join("data", "cache", "pool_history_ths.json")
 
 
 def fetch_day(date: str) -> dict:
-    """单日：聚合统计 + 涨停池明细（用于最高板/连板家数）。"""
-    rows, payload = [], {}
-    for page in range(1, 9):
-        u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=%d&limit=100"
-             "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
-             % (page, FIELDS, date))
-        js = requests.get(u, headers=UA, timeout=12).json() or {}
-        data = js.get("data") or {}
-        payload = data or payload
-        info = data.get("info") or []
-        rows += info
-        total = int((data.get("page") or {}).get("total") or 0)
-        if len(rows) >= total or not info:
-            break
-        time.sleep(0.2)
-    if not payload:
+    """单日：聚合统计 + 涨停池明细（**统一抓取**：`src/data/ths_pool.py`）。"""
+    from src.data.ths_pool import FIELDS_BASIC, fetch_limit_pool
+
+    r = fetch_limit_pool(date, fields=FIELDS_BASIC, sleep=0.2)
+    if not r["payload"]:
         return {}
-    st = parse_pool_stats(payload, rows)
+    st = parse_pool_stats(r["payload"], r["rows"])
     st["date"] = date
     return st
-
 
 def load_existing() -> dict:
     try:
