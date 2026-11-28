@@ -1286,22 +1286,9 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 ## 附录B 数据字段与表设计（摘要）
 
-### B.1 表结构（dim / fact 分离）
-
-| 表名 | 粒度 | 主键 | 说明 |
-|---|---|---|---|
-| `dim_stock` | 股票 | `stock_code` | 基础信息（上市日、板块、行业、股本、自由流通市值、是否 ST） |
-| `dim_sector` / `dim_stock_sector` | 板块 / 股票-板块 | `sector_code` / `stock_code, sector_code` | 概念/行业板块；多对多映射（**成分会变，必须带生效日期**） |
-| `fact_daily_bar` | 个股日线 | `stock_code, trade_date` | 开高低收、量额、涨跌幅、换手、复权因子 |
-| `fact_index_bar` | 指数日线 | `index_code, trade_date` | 含偏离值基准指数 |
-| `fact_sector_bar` | 板块日线 | `sector_code, trade_date` | 板块指数/成交额 |
-| `fact_limit_up` | 涨停 | `stock_code, trade_date` | 连板数、首封/最后封板时间、封单额、炸板次数、一字板、涨停原因 |
-| `fact_lhb` | 龙虎榜 | `stock_code, trade_date, seat` | 营业部、席位类型、买卖额、净额 |
-| `fact_moneyflow` / `fact_finance` | 资金流 / 财务 | `stock_code, trade_date` / `stock_code, report_date` | 主力·超大单·北向净额；ROE·现金流·商誉·应收存货 |
-| `fact_risk` / `fact_emotion` | 排雷 / 情绪 | `stock_code, trade_date` / `trade_date` | ST·立案·解禁·减持·质押·偏离值等级；6 指标 + T + 阶段（计算表） |
-| `fact_trade_log` | 交易日志 | `trade_id` | 每笔的理由、买点类型、卖点原因、R 倍数 |
-
----
+> **已迁出**：`dim_* / fact_*` 表结构属**设计稿（项目未落库，现用 pkl/json 缓存）**，
+> 完整表定义见《[复盘脚本说明](复盘脚本说明.md)》§附录「数据表设计」。
+> 现行数据形态与来源以 [§16.6](#166-每日复盘的同花顺口径--26-因素执行标准v632-建v664-扩) 的表为准。
 
 ## 附录C 回测假设与验收指标
 
@@ -1344,11 +1331,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.70 | 红线判据按「内」字定稿（100%/200% 都用子窗口 max）+ 次日推演 + 连板口径修正：① 用户指出「连续十个交易日内」意味着区间内任一子窗口达标即成立 → 原固定 1… |
 | v6.73 | 偏离值口径命名统一为 ratio10 / ratio30（官方「N 个交易日内」），并全链路标注 n：① 官方条文以「连续 N 个交易日内」表述 → 判定与展示一律用 rati… |
 | v6.74 | 遗留问题收口：6 只未覆盖日线查明为「ST/退市整理 + 当日停牌」：① 用文件名一次判定替代逐只 glob（原 load_bars 每只做一次目录 glob，5,224 只时… |
 | v6.75 | 代码去重（阶段 A）：① 新建 src/data/ths_pool.py 作为涨停池唯一实现（fetch_limit_pool / limit_up_codes / aggre… |
 | v6.76 | 文档去重与瘦身（阶段 B/C）：主文档 2,484 → 1,500 行。① 附录D 迁出到 docs/修订记录.md（主文档只留最近 5 条索引，检查器改读外部文件）；② 16… |
+| v6.77 | 附录E / 附录B 再瘦身（主文档 1,500 → 1,455 行）：① 附录E 把 31 行「验证脚本」并入对应因子行（如 credit.py 行内附 run_credit_… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1367,85 +1354,53 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |
 | 第 6 章（龙头） | `src/factors/leader.py`、`src/strategy/leader_gate.py` | |
 | 第 7 章（情绪） | `src/factors/sentiment.py`、`src/strategy/emotion_cycle.py`、`src/factors/ths_proxy.py` | 温度 T / 6 阶段 / 5 档 cap |
-| 1.2 节 C5 筹码 | `src/factors/chips.py` | `trapped_ratio` / `avg_cost_gap` / `chips_snapshot` |
+| 1.2 节 C5 筹码 | `src/factors/chips.py` | `trapped_ratio` / `avg_cost_gap` / `chips_snapshot`；验证：`run_chip_study.py`（横截面每日 IC（位置/成本偏离/量比）+ 五档按日 cluster；**IC 级证据来自 `main.py factor-sign`**） |
 | 1.2 节 I6 风格 | `src/factors/style.py` | `style_ratio` / `style_snapshot` / `fetch_style_snapshot` |
-| 1.2 节 M1 宏观 | `src/factors/macro.py` | `fetch_macro_panel` / `macro_score` / `apply_macro_cap` / `regime_stats` |
-| 1.2 节 M6 事件 | `src/factors/events.py` | `shock_series` / `event_pressure` / `final_cap` / `shock_performance` |
-| 1.2 节 M2 货币信用 | `src/factors/credit.py` | `fetch_credit_panel` / `credit_features` / `credit_score` / `credit_playbook` |
-| M2 分档验证 | `run_credit_study_once.py` | 指数级两段 + 涨停事件级，point-in-time（面板缓存 `data/cache/credit_panel_20150101.pkl`） |
-| 1.2 节 M4 经济周期 | `src/factors/cycle_econ.py` | `fetch_econ_panel`（**按公布日索引**）/ `econ_features` / `econ_regime` / `econ_regime_series` / `release_calendar` |
-| M4 分档验证 | `run_econ_study_once.py` | 指数两段 + 涨停事件 + **按天 cluster 检验** + 公布日效应（面板缓存 `data/cache/econ_panel_20150101.pkl`） |
-| 1.2 节 M5 时间日历 | `src/factors/calendar_m5.py` | `load_trade_dates` / `find_long_holidays`（**缺口自动推导**）/ `holiday_context` / `disclosure_flags` / `expiry_flags` / `rebalance_flags` / `calendar_flags` / `calendar_playbook` |
-| 1.2 节 M6 事件层 | `src/factors/events.py` | `event_pressure` / `shock_series` / `combine_levels` / `event_playbook` / `final_cap`（**cap 全 1.0，风险靠模式白名单**） |
-| M5 / M6 验证 | `run_calendar_study_once.py`、`run_event_study_once.py` | 长假·交割·财报·解禁四段（滚动基准 + Welch t + 置换）；事件定级分布 + 指数 T+1 + 逐事件 vs 按天 cluster |
-| 1.2 节 I1 产业景气 | `src/factors/industry_cycle.py` | `fetch_futures_daily` / `fetch_inventory_99` / `chain_indicators` / `chain_score` / `industry_snapshot`（`SIGNAL_VALID=False`） |
+| 1.2 节 M1 宏观 | `src/factors/macro.py` | `fetch_macro_panel` / `macro_score` / `apply_macro_cap` / `regime_stats`；验证：`run_m1_walkforward.py`（M1 regime（滞后 1 日）× 涨停接力，IS/OOS 分段；**风险档稀有 → OOS 无法验证**）；验证：`run_index_study_once.py`（分 2019–2023 / 2024–2026 两段，检验 M1 与 E 层对**次日指数**的预测力） |
+| 1.2 节 M6 事件 | `src/factors/events.py` | `shock_series` / `event_pressure` / `final_cap` / `shock_performance`；验证：`src/factors/events.py`（`event_pressure` / `shock_series` / `combine_levels` / `event_playbook` / `final_cap`（**cap 全 1.0，风险靠模式白名单**））；验证：`src/research/macro_regime_study.py`、`run_event_study_once.py`（涨停事件 + 分档统计 + Welch t / 置换检验） |
+| 1.2 节 M2 货币信用 | `src/factors/credit.py` | `fetch_credit_panel` / `credit_features` / `credit_score` / `credit_playbook`；验证：`run_credit_study_once.py`（指数级两段 + 涨停事件级，point-in-time（面板缓存 `data/cache/credit_panel_20150101.pkl`）） |
+| 1.2 节 M4 经济周期 | `src/factors/cycle_econ.py` | `fetch_econ_panel`（**按公布日索引**）/ `econ_features` / `econ_regime` / `econ_regime_series` / `release_calendar`；验证：`run_econ_study_once.py`（指数两段 + 涨停事件 + **按天 cluster 检验** + 公布日效应（面板缓存 `data/cache/econ_panel_20150101.pkl`）） |
+| 1.2 节 M5 时间日历 | `src/factors/calendar_m5.py` | `load_trade_dates` / `find_long_holidays`（**缺口自动推导**）/ `holiday_context` / `disclosure_flags` / `expiry_flags` / `rebalance_flags` / `calendar_flags` / `calendar_playbook`；验证：`run_calendar_study_once.py`、`run_event_study_once.py`（长假·交割·财报·解禁四段（滚动基准 + Welch t + 置换）；事件定级分布 + 指数 T+1 + 逐事件 vs 按天 cluster） |
+| 1.2 节 I1 产业景气 | `src/factors/industry_cycle.py` | `fetch_futures_daily` / `fetch_inventory_99` / `chain_indicators` / `chain_score` / `industry_snapshot`（`SIGNAL_VALID=False`）；验证：`run_industry_study_once.py`、`run_trend_study_once.py`（5 条商品链 rank IC + 四象限分档；真渗透率读数 + S1 vs S3 检验 + 8 行业拥挤度分档） |
 | **主题类型分类** | `src/factors/theme_type.py` | `classify_theme` / `name_share_ratio` / `ROUTE`：产业链 / 行业 / 技术概念 / 政策概念 / **科学叙事** / **名称梗** → 模型路由 + 持有期 + 隔夜 |
-| 1.2 节 I2 产业趋势 | `src/factors/trend_stage.py` | `penetration_stage`（S 曲线六阶段）/ `fetch_nev_penetration` / **`load_nev_history`+`merged_penetration`（手工层补历史）** / `attention_ratio` / **`fetch_etf_share_history`+`share_growth`** |
-| I1 / I2 验证 | `run_industry_study_once.py`、`run_trend_study_once.py` | 5 条商品链 rank IC + 四象限分档；真渗透率读数 + S1 vs S3 检验 + 8 行业拥挤度分档 |
-| ETF 份额验证 | `run_etf_share_once.py` | 份额增速 IC + **与拥挤度的正交性检验**（新浪行情，避免东财 SSL） |
-| **I2 三项加固** | `run_i2_hardening_once.py` | ① 线性 vs logistic 插值稳健性 ② **超额收益（剔除上证）** ③ **份额对拥挤度回归取残差** |
-| **拥挤度阈值敏感性** | `run_attention_sensitivity_once.py` | hot/cold/分位 三套阈值扫描（**8 行业 × 1887 日 = 15096 观测**）→ 结论：2.0× 无效（p=0.515）、2.2~3.0× 单调变差、1.3~1.5× 最佳、cold 无证据 |
-| 1.2 节 I3 估值与杠杆 | `src/factors/valuation.py` | `fetch_market_valuation` / `fetch_margin_balance` / **`rolling_percentile`（滚动分位，无未来函数）** / `valuation_level` / `margin_heat` / `margin_level` |
-| I3 估值与杠杆验证 | `run_valuation_study_once.py` | 估值分位→1/3/6 月收益 + 杠杆分位→5/20 日 + **与 I2 拥挤度的正交性** |
-| 1.2 节 I4 相对强度 | `src/factors/sector_strength.py` | **新增** `rs_line`（比值法 RS）/ `trend_flags`（均线结构）/ `rs_percentile` / `cross_section_rank`；原 `compute_sector_metrics` 等未改 |
-| I4 强度验证 | `run_strength_study_once.py` | **时序 vs 横截面双口径**：RS 五分组 / 均线多头 / 横截面 top2 / RS×拥挤度 2×2 |
-| 1.2 节 I5 宽度梯队 | `src/factors/breadth.py` | `daily_breadth`（**自算宽度，可回测**）/ `breadth_level` / `ladder_structure` / `sector_ladder` / `format_breadth_line` |
-| I5 宽度验证 | `run_breadth_study_once.py` | 宽度→指数收益 + 宽度/梯队→涨停接力（**含 cluster**）+ 梯队 30 日快照 |
-| I6 增量资金验证 | `run_flow_study_once.py` | 北向 20 日累计→5/20 日（**+ 绝对额分档**）+ 新发基金→次月 + 宽基 ETF→次月 + **正交性** + **假零检测** |
-| **C1 / C2 验证** | `run_quality_study_once.py`、`run_growth_study_once.py` | 业绩预告事件研究（T+1/T+5/T+10，含 cluster）+ 护城河分档；预告增速四档 → T+1/T+5（IC + 置换）+ 拐点分组 |
-| **C3 个股估值验证** | `run_valuation_stock_study.py` | **PE 分位五档 → T+5/T+20（按日 cluster）** + 时间序列 IC + 当前读数 |
-| **C4 治理验证** | `run_governance_study.py` | 市场级质押分位 → 指数 T+5/T+20（**个股减持/回购接口不可用**，如实标注） |
-| **C5 筹码验证** | `run_chip_study.py` | 横截面每日 IC（位置/成本偏离/量比）+ 五档按日 cluster；**IC 级证据来自 `main.py factor-sign`** |
-| **C6 地位验证** | `run_status_study.py` | **连板数 → T+1/T+3** + **同日龙头 vs 跟风（按日 cluster）** + 首板成交额分组（~3s） |
-| **X1 状态验证** | `run_market_state_study.py` | 状态 → 指数 T+5/T+20 + 状态 → 涨停接力（按日 cluster）+ **状态×情绪二维**（~3s） |
-| **X2 买点验证** | `run_entry_study.py` | **四型买点 → 胜率/盈亏比/期望**（T+1/3/5 + 按日 cluster）+ 打板不可成交修正 |
-| **X3 退出验证** | `run_exit_study.py` | **持有期曲线 T+1~T+10** + **固定止损×持有 期望矩阵** + ATR vs 固定 + **2R 止盈是否负优化** |
-| **X4 仓位验证** | `run_position_study.py` | **凯利（风险口径）→ 换算仓位** + **单笔风险扫描（终值/回撤/破产率）** + 负期望对照（蒙特卡洛） |
-| **X5 成本验证** | `run_cost_study.py` | **成本三层分解** + **四型净期望** + 最小可行毛收益 + **盈亏平衡滑点** + 年摩擦率 |
-| **X6 可成交性验证** | `run_liquidity_study.py` | **T+1 跳空分布** + **一字板比例** + **两口径期望对比（封板价 vs 次日开盘）** + 3 日内跌停 + 容量 |
-| **X7 尾部验证** | `run_tail_study.py` | **CVaR5% / 跌停率 / 最大回撤** + **偏离·位置·连板三张分档表** + **排雷前后对比** |
-| **X0 元因素验证** | `run_meta_study.py` | **数据审计（区间/缺列/除权跳变）** + **walk-forward 样本内外** + **Bonferroni / BH-FDR 多重检验** |
-| **X0 同源 walk-forward** | `run_walkforward.py` | 只用 2024-2026 缓存、内部切分 IS/OOS，重测 4 项核心结论（打板/龙头/位置/排雷） |
-| **X0 M1 walk-forward** | `run_m1_walkforward.py` | M1 regime（滞后 1 日）× 涨停接力，IS/OOS 分段；**风险档稀有 → OOS 无法验证** |
+| 1.2 节 I2 产业趋势 | `src/factors/trend_stage.py` | `penetration_stage`（S 曲线六阶段）/ `fetch_nev_penetration` / **`load_nev_history`+`merged_penetration`（手工层补历史）** / `attention_ratio` / **`fetch_etf_share_history`+`share_growth`**；验证：`run_etf_share_once.py`（份额增速 IC + **与拥挤度的正交性检验**（新浪行情，避免东财 SSL））；验证：`run_i2_hardening_once.py`（① 线性 vs logistic 插值稳健性 ② **超额收益（剔除上证）** ③ **份额对拥挤度回归取残差**）；验证：`run_attention_sensitivity_once.py`（hot/cold/分位 三套阈值扫描（**8 行业 × 1887 日 = 15096 观测**）→ 结论：2.0× 无效（p=0.515）、2.2~3.0× 单调变差、1.3~1.5× 最佳、cold 无证据） |
+| 1.2 节 I3 估值与杠杆 | `src/factors/valuation.py` | `fetch_market_valuation` / `fetch_margin_balance` / **`rolling_percentile`（滚动分位，无未来函数）** / `valuation_level` / `margin_heat` / `margin_level`；验证：`run_valuation_study_once.py`（估值分位→1/3/6 月收益 + 杠杆分位→5/20 日 + **与 I2 拥挤度的正交性**） |
+| 1.2 节 I4 相对强度 | `src/factors/sector_strength.py` | **新增** `rs_line`（比值法 RS）/ `trend_flags`（均线结构）/ `rs_percentile` / `cross_section_rank`；原 `compute_sector_metrics` 等未改；验证：`run_strength_study_once.py`（**时序 vs 横截面双口径**：RS 五分组 / 均线多头 / 横截面 top2 / RS×拥挤度 2×2） |
+| 1.2 节 I5 宽度梯队 | `src/factors/breadth.py` | `daily_breadth`（**自算宽度，可回测**）/ `breadth_level` / `ladder_structure` / `sector_ladder` / `format_breadth_line`；验证：`run_breadth_study_once.py`（宽度→指数收益 + 宽度/梯队→涨停接力（**含 cluster**）+ 梯队 30 日快照） |
 | 手工数据层 | `data/macro/nev_penetration_history.csv` | 新能源车年度渗透率（2015–2025，手工录入 ±2pct） |
 | 1.2 节 M3 制度 | `src/strategy/trading_rules.py`、`src/utils.py:get_limit_pct` | 涨跌停（含 ST 与主板一致 10%）/新股无限制/申报数量/单笔上限/价格笼子/权限/T+1/印花税 + `validate_order` |
 | 1.2 节 M3 政策 | `src/factors/policy.py` + `data/macro/policy.csv` | 事件分级 L1/L2/L3 + 半衰期衰减 + `sector_policy_bias`（**不含仓位乘数**） |
-| 事件研究 | `src/research/macro_regime_study.py`、`run_event_study_once.py` | 涨停事件 + 分档统计 + Welch t / 置换检验 |
-| 指数级验证 | `run_index_study_once.py` | 分 2019–2023 / 2024–2026 两段，检验 M1 与 E 层对**次日指数**的预测力 |
 | 历史补数 | `download_hist_2019_2023.py` | baostock 取 2019–2023 前复权日线（Sina 个股接口被限流时的替代通道） |
-| 1.2 节 C1/C2 财务 | `src/factors/fundamental.py` | `parse_financials` / `fundamental_metrics` / `quality_gate` |
+| 1.2 节 C1/C2 财务 | `src/factors/fundamental.py` | `parse_financials` / `fundamental_metrics` / `quality_gate`；验证：`run_quality_study_once.py`、`run_growth_study_once.py`（业绩预告事件研究（T+1/T+5/T+10，含 cluster）+ 护城河分档；预告增速四档 → T+1/T+5（IC + 置换）+ 拐点分组） |
 | 日报输出 | `src/output/signal_report.py` | 情绪 + **大盘形态** + **板块阶段** + 龙头 + 候选 + **13.2 强势分（候选首票，带方向标记）** + **7.7 情绪拐点** |
 | 因子方向体检 | `src/research/factor_sign.py`、`main.py factor-sign` | IC + 分层单调性 → 正向/反向/剔除 |
-| 第 9 章（开仓） | `src/strategy/entry_rules.py`、`entry_scan.py` | 四型买点 + 盈亏比闸门 + 节点检查 |
-| 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值**区间相减（含复利）** + 四级预警 + **10 日内 3 次同向异常波动（`abnormal_counts`）** + 次日跌停分 |
-| 第 13 章（强势股） | `src/factors/technical.py`、**`src/factors/strong_score.py`**、`selection` 配置 | 11 因子评分（A1~A11）+ 分级；缺失因子自动归一 |
-| **G4/13.2 验证** | `run_pullback_study.py` | 缩量回踩期望（vs 基准）+ 6 因子分数五分组 / 时序 IC（**原分与反向分并列**），**分全样本 / 2019-2023 / 2024-2026 三段**，均按日 cluster |
-| **红线分档验证** | **`run_deviation_study.py`** | 当日涨停股按「10/30 日红线占比」分档 → T+1/T+3/T+5 超额与按日 cluster t；**结论：不能当正向优选**（65~90% 超额为负），只能当排除器 → `output/deviation_study_report.txt` |
-| **每日复盘（M/I/C/X + 26 因素）** | **`run_review_ths.py`** | 主脚本：涨停池（THS，含涨停理由）→ 行业/概念/地域（THS 全量缓存）→ C1~C4（`run_fin_metrics.py` 缓存）→ 60 日温度（`pool_history_ths.json`）→ 资金面（THS 资金流/龙虎榜）→ 外围/ETF → 主线支线 → 产业链 → 逐股明细；产物 `output/review_<date>_ths.txt` |
+| 第 9 章（开仓） | `src/strategy/entry_rules.py`、`entry_scan.py` | 四型买点 + 盈亏比闸门 + 节点检查；验证：`run_entry_study.py`（**四型买点 → 胜率/盈亏比/期望**（T+1/3/5 + 按日 cluster）+ 打板不可成交修正） |
+| 第 12 章（排雷） | `src/factors/risk_filter.py`、`src/research/tail_risk.py` | 偏离值**区间相减（含复利）** + 四级预警 + **10 日内 3 次同向异常波动（`abnormal_counts`）** + 次日跌停分；验证：`run_tail_study.py`（**CVaR5% / 跌停率 / 最大回撤** + **偏离·位置·连板三张分档表** + **排雷前后对比**）；验证：**`run_deviation_study.py`**（当日涨停股按「10/30 日红线占比」分档 → T+1/T+3/T+5 超额与按日 cluster t；**结论：不能当正向优选**（65~90% 超额为负），只能当排除器 → `output/deviation_study_report.txt`） |
+| 第 13 章（强势股） | `src/factors/technical.py`、**`src/factors/strong_score.py`**、`selection` 配置 | 11 因子评分（A1~A11）+ 分级；缺失因子自动归一；验证：`run_pullback_study.py`（缩量回踩期望（vs 基准）+ 6 因子分数五分组 / 时序 IC（**原分与反向分并列**），**分全样本 / 2019-2023 / 2024-2026 三段**，均按日 cluster） |
 | **C1~C4 取数** | **`run_fin_metrics.py`** | 财务（新浪）/估值（腾讯）/解禁与大事（THS F10）+ **PE 快照累积**（`pe_history.csv`，供 I3 分位） |
 | **池历史回补** | **`run_pool_history.py`** | THS 涨停池**支持历史日期** → 回补 60+ 交易日（`pool_history_ths.json`），T/ΔT 用它算 |
 | **板块基准指数** | `scripts/legacy/run_review_index.py` | 000002 / 399107 / 399102 / 000688 / 899050，**取不到 → N/A，禁止替代**（12.3.2）→ `data/cache/index_dev/*.csv` |
 | 个股日线补全 | `scripts/legacy/run_review_bars.py` | 腾讯前复权（断点续传）；偏离值/位置缺日线时用 |
 | 池子备用通道 | `scripts/legacy/run_review_fetch.py` / `run_review_quick.py` | THS 池异常时的兜底 |
 | **一键复盘（推荐）** | **`run_review_auto.py`** | 自动判交易日（**用真实池子数据验证，不硬编码节假日**；周末/节前/未收盘自动回退到上一交易日）→ 依次跑 池历史 → C1~C4 → 主复盘；`--dry-run` 只看计划，日志 `output/review_auto.log` |
-| **X4 仓位/风险预算** | `src/strategy/risk_budget.py` | `kelly_risk` / `position_from_risk`：仓位 = 风险 ÷ 止损；凯利仅作上限参考 |
-| **I6 增量资金** | `src/factors/capital_flow.py` | `northbound_flow` / `fetch_northbound`（北向已停实时披露 → 现以 ETF 代理，见 16.6） |
-| **C3 个股估值** | `src/factors/stock_valuation.py` | `stock_value_em` / `fetch_stock_valuation`（个股级有效、市场级无效；现接腾讯 PE/PB） |
-| **X5 交易成本** | `src/strategy/cost_budget.py` | `nominal_cost` / `breakeven_slippage`：成本直接判死两类买点 |
+| **X4 仓位/风险预算** | `src/strategy/risk_budget.py` | `kelly_risk` / `position_from_risk`：仓位 = 风险 ÷ 止损；凯利仅作上限参考；验证：`run_position_study.py`（**凯利（风险口径）→ 换算仓位** + **单笔风险扫描（终值/回撤/破产率）** + 负期望对照（蒙特卡洛）） |
+| **I6 增量资金** | `src/factors/capital_flow.py` | `northbound_flow` / `fetch_northbound`（北向已停实时披露 → 现以 ETF 代理，见 16.6）；验证：`run_flow_study_once.py`（北向 20 日累计→5/20 日（**+ 绝对额分档**）+ 新发基金→次月 + 宽基 ETF→次月 + **正交性** + **假零检测**） |
+| **C3 个股估值** | `src/factors/stock_valuation.py` | `stock_value_em` / `fetch_stock_valuation`（个股级有效、市场级无效；现接腾讯 PE/PB）；验证：`run_valuation_stock_study.py`（**PE 分位五档 → T+5/T+20（按日 cluster）** + 时间序列 IC + 当前读数） |
+| **X5 交易成本** | `src/strategy/cost_budget.py` | `nominal_cost` / `breakeven_slippage`：成本直接判死两类买点；验证：`run_cost_study.py`（**成本三层分解** + **四型净期望** + 最小可行毛收益 + **盈亏平衡滑点** + 年摩擦率） |
 | **X7 尾盘闸门** | `src/strategy/tail_gate.py` | `block_open` / `block_overnight`（位置≥80% 禁隔夜的风险侧规则） |
-| **C6 地位/形态** | `src/factors/status.py` | `status_rank`（连板/首封/封单综合地位）+ `first_board_grade`（首板分档） |
+| **C6 地位/形态** | `src/factors/status.py` | `status_rank`（连板/首封/封单综合地位）+ `first_board_grade`（首板分档）；验证：`run_status_study.py`（**连板数 → T+1/T+3** + **同日龙头 vs 跟风（按日 cluster）** + 首板成交额分组（~3s）） |
 | **数据质检** | `src/data/cleaner.py` | `data_validate`：所有字段进模型前必须过质检（16.4） |
 | **次日竞价（未来数据）** | `src/backtest/engine.py` / `src/research/liquidity.py` | `next_auction_gap` 仅用于盘前/盘中决策，**回测严禁使用** |
 | **配置读取** | `src/config.py` + `config/config.yaml` | 全部阈值的唯一来源（§0.5）；`CONFIG` 单例 |
-| **大盘形态/市场状态** | `src/strategy/pattern.py` / `src/factors/market_state.py` | `mkt_pattern`（P1~P8）、`STAGE_CAP`（阶段仓位表） |
+| **大盘形态/市场状态** | `src/strategy/pattern.py` / `src/factors/market_state.py` | `mkt_pattern`（P1~P8）、`STAGE_CAP`（阶段仓位表）；验证：`run_market_state_study.py`（状态 → 指数 T+5/T+20 + 状态 → 涨停接力（按日 cluster）+ **状态×情绪二维**（~3s）） |
 | **板块强度/阶段** | `src/factors/sector_strength.py` / `src/strategy/sector_stage.py` | `strength_scores` / `counter_scores` / `classify_sector_stage` / `sector_stage_table` |
-| **公司治理** | `src/factors/governance.py` | 质押/减持/商誉阈值（12.1 四事件复用） |
+| **公司治理** | `src/factors/governance.py` | 质押/减持/商誉阈值（12.1 四事件复用）；验证：`run_governance_study.py`（市场级质押分位 → 指数 T+5/T+20（**个股减持/回购接口不可用**，如实标注）） |
 | **情绪温度（池子口径）** | `src/factors/pool_temp.py` | `parse_pool_stats` / `temperature`（60 日分位，report 用） |
 | **资金流/龙虎榜（THS）** | `src/factors/ths_fund.py` | `fetch_fund_flow`（`field/je` 排序）/ `fetch_longhu` |
 | **产业链拆解** | `src/factors/chain_breakdown.py` | `chain_breakdown`（核心行业→链位；跨界进入/沾边） |
 | **行情快照（新浪/腾讯）** | `src/data/sina_quotes.py` / `market_flow.py` | `daily_bars` / `position_60` / `parse_quotes` / `fetch_etf` / `fetch_index` |
-| **离场计划** | `src/strategy/exit_plan.py` | `MEASURED`（止损/持有期实测值）/ `exit_rules` |
-| **可成交性** | `src/strategy/tradability.py` | `capacity`（参与率 1%）、封单/换手闸门 |
+| **离场计划** | `src/strategy/exit_plan.py` | `MEASURED`（止损/持有期实测值）/ `exit_rules`；验证：`run_exit_study.py`（**持有期曲线 T+1~T+10** + **固定止损×持有 期望矩阵** + ATR vs 固定 + **2R 止盈是否负优化**） |
+| **可成交性** | `src/strategy/tradability.py` | `capacity`（参与率 1%）、封单/换手闸门；验证：`run_liquidity_study.py`（**T+1 跳空分布** + **一字板比例** + **两口径期望对比（封板价 vs 次日开盘）** + 3 日内跌停 + 容量） |
 | **概念/地域/行业全量** | **`run_ths_concepts.py`** | 逐股反查 THS（5657 只，分批+断点续传+`--build` 只重建）→ `ths_stock_concepts.json` / `ths_industry_map.json` |
 | **链成员重建** | **`rebuild_chain_members.py`** | 用上述反查结果重建 `chain_members.json`（替代概念页 5 页截断；含别名对齐，70 标签命中 60） |
 | 脚本清单与分工 | `docs/复盘脚本说明.md` | 主线 / 分步零件 / 已删历史版本（含 git 取回命令） |
@@ -1462,7 +1417,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | 12.1 四事件排雷 | `src/factors/risk_events.py` | `unlock_ratio_30d` / `reduce_plan_ratio` / `pledge_ratio` / `goodwill_ratio` / `risk_event_gate` |
 | 附录C（回测） | `src/backtest/engine.py`、`metrics.py`、`walkforward.py` | |
 | 附录C（成本/成交） | `src/research/cost_model.py`、`liquidity.py` | |
-| 附录C（研究过程） | `src/research/factor_ic.py`、`data_audit.py` | |
+| 附录C（研究过程） | `src/research/factor_ic.py`、`data_audit.py` |；验证：`run_meta_study.py`（**数据审计（区间/缺列/除权跳变）** + **walk-forward 样本内外** + **Bonferroni / BH-FDR 多重检验**）；验证：`run_walkforward.py`（只用 2024-2026 缓存、内部切分 IS/OOS，重测 4 项核心结论（打板/龙头/位置/排雷）） |
 
 ---
 
