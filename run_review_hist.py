@@ -19,6 +19,7 @@ import sys
 from collections import Counter, defaultdict
 
 import pandas as pd
+import requests
 
 from src.data.ths_pool import fetch_limit_pool
 from src.factors.dev_windows import dev_windows, red_line
@@ -91,6 +92,76 @@ def idx_load(code):
     return x.sort_values("date")
 
 
+# ---------- 历史成交额（同花顺年度线，含成交额字段） ----------
+THS_LINE = "https://d.10jqka.com.cn/v6/line/zs_%s/01/%s.js"
+AMT_CODE = {"000002": "1A0001", "399107": "399106", "899050": "899050"}
+
+
+def ths_year_amount(code: str, year: str):
+    """同花顺指数年度日线：返回 {yyyyMMdd: 成交额(元)}。
+
+    字段序：date,open,high,low,close,volume(股),amount(元),涨幅,…
+    （上证用 1A0001、深市用 399106=深证综指，与 `run_intraday_amount.py` 同口径）
+    """
+    try:
+        r = requests.get(THS_LINE % (AMT_CODE.get(code, code), year),
+                         headers={"User-Agent": "Mozilla/5.0",
+                                  "Referer": "https://q.10jqka.com.cn/"}, timeout=10)
+        r.encoding = "gbk"
+        txt = r.text or ""
+        i, j = txt.find('"data":"'), txt.find('"', txt.find('"data":"') + 8)
+        if i < 0 or j < 0:
+            return {}
+        raw = txt[i + 8:j]
+        out = {}
+        for seg in raw.split(";"):
+            p = seg.split(",")
+            if len(p) >= 7 and p[0].isdigit():
+                try:
+                    out[p[0]] = float(p[6])
+                except Exception:  # noqa: BLE001
+                    pass
+        return out
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def bj_amount(date: str):
+    """北证50 成交额（元）：同花顺无该指数年度线（404），改用东财 push2his（f57=成交额）。"""
+    ub = "https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=0.899050"
+    ub += "&fields1=f1,f2,f3&fields2=f51,f52,f53,f54,f55,f56,f57&klt=101&fqt=1"
+    ub += "&beg=%s&end=%s" % (date, date)
+    try:
+        d = (requests.get(ub, headers={"User-Agent": "Mozilla/5.0",
+                                       "Referer": "https://quote.eastmoney.com/"},
+                          timeout=10).json() or {}).get("data") or {}
+        kl = d.get("klines") or []
+        if kl:
+            return float(kl[-1].split(",")[6])
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+# ---------- 炸板 / 跌停家数（THS 池聚合字段，历史 date 有效） ----------
+def pool_counts(date: str):
+    """limit=5 时接口返回 limit_up_count / limit_down_count（含 history_num / open_num）。"""
+    from src.data.ths_pool import FIELDS_FULL
+    u = ("https://data.10jqka.com.cn/dataapi/limit_up/limit_up_pool?page=1&limit=5"
+         "&field=%s&filter=HS,GEM2STAR&order_field=330324&order_type=0&date=%s"
+         % (FIELDS_FULL, date))
+    try:
+        d = (requests.get(u, headers={"User-Agent": "Mozilla/5.0",
+                                      "Referer": "https://data.10jqka.com.cn/"},
+                          timeout=10).json() or {}).get("data") or {}
+        up = (d.get("limit_up_count") or {}).get("today") or {}
+        dn = (d.get("limit_down_count") or {}).get("today") or {}
+        return {"zt": up.get("num"), "zt_try": up.get("history_num"),
+                "zb": up.get("open_num"), "dt": dn.get("num")}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
 # ---------- 指数 ----------
 IDX = {}
 for code in ("000002", "399107", "399102", "000688", "899050"):
@@ -108,27 +179,58 @@ wd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[pd.T
 w("# %s（%s）历史复盘｜**仅可回溯项**" % (D, wd))
 w("数据：涨停池=THS（支持历史 date）｜连板=昨(%s)涨停∩今日涨停｜指数=本地 index_dev/*.csv｜"
   "行业/概念/地域=THS 缓存｜dev=本地 pkl 前复权" % D_PREV)
-w("不可回溯（标 N/A）：成交额、炸板/跌停明细、资金流/龙虎榜、外围 ETF、新闻、T/ΔT（池历史未覆盖该日）")
+w("不可回溯（标 N/A）：**资金流 / 龙虎榜 / 外围 ETF / 新闻 / T-ΔT**（无历史接口，只能当日落盘累积）")
+w("可回溯：成交额（THS 指数年度线 + 东财北证）、炸板/跌停家数（THS 池聚合字段，历史 date 有效）")
 w()
-w("## 一、指数（相对前一交易日）")
+w("## 一、指数与量能（相对前一交易日）")
 for code, (close, pct) in IDX.items():
     nm = {"000002": "上证A", "399107": "深证A", "399102": "创业板综",
           "000688": "科创板50", "899050": "北证50"}[code]
     w("  %s：%.2f（**%+.2f%%**）" % (nm, close, pct))
 if not IDX:
     w("  N/A（index_dev 无该日）")
+# 成交额：同花顺指数年度线（沪/深）＋ 东财（北证，THS 无该指数）
+yr = D[:4]
+_amt = {}
+for code in ("000002", "399107"):
+    v = ths_year_amount(code, yr).get(D)
+    if v:
+        _amt[code] = v / 1e8
+_v_bj = bj_amount(D)
+if _v_bj:
+    _amt["899050"] = _v_bj / 1e8
+if _amt:
+    tot = sum(_amt.values())
+    w("  **成交额（沪深京）%.0f 亿**（沪 %.0f ｜ 深 %.0f ｜ 北 %s；沪=THS zs_1A0001、深=THS zs_399106、北=东财 push2his）"
+      % (tot, _amt.get("000002", 0), _amt.get("399107", 0),
+         ("%.0f" % _amt["899050"]) if "899050" in _amt else "N/A"))
+else:
+    w("  成交额：N/A（年度线未取到该日）")
 w()
 
 cur = set(codes)
 lian = sorted(prev_codes & cur)
 bd = Counter(boards(x) for x in rows)
+PC = pool_counts(D)
 w("## 二、情绪（涨停池口径）")
 w("  涨停 **%d**（官方 %s）｜昨日(%s)涨停 %d 只" % (len(cur), r.get("up_count"), D_PREV, len(prev_codes)))
 w("  **连板 = 昨涨停∩今涨停：%d 只**｜晋级率 %.0f%%"
   % (len(lian), 100 * len(lian) / len(prev_codes) if prev_codes else 0))
 w("  板数分布（high_days 的 M）：" + " ｜ ".join("%d板 %d" % (k, v) for k, v in sorted(bd.items(), reverse=True)))
 w("  最高板：**%d 板**（high_days 口径）" % (max(bd) if bd else 0))
-w("  炸板 / 跌停 / 成交额：N/A（历史不可回溯，不猜）")
+if PC:
+    _zt, _try, _zb, _dt = PC.get("zt") or len(cur), PC.get("zt_try"), PC.get("zb"), PC.get("dt")
+    if _zb is None and _try:
+        _zb = int(_try) - int(_zt)
+    _zbr = (100 * _zb / (_zt + _zb)) if (_zb is not None and (_zt + _zb)) else None
+    w("  炸板 **%s**（%s）｜跌停 **%s**（THS 池聚合字段，历史 date 有效）"
+      % (_zb if _zb is not None else "N/A",
+         ("rate %.1f%%" % _zbr) if _zbr is not None else "rate N/A",
+         _dt if _dt is not None else "N/A"))
+else:
+    w("  炸板 / 跌停：N/A（本次未取到池聚合字段）")
+w("  成交额：见下「指数与量能」")
+w("  资金流 / 龙虎榜 / 外围 ETF / 新闻 / T-ΔT：N/A（无历史接口，只能当日落盘累积）")
 w()
 
 w("## 三、结构")
