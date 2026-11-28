@@ -1327,15 +1327,15 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 ## 附录D 修订记录
 
 > **完整修订记录已迁出**：[《修订记录》](修订记录.md)（v1.0 → 最新，按版本升序，唯一完整版）。
-> 主文档只留最近 5 条；**改动仍须在此登记 1 行摘要**，再追加到该文件。
+> 主文档只留最近 5 条；**改动仍须在此登记 1 行摘要**，再追加到该文件（同步：`py scripts/sync_revision_index.py`）。
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.73 | 偏离值口径命名统一为 ratio10 / ratio30（官方「N 个交易日内」），并全链路标注 n：① 官方条文以「连续 N 个交易日内」表述 → 判定与展示一律用 rati… |
 | v6.74 | 遗留问题收口：6 只未覆盖日线查明为「ST/退市整理 + 当日停牌」：① 用文件名一次判定替代逐只 glob（原 load_bars 每只做一次目录 glob，5,224 只时… |
 | v6.75 | 代码去重（阶段 A）：① 新建 src/data/ths_pool.py 作为涨停池唯一实现（fetch_limit_pool / limit_up_codes / aggre… |
 | v6.76 | 文档去重与瘦身（阶段 B/C）：主文档 2,484 → 1,500 行。① 附录D 迁出到 docs/修订记录.md（主文档只留最近 5 条索引，检查器改读外部文件）；② 16… |
 | v6.77 | 附录E / 附录B 再瘦身（主文档 1,500 → 1,455 行）：① 附录E 把 31 行「验证脚本」并入对应因子行（如 credit.py 行内附 run_credit_… |
+| v6.78 | 新增周复盘脚本 + 附录D 索引自动化：① run_weekly_review.py：周区间（基准＝区间前一交易日收盘）→ 指数/宽度（复用 run_weekly_rank.p… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1383,6 +1383,10 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | 个股日线补全 | `scripts/legacy/run_review_bars.py` | 腾讯前复权（断点续传）；偏离值/位置缺日线时用 |
 | 池子备用通道 | `scripts/legacy/run_review_fetch.py` / `run_review_quick.py` | THS 池异常时的兜底 |
 | **一键复盘（推荐）** | **`run_review_auto.py`** | 自动判交易日（**用真实池子数据验证，不硬编码节假日**；周末/节前/未收盘自动回退到上一交易日）→ 依次跑 池历史 → C1~C4 → 主复盘；`--dry-run` 只看计划，日志 `output/review_auto.log` |
+| **本周复盘** | **`run_weekly_review.py`** | 周区间（默认周一~周五，基准＝区间前一交易日收盘）：指数/宽度（读 `run_weekly_rank.py` 结果）+ **逐日情绪 T/ΔT**（`pool_temp`）+ 概念主线聚合（读每日报告）+ 领涨 TOP15 与红线 + 节奏纪律；产物 `output/weekly_review_<date>.txt` |
+| **全市场周榜** | **`run_weekly_rank.py`** | 官方区间口径周涨幅 + ratio10/ratio30（含 n）+ 红线级别，全 A 5213 只 |
+| **红线清单** | **`run_red_line_check.py`** | 官方「N 个交易日内」口径：ratio10/ratio30 + **明日推演**（平收/涨 3%/涨 5%）→ `output/red_line_<date>.txt` |
+| **附录D 索引同步** | **`scripts/sync_revision_index.py`** | 把《修订记录》末 5 条同步到主文档附录D；`--check` 只校验 |
 | **X4 仓位/风险预算** | `src/strategy/risk_budget.py` | `kelly_risk` / `position_from_risk`：仓位 = 风险 ÷ 止损；凯利仅作上限参考；验证：`run_position_study.py`（**凯利（风险口径）→ 换算仓位** + **单笔风险扫描（终值/回撤/破产率）** + 负期望对照（蒙特卡洛）） |
 | **I6 增量资金** | `src/factors/capital_flow.py` | `northbound_flow` / `fetch_northbound`（北向已停实时披露 → 现以 ETF 代理，见 16.6）；验证：`run_flow_study_once.py`（北向 20 日累计→5/20 日（**+ 绝对额分档**）+ 新发基金→次月 + 宽基 ETF→次月 + **正交性** + **假零检测**） |
 | **C3 个股估值** | `src/factors/stock_valuation.py` | `stock_value_em` / `fetch_stock_valuation`（个股级有效、市场级无效；现接腾讯 PE/PB）；验证：`run_valuation_stock_study.py`（**PE 分位五档 → T+5/T+20（按日 cluster）** + 时间序列 IC + 当前读数） |
