@@ -22,8 +22,22 @@ jobs:
           pip install pandas numpy pyyaml requests pytest
       - name: 文档约定自检
         run: python scripts/check_doc_conventions.py
-      - name: 单元测试
-        run: python -m pytest tests -q
+      - name: 单元测试（纯逻辑子集：不依赖 data/cache 与外部接口）
+        # 说明：仓库不含 data/cache（体积大），全量 tests 里有一部分要读本地缓存；
+        #      CI 只跑确定性的纯函数测试，覆盖策略/风控/数据源台账等核心逻辑。
+        run: |
+          python -m pytest -q \
+            tests/test_source_priority.py \
+            tests/test_dev_windows.py \
+            tests/test_severe_abnormal.py \
+            tests/test_first_board_grade.py \
+            tests/test_concept_heat.py \
+            tests/test_chain_heat.py \
+            tests/test_vol_pullback.py \
+            tests/test_sector_scores.py \
+            tests/test_risk_events.py \
+            tests/test_accounts.py \
+            tests/test_strong_score.py
 
   apk:
     # 只在打 tag 时构建 APK（方案 A 的壳几乎不变，平时不必每次出包）
