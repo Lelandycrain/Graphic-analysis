@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.83 | §0.5 增「⑦-1 同花顺优先」硬规则（踩坑记录）：列出 4 个曾被误判为「THS 不存在」的端点（历史成交额=指数年度线 js、炸板/跌停家数=池 payload open… |
 | v6.84 | §0.5 ⑦-1 机制化（不再靠记性）：src/data/source_priority.py 新增 FIELDS 字段级登记表（首选源 / 允许降级源 / 是否必须写理由，共… |
 | v6.85 | 按用户要求重核同花顺（穷举 20+ 端点）+ 全面接入台账：① 新增 src/data/ths_market.py（指数 today.js 快照/年度线成交额；涨跌幅用前收现算… |
 | v6.86 | 复盘整跑暴露的 3 个问题全修：① 真 bug：报告顶部只打印 _WARN（异常时才赋值），_WARN0（取数告警：THS 降级/炸板差异/深成指/--fast）从来没打印过 … |
 | v6.87 | C1 财务切到同花顺（实测 413/413）+ 并发参数：① run_fin_metrics.py 新增 --workers（默认 4）；用 --force-fin --wor… |
+| v6.88 | 修 run_review_auto.py 的「假失败」（复盘其实成功，终端却报失败）：① 根因1：收尾判定写死 ok.get("主复盘")，但步骤键名早已改为「④ 主复盘（数据… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1408,7 +1408,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **板块基准指数** | `scripts/legacy/run_review_index.py` | 000002 / 399107 / 399102 / 000688 / 899050，**取不到 → N/A，禁止替代**（12.3.2）→ `data/cache/index_dev/*.csv` |
 | 个股日线补全 | `scripts/legacy/run_review_bars.py` | 腾讯前复权（断点续传）；偏离值/位置缺日线时用 |
 | 池子备用通道 | `scripts/legacy/run_review_fetch.py` / `run_review_quick.py` | THS 池异常时的兜底 |
-| **一键复盘（推荐）** | **`run_review_auto.py`** | 自动判交易日（**用真实池子数据验证，不硬编码节假日**；周末/节前/未收盘自动回退到上一交易日）→ 依次跑 池历史 → C1~C4 → 主复盘；`--dry-run` 只看计划，日志 `output/review_auto.log` |
+| **一键复盘（推荐）** | **`run_review_auto.py`** | 自动判交易日（**用真实池子数据验证，不硬编码节假日**；周末/节前/未收盘自动回退到上一交易日）→ 依次跑 池历史 → 补数据 → C1~C4 → 主复盘；`--dry-run` 只列计划、`--skip-fin`/`--skip-prefetch` 跳过、`--fast` 透传主复盘（C5 用本地 pkl）；收尾按「键名含主复盘」判定，成功打印 `[OK] 复盘完成`，失败 `[FAIL]` + 退出码 1；日志 `output/review_auto.log` |
 | **本周复盘** | **`run_weekly_review.py`** | 周区间（默认周一~周五，基准＝区间前一交易日收盘）：指数/宽度（读 `run_weekly_rank.py` 结果）+ **逐日情绪 T/ΔT**（`pool_temp`）+ 概念主线聚合（读每日报告）+ 领涨 TOP15 与红线 + 节奏纪律；产物 `output/weekly_review_<date>.txt` |
 | **全市场周榜** | **`run_weekly_rank.py`** | 官方区间口径周涨幅 + ratio10/ratio30（含 n）+ 红线级别，全 A 5213 只 |
 | **红线清单** | **`run_red_line_check.py`** | 官方「N 个交易日内」口径：ratio10/ratio30 + **明日推演**（平收/涨 3%/涨 5%）→ `output/red_line_<date>.txt` |

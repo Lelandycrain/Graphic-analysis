@@ -22,6 +22,10 @@
 from __future__ import annotations
 
 import datetime as dt
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 import io
 import json
 import os
@@ -100,6 +104,7 @@ def main() -> None:
     dry = "--dry-run" in args
     skip_fin = "--skip-fin" in args
     skip_prefetch = "--skip-prefetch" in args
+    fast = "--fast" in args          # 透传给主复盘（C5 用本地 pkl，零网络）
     arg = next((a for a in args if a.isdigit() and len(a) == 8), None)
     date, why = pick_date(arg)
 
@@ -114,7 +119,8 @@ def main() -> None:
                       "② 补数据：个股日线（同花顺）+ 基准指数 + 全A名称"))
     if not skip_fin:
         steps.append((["py", "run_fin_metrics.py", "--date", date], "③ C1~C4 + PE 快照"))
-    steps.append((["py", "run_review_ths.py", date, "--no-fetch"], "④ 主复盘（数据已备好）"))
+    _rv = ["py", "run_review_ths.py", date, "--no-fetch"] + (["--fast"] if fast else [])
+    steps.append((_rv, "④ 主复盘（数据已备好）"))
 
     print("复盘日：%s（%s）" % (date, why))
     for cmd, name in steps:
@@ -137,9 +143,12 @@ def main() -> None:
 
     print("\n结果：" + "；".join("%s=%s" % (k, "OK" if v else "FAIL") for k, v in ok.items()))
     print("产物：%s（%d 字节）" % (out, size))
-    if not ok.get("主复盘"):
-        print("⚠️ 主复盘失败，详见 output/review_auto.log")
+    # 键名含「主复盘」即为最后一步（v6.88 修正：原先写死 ok.get("主复盘") 永取不到 → 恒假失败）
+    main_ok = next((v for k, v in ok.items() if "主复盘" in k), False)
+    if not main_ok:
+        print("[FAIL] 主复盘失败（返回码非 0，可能为数据源违规=2），详见 output/review_auto.log")
         sys.exit(1)
+    print("[OK] 复盘完成：%s" % out)
 
 
 if __name__ == "__main__":
