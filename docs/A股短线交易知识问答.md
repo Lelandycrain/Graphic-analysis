@@ -1333,11 +1333,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.75 | 代码去重（阶段 A）：① 新建 src/data/ths_pool.py 作为涨停池唯一实现（fetch_limit_pool / limit_up_codes / aggre… |
 | v6.76 | 文档去重与瘦身（阶段 B/C）：主文档 2,484 → 1,500 行。① 附录D 迁出到 docs/修订记录.md（主文档只留最近 5 条索引，检查器改读外部文件）；② 16… |
 | v6.77 | 附录E / 附录B 再瘦身（主文档 1,500 → 1,455 行）：① 附录E 把 31 行「验证脚本」并入对应因子行（如 credit.py 行内附 run_credit_… |
 | v6.78 | 新增周复盘脚本 + 附录D 索引自动化：① run_weekly_review.py：周区间（基准＝区间前一交易日收盘）→ 指数/宽度（复用 run_weekly_rank.p… |
 | v6.79 | 修连板口径实现（文档 v6.70 已写、代码未落地）：① run_pool_history.py 每日额外落盘 zt_codes（当日涨停代码），并把「已有统计但缺 codes… |
+| v6.80 | 新增 run_review_hist.py（历史日复盘）：任意历史交易日只算可回溯项——THS 历史涨停池（含涨停理由/首封/板数）、连板=昨涨停∩今涨停、行业/概念/地域、催… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1389,6 +1389,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **全市场周榜** | **`run_weekly_rank.py`** | 官方区间口径周涨幅 + ratio10/ratio30（含 n）+ 红线级别，全 A 5213 只 |
 | **红线清单** | **`run_red_line_check.py`** | 官方「N 个交易日内」口径：ratio10/ratio30 + **明日推演**（平收/涨 3%/涨 5%）→ `output/red_line_<date>.txt` |
 | **附录D 索引同步** | **`scripts/sync_revision_index.py`** | 把《修订记录》末 5 条同步到主文档附录D；`--check` 只校验 |
+| **历史日复盘** | **`run_review_hist.py`** | 任意历史交易日：THS 历史涨停池 + 连板(昨∩今) + 行业/概念/地域 + 催化词频 + 首封节奏 + 梯队 + dev/红线（本地 pkl + `index_dev`）；**成交额/炸板/跌停/资金/龙虎榜/T 标 N/A** |
 | **X4 仓位/风险预算** | `src/strategy/risk_budget.py` | `kelly_risk` / `position_from_risk`：仓位 = 风险 ÷ 止损；凯利仅作上限参考；验证：`run_position_study.py`（**凯利（风险口径）→ 换算仓位** + **单笔风险扫描（终值/回撤/破产率）** + 负期望对照（蒙特卡洛）） |
 | **I6 增量资金** | `src/factors/capital_flow.py` | `northbound_flow` / `fetch_northbound`（北向已停实时披露 → 现以 ETF 代理，见 16.6）；验证：`run_flow_study_once.py`（北向 20 日累计→5/20 日（**+ 绝对额分档**）+ 新发基金→次月 + 宽基 ETF→次月 + **正交性** + **假零检测**） |
 | **C3 个股估值** | `src/factors/stock_valuation.py` | `stock_value_em` / `fetch_stock_valuation`（个股级有效、市场级无效；现接腾讯 PE/PB）；验证：`run_valuation_stock_study.py`（**PE 分位五档 → T+5/T+20（按日 cluster）** + 时间序列 IC + 当前读数） |
