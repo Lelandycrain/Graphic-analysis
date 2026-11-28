@@ -300,23 +300,55 @@ for r in rows:
 for z in zrows:
     z["lbc"] = 0
 
-# ---- C5 60 日位置（新浪日线；非东财） ----
+# ---- C5 60 日位置（默认新浪日线；`--fast` 用本地 pkl，零网络，便于受限环境） ----
 from concurrent.futures import ThreadPoolExecutor  # noqa: E402
 
 from src.data.sina_quotes import daily_bars, position_60  # noqa: E402
 
+FAST = "--fast" in sys.argv
 POS = {}
+
+
+def _pos_from_pkl(c):
+    """本地 pkl 算 60 日位置（与 position_60 同口径：close 在 [最低,最高] 的百分位）。"""
+    import glob as _g
+
+    for f in sorted(_g.glob("data/cache/bulk_hist/%s_*.pkl" % c), reverse=True):
+        try:
+            df = pd.read_pickle(f)
+            if len(df) < 5:
+                continue
+            w = df.tail(60)
+            lo, hi = float(w["low"].min()), float(w["high"].max())
+            close = float(w["close"].iloc[-1])
+            ret20 = None
+            if len(df) >= 21:
+                base = float(df["close"].iloc[-21])
+                ret20 = 100 * (close / base - 1) if base else None
+            return {"pos60": round(0.0 if hi <= lo else 100 * (close - lo) / (hi - lo), 1),
+                    "close": close, "high60": hi, "low60": lo,
+                    "ret20": round(ret20, 2) if ret20 is not None else None,
+                    "bars": len(w), "last_day": str(pd.to_datetime(df["date"].iloc[-1]).date())}
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
 
 def _pos_one(c):
     try:
+        if FAST:
+            return c, _pos_from_pkl(c)
         return c, position_60(daily_bars(c, 70))
     except Exception:  # noqa: BLE001
         return c, None
+
 
 with ThreadPoolExecutor(max_workers=6) as ex:
     for c, p in ex.map(_pos_one, [r["code"] for r in rows]):
         if p:
             POS[c] = p
+if FAST:
+    _WARN0.append("--fast：C5 位置用本地 pkl（零网络），与新浪口径一致但可能少 1~2 个交易日")
 
 # ---- 情绪温度 T / ΔT（涨停池 60 日分位） ----
 TEMP, STAGE, CAP = None, None, None
