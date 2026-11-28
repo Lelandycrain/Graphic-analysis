@@ -294,6 +294,7 @@
 > · **个股所属行业/概念/地域** = F10 逐股反查（`run_ths_concepts.py`，5657 只）；
 > · **龙虎榜** = `/market/longhu/`（**仅当日**，历史需每日落盘）。
 > 确证 THS 无该端点才可降级（如北证50 成交额：THS 404 → 东财 `push2his secid=0.899050`），
+> **机制化（v6.84，别再靠记性）**：`src/data/source_priority.py` 已建 **字段级登记表 `FIELDS`**（每项：首选源 / 允许降级源 / 是否必须写理由），取数处一律 `record(字段, 实际源, 理由)`；**未登记的字段直接 KeyError**，非首选源无理由 → `violations()` 非空，报告落盘后以 **退出码 2** 判失败。报告末尾固定输出「数据源台账」段（首选源一行 + 降级逐条 + 违规标 ✗）。新增取数：先登记字段，再写代码。
 > **且必须在报告首行写明「降级原因 + 替代源」并输出告警**；两家数值不一致时以 THS 为准并记录差异。
 
 ### 1.1 先统一"落点"：三档周期共用同一条收益公式
@@ -1343,11 +1344,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.79 | 修连板口径实现（文档 v6.70 已写、代码未落地）：① run_pool_history.py 每日额外落盘 zt_codes（当日涨停代码），并把「已有统计但缺 codes… |
 | v6.80 | 新增 run_review_hist.py（历史日复盘）：任意历史交易日只算可回溯项——THS 历史涨停池（含涨停理由/首封/板数）、连板=昨涨停∩今涨停、行业/概念/地域、催… |
 | v6.81 | 历史复盘的「成交额/炸板/跌停」补齐（实测三源）：① 成交额：同花顺指数年度线 d.10jqka.com.cn/v6/line/zs_{code}/01/{year}.js（字… |
 | v6.82 | 修「该用同花顺却走东财」的根因：① run_review_ths.py 的炸板/跌停家数改为 THS 池聚合优先（limit_up_count.today.open_num、l… |
 | v6.83 | §0.5 增「⑦-1 同花顺优先」硬规则（踩坑记录）：列出 4 个曾被误判为「THS 不存在」的端点（历史成交额=指数年度线 js、炸板/跌停家数=池 payload open… |
+| v6.84 | §0.5 ⑦-1 机制化（不再靠记性）：src/data/source_priority.py 新增 FIELDS 字段级登记表（首选源 / 允许降级源 / 是否必须写理由，共… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1359,7 +1360,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | 16.6 复盘-题材聚合 | `src/factors/review_theme.py` | `concept_landing()`（涨停 ≥5 家的概念 → 一级行业集中度/三级落点/代表股）、`name_families()`（X字辈 + 白名单尾字）、`format_landing()` |
 | 12.3.3.3 全窗口预警 | `src/factors/dev_windows.py` | `dev_windows()`（多窗口偏离）/ `official_level()`（TRIGGERED/RED/ORANGE/YELLOW）/ `rolling_forecast()`（明日推演）/ `format_dev_block()` |
 | 16.6 复盘-日线/偏离值 | `src/data/review_bars.py` | `ensure_bars()`（THS 补齐到 T 日）、`dev_pack()`（dev10/dev30，严格基准）、`limit_up_count()`（近 20 日涨停次数）、`load_index_map()`（腾讯基准指数）、`pct_from_close()` |
-| 0.5 ⑦ 数据源优先级 | `src/data/source_priority.py` | `SOURCE_ORDER`（ths>em>其他）/ `pick()` / `describe()` / `FALLBACK_OK`（例外表） |
+| 0.5 ⑦ 数据源优先级 | `src/data/source_priority.py` | **`FIELDS`（字段级首选/允许降级/是否须理由）** / `record()`（取数登记，未登记字段 KeyError）/ `violations()`（无理由降级=违规）/ `format_ledger()`（报告台账）/ `pick()` / `describe()`；`SOURCE_ORDER` = ths>em>sina/tencent/baostock |
 | 16.6 复盘-预取 | `run_review_prefetch.py` | 涨停+炸板+跌停代码 → THS 补日线 → 基准指数追加 `index_dev/*.csv` → 全 A 名称缓存 |
 | 16.6 复盘-字辈检验 | `run_name_meme_check.py` | `all_a_names()`（新浪，缓存）/ `stat_char()` / `scan()`：涨停命中率 vs 全 A 基准率的二项检验 |
 | 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |

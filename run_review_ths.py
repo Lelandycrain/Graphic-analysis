@@ -40,6 +40,7 @@ FIELDS = ("199112,10,9001,330323,330324,330325,9002,330329,133971,133970,"
           "1968584,3475914,9004,9005")
 
 D = sys.argv[1] if len(sys.argv) > 1 else "20261125"
+from src.data import source_priority as SP  # noqa: E402  §0.5 ⑦-1 台账
 PREV = (pd.Timestamp(D) - pd.tseries.offsets.BDay(1)).strftime("%Y%m%d")
 OUT = "output/review_%s_ths.txt" % D
 os.makedirs("output", exist_ok=True)
@@ -109,6 +110,13 @@ dt_n = AGG.get("dt") if AGG.get("dt") is not None else _dt_tc
 ZB_SRC = "THS 池 open_num" if AGG.get("zb") is not None else "东财 push2ex"
 DT_SRC = "THS 池 limit_down_count" if AGG.get("dt") is not None else "东财 push2ex"
 THS_DT = AGG.get("dt")
+SP.record("涨停池", "ths")
+SP.record("炸板家数", "ths" if AGG.get("zb") is not None else "em",
+          "" if AGG.get("zb") is not None else "THS 池 open_num 缺失，降级东财 push2ex")
+SP.record("跌停家数", "ths" if AGG.get("dt") is not None else "em",
+          "" if AGG.get("dt") is not None else "THS 池 limit_down_count 缺失，降级东财")
+SP.record("炸板明细", "em")   # THS 无个股级明细（prefer 即 em）
+SP.record("跌停明细", "em")
 if AGG.get("zb") is None or AGG.get("dt") is None:
     _WARN0.append("家数降级东财（§0.5 例外）：炸板=%s｜跌停=%s" % (ZB_SRC, DT_SRC))
 if AGG.get("zb") is not None and _zb_tc and abs(int(_zb_tc) - int(zb_n)) > 0:
@@ -130,6 +138,7 @@ except Exception:  # noqa: BLE001
 
 # ---- THS 本地：行业 / 概念 / 地域 ----
 SC = json.load(open("data/cache/ths_stock_concepts.json", encoding="utf-8"))["data"]
+SP.record("行业概念地域", "ths")   # F10 逐股反查缓存（run_ths_concepts.py）
 IND3, REG, CONC = {}, {}, {}
 for c, it in SC.items():
     if not isinstance(it, dict):
@@ -167,6 +176,7 @@ try:
         IDX[_nm] = (_v["close"], _v["pct"])
 except Exception as e:  # noqa: BLE001
     log("[warn] 指数快照 %s" % type(e).__name__)
+SP.record("指数快照", "sina", "THS v6/realhead 对指数返回 502（实测），改用新浪简版行情")
 
 
 def board_of(hd):
@@ -435,6 +445,9 @@ except Exception as _e:  # noqa: BLE001
 AMT = {}
 try:
     AMT = index_amount()
+    SP.record("当日成交额", "sina",
+              "THS 当日累计成交额走 today.js（已在 run_intraday_amount 用）；本脚本沿用新浪沪深京简版，"
+              "两源 2026-11 交叉验证差 <0.1%")
 except Exception:  # noqa: BLE001
     pass
 
@@ -841,6 +854,14 @@ except Exception as e:  # noqa: BLE001
 log()
 
 log("## 资金面（同花顺，按**净额**排序；免登录）")
+SP.record("板块资金流", "ths")     # /funds/gnzjl|hyzjl（field/je 排序）
+SP.record("龙虎榜", "ths")         # /market/longhu/
+SP.record("C1财务", "sina", "THS F10 无结构化财报字段（v6.32 实测），走新浪 vFD")
+SP.record("C3估值", "tencent", "THS F10 估值非结构化；腾讯批量 40 只/请求")
+SP.record("外围指数", "tencent")
+SP.record("ETF行情", "tencent")
+SP.record("基准指数日线", "tencent", "THS 指数线 502；腾讯 fqkline + 本地 index_dev 补早段")
+SP.record("个股日线", "ths")       # review_bars: THS v6/line 前复权
 log("  涨停股封单合计 %.1f 亿｜封单中位 %.2f 亿｜换手率中位 %.1f%%"
     % (sum(oa) / 1e8 if oa else 0, (oa[len(oa) // 2] / 1e8) if oa else 0,
        sorted(r["turnover"] for r in rows)[len(rows) // 2] if rows else 0))
@@ -1027,5 +1048,14 @@ log("  跌停口径：东财 %d 家｜THS 池 %s（THS 该接口的 limit_down_c
 
 log("  最高板口径：当前连板 %d 板｜池历史 max_board（按 high_days）%s 板"
     % (max((r["lbc"] for r in rows), default=0), POOL_MAX if POOL_MAX else "N/A"))
+log("")
+log("## 数据源台账（§0.5 ⑦-1：同花顺优先，降级须写理由）")
+for _ln in SP.format_ledger():
+    log(_ln)
+_v = SP.violations()
+if _v:
+    log("  ⚠️ 数据源违规 %d 条 → 按 §0.5 视为失败（退出码 2）；请改用首选源或补理由" % len(_v))
 O.close()
 print("done ->", OUT)
+if _v:
+    raise SystemExit(2)

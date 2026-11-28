@@ -24,6 +24,7 @@ import requests
 from src.data.ths_pool import fetch_limit_pool
 from src.factors.dev_windows import dev_windows, red_line
 from src.utils import get_benchmark_index
+from src.data import source_priority as SP  # noqa: E402  §0.5 ⑦-1 台账
 
 D = sys.argv[1] if len(sys.argv) > 1 else "20260623"
 OUT = "output/review_%s_hist.txt" % D
@@ -39,6 +40,7 @@ D_PREV = (pd.Timestamp(D) - pd.tseries.offsets.BDay(1)).strftime("%Y%m%d")
 r = fetch_limit_pool(D)
 rows = r["rows"]
 rp = fetch_limit_pool(D_PREV)
+SP.record("涨停池", "ths")
 prev_codes = {str(x.get("code")).zfill(6) for x in rp["rows"]}
 codes = [str(x.get("code")).zfill(6) for x in rows]
 
@@ -174,6 +176,8 @@ for code in ("000002", "399107", "399102", "000688", "899050"):
         c0 = float(d0.iloc[-1]["close"])
         c1 = float(d1.iloc[-1]["close"])
         IDX[code] = (c0, 100 * (c0 / c1 - 1))
+SP.record("基准指数日线", "tencent",
+          "读本地 index_dev/*.csv（原始抓取源=腾讯 fqkline / baostock），非实时接口")
 
 wd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[pd.Timestamp(D).weekday()]
 w("# %s（%s）历史复盘｜**仅可回溯项**" % (D, wd))
@@ -197,6 +201,10 @@ for code in ("000002", "399107"):
     if v:
         _amt[code] = v / 1e8
 _v_bj = bj_amount(D)
+_amt_src = "ths" if _amt else "em"
+SP.record("历史成交额", _amt_src,
+          "" if _amt_src == "ths" else "THS 年度线未取到该日")
+SP.record("北证成交额", "em", "THS zs_899050 返回 404，改东财 push2his（secid=0.899050）")
 if _v_bj:
     _amt["899050"] = _v_bj / 1e8
 if _amt:
@@ -212,6 +220,8 @@ cur = set(codes)
 lian = sorted(prev_codes & cur)
 bd = Counter(boards(x) for x in rows)
 PC = pool_counts(D)
+SP.record("炸板家数", "ths")   # THS 池 open_num（历史 date 有效）
+SP.record("跌停家数", "ths")   # THS 池 limit_down_count
 w("## 二、情绪（涨停池口径）")
 w("  涨停 **%d**（官方 %s）｜昨日(%s)涨停 %d 只" % (len(cur), r.get("up_count"), D_PREV, len(prev_codes)))
 w("  **连板 = 昨涨停∩今涨停：%d 只**｜晋级率 %.0f%%"
@@ -294,6 +304,7 @@ for x in sorted(rows, key=lambda z: (-boards(z), -amt(z)))[:12]:
 w()
 
 have, miss = [], 0
+SP.record("个股日线", "ths")   # 本地 pkl（原始源=THS v6/line 前复权）
 for x in rows:
     c = str(x.get("code")).zfill(6)
     hits = glob.glob("data/cache/bulk_hist/%s_*.pkl" % c)
@@ -337,5 +348,14 @@ if have:
         w("  %s %-6s 红线占比 %.2f%%（n=%s）→ %s" % (c, nm, ratio, n, lv))
     w("  ≥80%%：%d 只｜≥100%%：%d 只"
       % (sum(1 for t in res if t[2] >= 80), sum(1 for t in res if t[2] >= 100)))
+w("")
+w("## 数据源台账（§0.5 ⑦-1：同花顺优先，降级须写理由）")
+for _ln in SP.format_ledger():
+    w(_ln)
+_v = SP.violations()
+if _v:
+    w("  ⚠️ 数据源违规 %d 条 → 按 §0.5 视为失败（退出码 2）" % len(_v))
 o.close()
 print("done ->", OUT, "rows=%d" % len(rows))
+if _v:
+    raise SystemExit(2)
