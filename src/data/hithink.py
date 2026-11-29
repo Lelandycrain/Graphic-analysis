@@ -558,8 +558,29 @@ def news_flash(tag_id: int, seq: str = "0") -> List[Dict[str, Any]]:
                {"tag_id": int(tag_id), "seq": str(seq)}).get("items") or []
 
 
+def news_seq_from_url(encoded_url: str) -> str:
+    """从 `encoded_url` 取 `encoded_seq`（**URL 文件名主体，去掉扩展名**）。
+
+    实测（2026-11-29）：
+        encoded_url = https://news.10jqka.com.cn/20261129/683d16369137264068f.shtml
+        → encoded_seq = 683d16369137264068f      ✅ 可用（client_type=WEB）
+        而列表里的 `seq`(682330512) / `id`(5779451) 都会被拒：code=1002 Invalid parameter format
+    """
+    base = str(encoded_url).rstrip("/").rsplit("/", 1)[-1]
+    return base.split(".")[0]
+
+
+def news_detail_by_url(encoded_url: str, client_type: str = "WEB") -> Dict[str, Any]:
+    """按列表返回的 `encoded_url` 直接取详情（内部换算 encoded_seq）。"""
+    return news_article_detail(news_seq_from_url(encoded_url), client_type)
+
+
 def news_article_detail(encoded_seq: str, client_type: str = "WEB") -> Dict[str, Any]:
-    """资讯详情（必填 client_type=WEB/WEB_ENCRYPTED/PC/PC_LIST + encoded_seq）。"""
+    """资讯详情（必填 client_type=WEB/WEB_ENCRYPTED/PC/PC_LIST + encoded_seq）。
+
+    `encoded_seq` 必须是 **URL 文件名主体**（见 `news_seq_from_url`），
+    传列表里的 `seq`/`id` 会 1002。
+    """
     return get("/api/news/article/detail",
                {"client_type": client_type, "encoded_seq": encoded_seq})
 

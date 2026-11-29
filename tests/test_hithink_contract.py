@@ -206,6 +206,23 @@ def test_news_flash_types(cap):
     assert p == {"tag_id": 21103, "seq": "0"}                 # tag_id 是 int，seq 是 str
 
 
+def test_news_seq_from_url():
+    assert H.news_seq_from_url(
+        "https://news.10jqka.com.cn/20261129/683d16369137264068f.shtml"
+    ) == "683d16369137264068f"
+    assert H.news_seq_from_url("https://x/y/abc.html") == "abc"
+    assert H.news_seq_from_url("https://x/y/abc") == "abc"
+
+
+def test_news_detail_by_url_contract(cap):
+    calls, box = cap
+    box["data"] = {"title": "t", "content": "<p>c</p>"}
+    H.news_detail_by_url("https://news.10jqka.com.cn/20261129/deadbeef.shtml")
+    path, p = calls[0]
+    assert path == "/api/news/article/detail"
+    assert p == {"client_type": "WEB", "encoded_seq": "deadbeef"}
+
+
 def test_news_anomaly_uses_date_strings(cap):
     calls, box = cap
     box["data"] = {"items": []}
