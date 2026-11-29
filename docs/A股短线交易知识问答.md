@@ -1367,7 +1367,9 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | 文档章节 | 代码模块 | 说明 |
 |---|---|---|
 | 1.2 / 1.5 | `src/factors/*`、`src/strategy/*` | 因子与规则的落点见 1.2.2 与附录A |
-| **同花顺官方 API** | **`src/data/hithink.py`** | 官方数据服务（fuyao.aicubes.cn，Header `X-api-key`）：`snapshot` / `history` / `history_batch` / **`limit_up_pool`** / **`limit_break_pool`** / `limit_down_pool` / **`limit_up_ladder`** / `dragon_tiger` / `hot_stock_list` / `financial_indicators` / `valuation_snapshot` / `index_list` / `index_constituents` / `dump_url`；未配置 Key 抛 `HithinkUnavailable`（回退抓取）。探针：`run_hithink_probe.py`；说明：`docs/同花顺官方API接入说明.md` |
+| **同花顺官方 API** | **`src/data/hithink.py`** | 官方数据服务（fuyao.aicubes.cn，Header `X-api-key`，**Key 可放环境变量或 `.hithink_key`**）：行情/指数/涨跌停池/**涨停统计**/**连板天梯**/龙虎榜/热榜/异动原因/**严重异动监控**/集合竞价/**个股→概念·行业·地域**/财务/估值/资讯/Parquet dump；`code==0` 才算成功，2003=端内专用未授权；未配置 Key 抛 `HithinkUnavailable`（回退抓取）。探针 `run_hithink_probe.py`；对账 `run_hithink_reconcile.py`；说明 `docs/同花顺官方API接入说明.md` |
+| **全市场 Parquet dump** | **`src/data/hithink_dump.py`** + `run_hithink_dump.py` | `daily-k`（10 年）/ `daily-k-10d`（近 10 交易日）/ `adjustment-factors`（复权事件）；预签名 5 分钟即时用；`to_daily()` 统一列名、`compare_with_local()` 用**相邻日收盘价比**与本地 pkl 对账（未复权 vs 前复权不能直接比价）、`save_suspect()` 记档可疑股票 |
+| **官方板块映射** | **`run_hithink_sectors.py`** | 5,584 只 × 概念/行业/地域/特色（≤100 只/批，`--resume` 续跑）→ `data/cache/hithink_sectors.json`；实测 ≈6 分钟（F10 抓取需 1.9 小时）。**概念可替代（交集 99.2%）；行业不可替代（官方每股仅 1 个、粒度混），产业链仍用本地三级** |
 | 16.3 数据源 | `src/data/ths_pool.py`、`src/data/sina_quotes.py` | 涨停池唯一实现 `fetch_limit_pool` / `limit_up_codes`（含官方聚合家数）；行情与成交额统一入口 `hq_quote` / `index_snapshot` / `index_amount`（沪深京） |
 | **指数/成交额（THS）** | **`src/data/ths_market.py`** | `today_quote`（today.js 快照）/`year_kline`（历史成交额）/ `market_snapshot`（上证/创业板，涨跌幅用前收现算）/ `market_amount`（沪深）；深成指/北证50 THS 无端点 → 新浪/东财兜底 |
 | 第 2 章（量价形态） | `src/strategy/pattern.py` | `classify_pattern` / `tag_patterns` / `pattern_series` |
