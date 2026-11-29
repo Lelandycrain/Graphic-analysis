@@ -120,11 +120,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._static(path.lstrip("/"))
         # 本机分发 APK（私有仓库也能装：手机同 Wi-Fi 直接下）
         if path in ("/app.apk", "/download/app.apk"):
-            p = os.path.join(ROOT, "dist", "ReviewApp-debug.apk")
-            if not os.path.exists(p):
-                return self._json({"error": "APK 未构建", "hint": "py scripts/build_apk.py"}, 404)
-            with open(p, "rb") as f:
-                return self._send(200, f.read(), "application/vnd.android.package-archive")
+            for name in ("Graphic analysis.apk", "ReviewApp-debug.apk"):
+                p = os.path.join(ROOT, "dist", name)
+                if os.path.exists(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(),
+                                          "application/vnd.android.package-archive")
+            return self._json({"error": "APK 未构建", "hint": "py scripts/build_apk.py"}, 404)
         return self._json({"error": "not found", "path": path}, 404)
 
     def do_POST(self):

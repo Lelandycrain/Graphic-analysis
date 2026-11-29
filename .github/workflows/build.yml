@@ -74,4 +74,4 @@ jobs:
       - name: 上传 APK 到 Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/ReviewApp-debug.apk
+          files: dist/Graphic analysis.apk

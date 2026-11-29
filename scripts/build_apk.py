@@ -21,7 +21,7 @@ SRC = os.path.join(ROOT, "android")
 BUILD = os.path.join(SRC, "build")
 DIST = os.path.join(ROOT, "dist")
 PKG = "com.leland.reviewapp"
-APK_NAME = "ReviewApp-debug.apk"
+APK_NAME = "Graphic analysis.apk"
 EXE = ".exe" if os.name == "nt" else ""      # Windows 的 build-tools 带 .exe，Linux 不带
 AAPT = os.path.join(BT, "aapt" + EXE)
 ZIPALIGN = os.path.join(BT, "zipalign" + EXE)
