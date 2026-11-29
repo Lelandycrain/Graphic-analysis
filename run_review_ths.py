@@ -52,6 +52,19 @@ def log(s=""):
     O.write(str(s) + "\n")
     O.flush()
 
+
+# --- 阶段计时（v7.07）：定位逐票请求的真实耗时 ---
+import time as _time
+
+_TMARK = []
+_T0 = _time.time()
+_TLAST = [_T0]
+
+def mark(name):
+    _now = _time.time()
+    _TMARK.append((name, _now - _TLAST[0]))
+    _TLAST[0] = _now
+
 def ths_pool(date):
     """返回 (明细, 明细条数, payload)。**官方 API 优先，网页池兜底**（v7.06）。
 
@@ -125,6 +138,7 @@ def em_pool(kind, date, size=400):
 
 
 zt, zt_n, ZT_PAYLOAD = ths_pool(D)
+mark("①涨停池")
 # ---- 炸板 / 跌停：**家数以同花顺池聚合为准**（§0.5 同花顺优先）；
 #      个股级明细只有东财有 → 明细仍取东财，并在报告标注「仅明细」
 AGG = (ZT_PAYLOAD.get("limit_up_count") and {"zt": (ZT_PAYLOAD["limit_up_count"].get("today") or {}).get("num"),"zb": (ZT_PAYLOAD["limit_up_count"].get("today") or {}).get("open_num"),"dt": ((ZT_PAYLOAD.get("limit_down_count") or {}).get("today") or {}).get("num")}) if (_SRC_POOL and _SRC_POOL[-1] == "hithink") else ths_pool_agg(D)
@@ -355,28 +369,29 @@ POS = {}
 
 
 def _pos_from_pkl(c):
-    """本地 pkl 算 60 日位置（与 position_60 同口径：close 在 [最低,最高] 的百分位）。"""
-    import glob as _g
+    """本地 pkl 算 60 日位置（与 position_60 同口径：close 在 [最低,最高] 的百分位）。
 
-    for f in sorted(_g.glob("data/cache/bulk_hist/%s_*.pkl" % c), reverse=True):
-        try:
-            df = pd.read_pickle(f)
-            if len(df) < 5:
-                continue
-            w = df.tail(60)
-            lo, hi = float(w["low"].min()), float(w["high"].max())
-            close = float(w["close"].iloc[-1])
-            ret20 = None
-            if len(df) >= 21:
-                base = float(df["close"].iloc[-21])
-                ret20 = 100 * (close / base - 1) if base else None
-            return {"pos60": round(0.0 if hi <= lo else 100 * (close - lo) / (hi - lo), 1),
-                    "close": close, "high60": hi, "low60": lo,
-                    "ret20": round(ret20, 2) if ret20 is not None else None,
-                    "bars": len(w), "last_day": str(pd.to_datetime(df["date"].iloc[-1]).date())}
-        except Exception:  # noqa: BLE001
-            continue
-    return None
+    v7.07：改用 `load_bars()`（带进程内缓存），避免对 500 只票各做一次 glob+read_pickle。
+    """
+    try:
+        from src.data.review_bars import load_bars
+
+        df = load_bars(c)
+        if df is None or len(df) < 5:
+            return None
+        w = df.tail(60)
+        lo, hi = float(w["low"].min()), float(w["high"].max())
+        close = float(w["close"].iloc[-1])
+        ret20 = None
+        if len(df) >= 21:
+            base = float(df["close"].iloc[-21])
+            ret20 = 100 * (close / base - 1) if base else None
+        return {"pos60": round(0.0 if hi <= lo else 100 * (close - lo) / (hi - lo), 1),
+                "close": close, "high60": hi, "low60": lo,
+                "ret20": round(ret20, 2) if ret20 is not None else None,
+                "bars": len(w), "last_day": str(pd.to_datetime(df["date"].iloc[-1]).date())}
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def _pos_one(c):
@@ -510,6 +525,7 @@ for _r in rows:
 
 # ---------- 补日线（同花顺优先）→ dev10/dev30 与近 20 日涨停次数 ----------
 DEV_ENSURE = {"_": "skipped"}
+mark("②炸板/跌停/板块缓存")
 DEV_STAT = {}
 try:
     from src.data.review_bars import (ensure_bars, dev_pack, limit_up_count,
@@ -532,6 +548,7 @@ try:
     DEV_STAT = _im
 except Exception as _e:  # noqa: BLE001
     _WARN = ["补日线/偏离值失败 %s" % type(_e).__name__]
+mark("③补日线+偏离值")
 
 # ---------- 全市场成交额（统一入口：沪深京三市，亿元） ----------
 AMT = {}
@@ -697,6 +714,7 @@ for _i, _c in enumerate(_conc, 1):
 log()
 
 # ---------- M 层 ----------
+mark("④取数全部完成")
 log("## M 层（宏观，M1~M6）")
 log("  M1 货币/流动性：N/A（THS 无公开 M2/DR007 接口）")
 log("  M2 信用/社融：N/A（同上）")
@@ -1230,6 +1248,12 @@ for _ln in SP.format_ledger():
 _v = SP.violations()
 if _v:
     log("  ⚠️ 数据源违规 %d 条 → 按 §0.5 视为失败（退出码 2）；请改用首选源或补理由" % len(_v))
+mark("⑤报告输出")
+log()
+log("## 阶段耗时（秒）")
+for _n, _s in _TMARK:
+    log("   %-16s %.1f" % (_n, _s))
+log("   %-16s %.1f" % ("合计", _time.time() - _T0))
 O.close()
 print("done ->", OUT)
 if _v:
