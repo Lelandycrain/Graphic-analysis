@@ -193,20 +193,11 @@ except Exception:  # noqa: BLE001
     pass
 
 # ---- THS 本地：行业 / 概念 / 地域 ----
-SC = json.load(open("data/cache/ths_stock_concepts.json", encoding="utf-8"))["data"]
+# v7.10：改用 pickle 快照（src/data/sector_cache.py），源文件更新时自动重建
+from src.data.sector_cache import load as _load_sector_index  # noqa: E402
+
+SC, IND3, REG, CONC = _load_sector_index()
 SP.record("行业概念地域", "ths")   # F10 逐股反查缓存（run_ths_concepts.py）
-IND3, REG, CONC = {}, {}, {}
-for c, it in SC.items():
-    if not isinstance(it, dict):
-        continue
-    REG.setdefault((it.get("r") or "").strip(), set()).add(c)
-    for n in it.get("c") or []:
-        CONC.setdefault(n, set()).add(c)
-for n, cs in list(CONC.items()):
-    pass
-for c, it in SC.items():
-    if isinstance(it, dict) and it.get("h3"):
-        IND3.setdefault(it["h3"], set()).add(c)
 
 def ths_ind(code):
     it = SC.get(code) or {}

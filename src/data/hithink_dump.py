@@ -91,6 +91,41 @@ def summary(df: pd.DataFrame) -> Dict[str, Any]:
     }
 
 
+def load_window(kind: str = "daily-k", start: str = "20240101",
+                columns: Optional[list] = None) -> pd.DataFrame:
+    """**只读窗口内**的 dump（v7.11）：十年全量 1000 万行直接 to_daily 会吃掉数 GB 内存，
+    先按 `date_ms` 过滤再转列名/日期（2.8M 行、秒级）。
+
+    start: 'YYYYMMDD'；返回列与 to_daily 一致（ticker/date/open/high/low/close/volume/amount）。
+    """
+    cols = columns or ["thscode", "date_ms", "open_price", "high_price",
+                       "low_price", "close_price", "volume", "turnover"]
+    df = pd.read_parquet(_path(kind), columns=cols)
+    th = _ms_utc(start)
+    df = df[df["date_ms"] >= th]
+    # 日期用「唯一值映射」代替逐行 strftime（10M 行时快一个量级）
+    u = pd.unique(df["date_ms"])
+    mp = dict(zip(u, pd.to_datetime(u, unit="ms", utc=True)
+                  .tz_convert("Asia/Shanghai").strftime("%Y%m%d")))
+    d = pd.DataFrame({
+        "ticker": df["thscode"].astype(str).str.slice(0, 6).astype("category"),
+        "date": df["date_ms"].map(mp).astype("category"),
+        "open": df["open_price"], "high": df["high_price"], "low": df["low_price"],
+        "close": df["close_price"], "volume": df["volume"], "amount": df["turnover"],
+    })
+    return d.sort_values(["ticker", "date"]).reset_index(drop=True)
+
+
+def _ms_utc(date: str) -> int:
+    """'20240101' → 该日 0 点（东八区）毫秒。"""
+    import datetime as dt
+
+    s = str(date).replace("-", "")[:8]
+    t = dt.datetime.strptime(s, "%Y%m%d").replace(
+        tzinfo=dt.timezone(dt.timedelta(hours=8)))
+    return int(t.timestamp() * 1000)
+
+
 def compare_with_local(df: pd.DataFrame, sample: int = 20,
                        rtol: float = 0.01) -> Dict[str, Any]:
     """与本地 pkl（复权后）对账：只比**未复权收盘价**，因为 dump 是 adjusted=none。

@@ -28,7 +28,8 @@ D = next((a for a in args if a.isdigit() and len(a) == 8),
          dt.datetime.now().strftime("%Y%m%d"))
 WITH_DT = "--with-dt" in args
 WORKERS = int(args[args.index("--workers") + 1]) if "--workers" in args else 5
-DAYS = int(args[args.index("--days") + 1]) if "--days" in args else 250
+DAYS = int(args[args.index("--days") + 1]) if "--days" in args else 240
+ONLY_MISSING = "--only-missing" in args      # 只补已有文件里失败的日期（v7.10）
 
 OUT = os.path.join("data", "cache", "pool_history_official.json")
 LOG = os.path.join("output", "pool_history_official.txt")
@@ -59,7 +60,7 @@ w("交易日历：%d 个（%s ~ %s）" % (len(cal), cal[0] if cal else "-", cal[
 
 
 def one(day: str):
-    """取单日统计（+可选跌停家数）。"""
+    """取单日统计（+可选跌停家数）。1003=超出官方一年保留期，单独标注而非「失败」。"""
     rec = {"date": day, "source": "hithink"}
     try:
         st = H.limit_up_statistics(day)
@@ -75,6 +76,14 @@ def one(day: str):
         zt = rec.get("zt") or 0
         zb = rec.get("zb") or 0
         rec["zhaban_rate"] = (zb / (zt + zb)) if (zt + zb) else 0.0
+    except H.HithinkError as e:
+        rec["error"] = "HithinkError"
+        rec["code"] = e.code
+        if e.code == 1003:
+            rec["out_of_range"] = True          # 官方仅保留近一年，属**设计限制**，不是故障
+            rec["note"] = "超出官方一年保留期（code=1003）"
+        elif e.code == 3002:
+            rec["note"] = "数据未就绪（code=3002）"
     except Exception as e:  # noqa: BLE001
         rec["error"] = "%s" % type(e).__name__
     if WITH_DT:
@@ -86,16 +95,35 @@ def one(day: str):
 
 
 rows = []
-with ThreadPoolExecutor(max_workers=max(1, WORKERS)) as ex:
-    for i, rec in enumerate(ex.map(one, cal), 1):
-        rows.append(rec)
-        if i % 25 == 0 or i == len(cal):
-            w("  进度 %d/%d（最新 %s：涨停 %s｜炸板 %s｜连板 %s｜最高 %s）"
-              % (i, len(cal), rec["date"], rec.get("zt"), rec.get("zb"),
-                 rec.get("lianban"), rec.get("max_board")))
+if ONLY_MISSING and os.path.exists(OUT):
+    old = json.load(io.open(OUT, encoding="utf-8"))
+    have = {r["date"] for r in old if r.get("zt") is not None}
+    need = [d for d in cal if d not in have]
+    w("--only-missing：已有 %d 天成功，待补 %d 天" % (len(have), len(need)))
+    if not need:
+        w("  无缺失，直接退出")
+        o.close()
+        print("nothing missing")
+        raise SystemExit(0)
+    with ThreadPoolExecutor(max_workers=max(1, WORKERS)) as ex:
+        new = {r["date"]: r for r in ex.map(one, need)}
+    rows = [new.get(r["date"], r) for r in old]
+    rows += [r for d, r in new.items() if d not in {x["date"] for x in old}]
+    rows.sort(key=lambda r: r["date"])
+else:
+    with ThreadPoolExecutor(max_workers=max(1, WORKERS)) as ex:
+        for i, rec in enumerate(ex.map(one, cal), 1):
+            rows.append(rec)
+            if i % 25 == 0 or i == len(cal):
+                w("  进度 %d/%d（最新 %s：涨停 %s｜炸板 %s｜连板 %s｜最高 %s）"
+                  % (i, len(cal), rec["date"], rec.get("zt"), rec.get("zb"),
+                     rec.get("lianban"), rec.get("max_board")))
 
 ok = [r for r in rows if r.get("zt") is not None]
-w("成功 %d / %d 天" % (len(ok), len(rows)))
+oor = [r for r in rows if r.get("out_of_range")]
+w("成功 %d / %d 天｜超出一年保留期 %d 天%s"
+  % (len(ok), len(rows), len(oor),
+     ("（%s ~ %s，官方设计限制，**不可补**）" % (oor[0]["date"], oor[-1]["date"])) if oor else ""))
 json.dump(sorted(rows, key=lambda r: r["date"]),
           io.open(OUT, "w", encoding="utf-8"), ensure_ascii=False)
 w("已写 %s" % OUT)
