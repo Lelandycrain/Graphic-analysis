@@ -166,6 +166,66 @@ def load_daily(date: str) -> List[Dict[str, Any]]:
     return out
 
 
+def match_by_stock(stocks: Iterable[Dict[str, Any]], items: Iterable[Dict[str, Any]],
+                   max_per: int = 1, min_len: int = 3,
+                   title_only: bool = True) -> Dict[str, List[Dict[str, Any]]]:
+    """**按股票**交叉：每只票用自己的涨停原因词去找命中的快讯（v7.17）。
+
+    精度控制（v7.17b，实测把命中率从 37% 压到合理区间）：
+        min_len=3   —— 只用 ≥3 字的催化词（`算力` 这类 2 字通用词不参与）
+        title_only  —— 只匹配**标题**（摘要里常带无关行业词，噪声大）
+    返回 {code: [{title, hits, score, time_ms, url}]}（每只票最多 max_per 条）。
+    """
+    news = []
+    for x in items or []:
+        title = (x.get("title") or "").strip()
+        text = title if title_only else "%s %s" % (title, x.get("summary") or "")
+        news.append((str(x.get("id") or ""), int(x.get("create_time_ms") or 0),
+                     title, text, x.get("encoded_url") or ""))
+    if not news:
+        return {}
+
+    # 先算每只票的词；再用倒排（词 → 新闻下标）避免 O(股票×新闻×词) 的重复扫描
+    per_words: Dict[str, Counter] = {}
+    need = set()
+    for s in stocks or []:
+        code = str(s.get("code") or "").zfill(6)
+        if not code or code == "000000":
+            continue
+        w = split_reasons([s.get("reason") or ""], min_len=min_len)
+        if w:
+            per_words[code] = w
+            need |= set(w)
+    if not per_words:
+        return {}
+
+    inv: Dict[str, List[int]] = {k: [] for k in need}
+    for i, (_id, _ts, _t, text, _u) in enumerate(news):
+        for w in need:
+            if w in text:
+                inv[w].append(i)
+
+    out: Dict[str, List[Dict[str, Any]]] = {}
+    for code, kws in per_words.items():
+        seen, rows = set(), []
+        for w in kws:
+            for i in inv.get(w) or []:
+                if i in seen:
+                    continue
+                seen.add(i)
+                _id, _ts, _t, _text, _u = news[i]
+                hits = [x for x in kws if x in _text]
+                if not hits:
+                    continue
+                rows.append({"id": _id, "time_ms": _ts, "title": _t, "url": _u,
+                             "hits": ["%s×%d" % (h, kws[h]) for h in hits],
+                             "score": sum(len(h) + min(kws[h], 5) for h in hits)})
+        if rows:
+            rows.sort(key=lambda r: (-r["score"], -r["time_ms"]))
+            out[code] = rows[:max_per]
+    return out
+
+
 def format_lines(matched: List[Dict[str, Any]], total: int,
                  kw_total: int) -> List[str]:
     """报告用：一行汇总 + Top 命中。"""

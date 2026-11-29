@@ -794,14 +794,31 @@ if _lu:
             for r in _lu).most_common()),
            sum(1 for r in _lu if r["lu20"] >= 3 and r["lbc"] < 2)))
 log("     ⚠️ 连板高度已不是强势股主流判据：红线试探/断板反包型（多涨停但非连续）才是；见 12.3.3 与 C6 专项 §新范式")
+# v7.17：把「官方快讯 × 该票涨停原因」命中的新闻，直接贴到候选票那一行
+NEWS_BY_CODE: dict = {}
+try:
+    from src.factors import news_flash as _NF0
+
+    _nc0 = _NF0.load_daily(D)
+    if _nc0:
+        NEWS_BY_CODE = _NF0.match_by_stock(
+            [{"code": r["code"], "name": r["name"], "reason": r["reason"]} for r in rows],
+            _nc0, max_per=1)
+except Exception:  # noqa: BLE001
+    NEWS_BY_CODE = {}
 for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"]))[:10]:
-    log("     %s %-6s %-8s（%s｜%d板｜近20日%d次涨停）｜dev10 %s / dev30 %s｜%s·%s｜封单 %.2f亿｜换手 %s｜首封 %s｜%s"
+    _nl = NEWS_BY_CODE.get(r["code"]) or []
+    _suffix = ("｜📰 " + _nl[0]["title"][:34]) if _nl else ""
+    log("     %s %-6s %-8s（%s｜%d板｜近20日%d次涨停）｜dev10 %s / dev30 %s｜%s·%s｜封单 %.2f亿｜换手 %s｜首封 %s｜%s%s"
         % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"],
            r.get("lu20") if r.get("lu20") is not None else -1,
            ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
            ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
            r["h1"], r["h3"],
-           r["order_amount"] / 1e8, ("%.1f%%" % r["turnover"]) if r["turnover"] is not None else "—", r["fbt"], r["reason"][:20]))
+           r["order_amount"] / 1e8, ("%.1f%%" % r["turnover"]) if r["turnover"] is not None else "—", r["fbt"], r["reason"][:20], _suffix))
+if NEWS_BY_CODE:
+    log("     📰 = 官方快讯命中该票涨停原因（%d/%d 只有命中；来源：news_flash_%s.jsonl）"
+        % (len(NEWS_BY_CODE), len(rows), D))
 log("  C1~C4（同花顺 F10 财务/大事 + 腾讯估值）：见下方「C1~C4 基本面」段")
 log()
 
@@ -1229,15 +1246,15 @@ log("   ④ 地域（涨停家数）：" + "、".join("%s %d" % (k, v) for k, v 
 log()
 
 log("## 逐股明细（涨停 %d 只 + 炸板 %d 只）" % (len(rows), len(zrows)))
-log("  [涨停] 代码 名称 形态 几天几板 当前连板｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿｜换手%")
+log("  [涨停] 代码 名称 形态 几天几板 当前连板｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿｜换手%｜📰命中快讯")
 for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"])):
-    log("   %s %-6s %-10s %-8s %d板｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f｜%s"
+    log("   %s %-6s %-10s %-8s %d板｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f｜%s%s"
         % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"],
            r.get("lu20") if r.get("lu20") is not None else "-",
            ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
            ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
            r["h1"], r["h3"], r["region"] or "-",
-           "/".join(r["conc"][:3]) or "-", r["order_amount"] / 1e8, ("%.1f" % r["turnover"]) if r["turnover"] is not None else "—"))
+           "/".join(r["conc"][:3]) or "-", r["order_amount"] / 1e8, ("%.1f" % r["turnover"]) if r["turnover"] is not None else "—", ("｜📰 " + (NEWS_BY_CODE.get(r["code"]) or [{}])[0].get("title", "")[:34]) if NEWS_BY_CODE.get(r["code"]) else ""))
 log("  [炸板] 代码 名称｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿")
 for z in sorted(zrows, key=lambda x: (x["fund"] is None, -(x["fund"] or 0))):
     log("   %s %-6s｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f"
