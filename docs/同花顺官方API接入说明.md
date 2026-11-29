@@ -189,32 +189,81 @@ GET /api/dump/market-dumps/adjustment-factors/download-url  # 复权事件
 - 频率：按文档 `4001` 为限流 → 指数退避，最多 3 次；全市场数据走 dump，**不要逐只拉 10 年**。
 - 结论引用需注明数据时间、复权口径、报告期，并标注“非投资建议”。
 
-## 八、下一步（需要你提供什么）
+## 九、B1 对账结果（2026-11-27 实测，已跑通）
 
-**方式一（推荐，代码用这条）：API Key**
+```powershell
+py run_hithink_reconcile.py 20261127   # → output/hithink_reconcile_20261127.txt
+```
 
-1. 到 <https://fuyao.aicubes.cn/admin/> 生成 API Key（同花顺账号登录，Key 只显示一次）；
-2. 配 Key，二选一（**不要写进代码、不要发给我**）：
+| 指标 | 本项目抓取 | 官方 `limit-up/down/break-pool` | 差 | 结论 |
+|---|---|---|---|---|
+| 涨停（明细条数） | 413 | **423** | +10 | 见下方「ST 口径」 |
+| 涨停（统计口径） | 413 | **413** | **0** | ✅ 一致 |
+| 炸板 | 41 | **41** | **0** | ✅ 完全一致 |
+| 跌停 | 0 | **0** | **0** | ✅ 完全一致 |
+| 封板率 | 0.9097 | **0.9097** | **0.0000** | ✅ 完全一致 |
+| 涨停基数(zt_history) | 454 | **454** | **0** | ✅ 完全一致 |
+| 连板家数(≥2板) | 38 → **29** | 29（`page_boards`）/ 30（含 *ST） | 0 | ⚠️ **我们原先算错，已修**（v7.03） |
+| 最高板 | 7 → **6** | 6（克来机电） | 0 | ⚠️ 同上，已修 |
 
-   ```powershell
-   # A. 用户级环境变量（永久生效，但要新开终端才看得到）
-   [Environment]::SetEnvironmentVariable('HITHINK_FINANCE_API_KEY','<你的Key>','User')
+**① 涨停 +10 只全部解释清楚**（官方池明细比统计多 10 只）：
 
-   # B. 项目内 Key 文件（已 gitignore，立即生效，不用重开终端；手机端/服务端也共用）
-   Set-Content -LiteralPath '.hithink_key' -Value '<你的Key>' -NoNewline -Encoding utf8
-   ```
-   > 客户端读取顺序：`HITHINK_FINANCE_API_KEY` → `.hithink_key`（项目根） → `~/.hithink_finance_key`
-   > （支持 `$HITHINK_FINANCE_API_KEY_FILE` 指定其它路径；读文件用 utf-8-sig，容忍 BOM）
-3. 验证 + 对账：
-   ```powershell
-   py run_hithink_probe.py 20261127        # 38 项 → output/hithink_probe.txt
-   py run_hithink_reconcile.py 20261127    # B1 对账 → output/hithink_reconcile_20261127.txt
-   ```
-3. 把 `output/hithink_probe.txt` 的「通过 N/M（无权限 x，失败 y）」发我（**不要发 Key**）；
-   - 探针现在覆盖 **38 项**（基础 3 / 行情 5 / 特色数据 14 / 竞价 3 / 板块 5 / 财务 4 / 资讯 2 / 导出基金 2），
-     并把「无权限（2003，端内专用）」与「参数错误」分开统计；
-4. 我据结果做 **B1**（涨停/炸板/跌停/连板天梯 + 与 11-27 的 413 涨停/41 炸板/0 跌停/连板 29 逐项对账），
-   再依次 B2 → B4。
+| 类型 | 只数 | 例子 |
+|---|---|---|
+| ST / *ST | **9** | *ST皇庭、*ST南置、ST金鸿顺… |
+| 尾盘集合竞价封板（15:00） | 1 | 合锻智能（首封 15:00） |
+
+→ **我们抓取口径 = 官方「涨停统计」口径（不含 ST、不含 15:00 尾盘竞价新封）**，
+即与同花顺 App 显示的 413 一致；官方**池明细**额外含 ST。
+**处理**：不改抓取口径（保持与 App/统计一致），但在报告里注明「池明细口径含 9 只 ST + 1 只尾盘封板」，
+避免有人拿 423 来质疑 413。
+
+**② 代码集合一致率**：Jaccard **97.6%**（413/423），本地 413 只**全部**在官方池内（仅本地有 0 只）。
+
+**③ 新拿到的独有数据**（此前完全没有）：
+- 炸板个股明细（含 `open_times` 开板次数、`first_seal_time`、`turnover`）——11-27 炸板最狠：
+  新里程 开板 5 次、瑞玛精密 开板 5 次、西子洁能 4 次、威星智能 4 次；
+- `page_boards` 档位晋级率：二板 43%、三板 38%、四板 75%、五板以上 50%；
+- `exact_boards` 精确连板家数：6板×1、4板×3、3板×3、2板×22；
+- 连板天梯近 30 个交易日；
+- **严重异动/重点监控名单**：当前 4 只（可直接与 12.2 我们自算的偏离值交叉验证）。
+
+**结论**：B1 通过 —— 池子口径（家数/封板率/代码集合）与官方一致，可以进入 **B2**（全市场 Parquet dump 建库）。
+
+## 十、下一步（B2 起）
+
+B1 已完成，剩下的按收益/风险推进：
+
+| 批次 | 内容 | 命令/入口 | 验收 |
+|---|---|---|---|
+| **B2** | 全市场日 K + 复权事件（Parquet dump → 本地 DuckDB） | `H.dump_meta("daily-k")` → 下载 → `duckdb` | 随机 20 只与现有 pkl 收盘价差 <0.01；复权后序列连续 |
+| **B3** | 概念/行业/地域（官方目录 + 成分 + 逐股反查） | `H.index_catalog()` / `H.sector_memberships()` | 与现有 `ths_stock_concepts.json` 交集 ≥95%（官方 390 概念 / 320 行业 / 33 地域） |
+| **B4** | 龙虎榜 / 热榜 / 估值 / 财务 / 集合竞价 / 异动原因 / 严重异动监控 | 对应 `H.*()` | 字段归一后写 `data/cache/`，报告台账 `record()` 标 ths |
+
+**已完成的前置步骤（供复现）**：
+
+```powershell
+# 1) 配 Key（二选一，不要写进代码、不要发给别人）
+[Environment]::SetEnvironmentVariable('HITHINK_FINANCE_API_KEY','<你的Key>','User')   # A 需重开终端
+Set-Content -LiteralPath '.hithink_key' -Value '<你的Key>' -NoNewline -Encoding utf8   # B 立即生效
+
+# 2) 探针（38 项：OK / 无权限(2003) / ERR 分开统计）
+py run_hithink_probe.py 20261127          # → output/hithink_probe.txt
+
+# 3) B1 对账
+py run_hithink_reconcile.py 20261127      # → output/hithink_reconcile_20261127.txt
+
+# 4) 连板口径重算（已并入 run_pool_history.py，历史一次性执行）
+py rebuild_pool_lianban.py --check
+```
+
+**探针实测（2026-11-29，本机）**：**通过 34 / 37，无权限 0，失败 3**。
+3 个失败中 2 个当场修掉（交易日历 item 是字符串、ETF 快照参数名是 `thscode` 单数），
+剩 1 个是官方上游问题（`news/anomaly/analysis` 返回 `5003 Data source unavailable`），非本项目代码问题。
+
+**能力清单实测规模**：概念 390｜行业 320｜地域 33｜白酒概念成分 205｜涨停池 423｜
+炸板 41｜连板天梯 30 个交易日｜龙虎榜（含机构榜/游资榜）｜热榜 30 条｜
+集合竞价机会 50 条｜严重异动/重点监控 4 只（当前）｜快讯 20 条。
 
 **方式二（不想管 Key）：CLI OAuth** —— 见「三·附」末尾，适合手工取数；代码接入仍需 Key。
 

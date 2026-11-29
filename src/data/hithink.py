@@ -39,8 +39,10 @@ KEY_ENV = "HITHINK_FINANCE_API_KEY"
 UA = {"User-Agent": "Graphic-analysis/1.0"}
 TZ = dt.timezone(dt.timedelta(hours=8))
 
-_SH = ("600", "601", "603", "605", "688", "689")
-_SZ = ("000", "001", "002", "003", "300", "301")
+_SH = ("600", "601", "603", "605", "688", "689",
+       "50", "51", "52", "56", "58")          # 含沪市 ETF/LOF（510300 等）
+_SZ = ("000", "001", "002", "003", "300", "301",
+       "15", "16", "18")                      # 含深市 ETF/LOF
 _BJ = ("43", "82", "83", "87", "88", "89", "92")
 
 
@@ -167,15 +169,19 @@ def get(path: str, params: Optional[Dict[str, Any]] = None,
 
 
 def ping() -> Dict[str, Any]:
-    """最小连通性检查：不带 Key 也返回业务码（2001/2003 说明服务可达）。"""
+    """最小连通性检查：有 Key 就带上，返回业务码（0 正常 / 2001 未认证 / 2003 无权限）。"""
+    h = dict(UA)
+    k = api_key()
+    if k:
+        h["X-api-key"] = k
     r = requests.get(BASE + "/api/a-share/prices/snapshot",
-                     params={"thscodes": "600519.SH"}, headers=UA, timeout=10)
+                     params={"thscodes": "600519.SH"}, headers=h, timeout=10)
     try:
         body = r.json() or {}
     except Exception:  # noqa: BLE001
         body = {"code": None, "message": r.text[:120]}
     return {"http": r.status_code, "code": body.get("code"),
-            "message": body.get("message"), "has_key": enabled()}
+            "message": body.get("message"), "has_key": bool(k)}
 
 
 # ============ 公共基础：标的 / 日历 ============
@@ -207,13 +213,22 @@ def all_a_share_codes(page: int = 10000) -> List[str]:
 
 
 def trading_days(start: str = "", end: str = "") -> List[str]:
-    """交易日序列（yyyyMMdd）。省略则取 [今日-1年, 今日]。"""
+    """交易日序列（yyyyMMdd）。省略则取 [今日-1年, 今日]。
+
+    实测：item 可能是 `"20261127"` 字符串，也可能是 `{date,date_ms}` 对象 —— 两种都兼容。
+    """
     p: Dict[str, Any] = {}
     if start and end:
         p = {"start_date": str(start).replace("-", "")[:8],
              "end_date": str(end).replace("-", "")[:8]}
     d = get("/api/a-share/calendar/trading-days", p)
-    return [x.get("date") for x in (d.get("item") or [])]
+    out: List[str] = []
+    for x in d.get("item") or []:
+        if isinstance(x, dict):
+            out.append(str(x.get("date") or ""))
+        else:
+            out.append(str(x))
+    return [x for x in out if x]
 # ============ 行情：个股 / 指数 ============
 def snapshot(codes: Iterable[str]) -> Dict[str, Dict[str, Any]]:
     """个股行情快照（批量，按入参顺序，不分页）→ {ticker: item}。"""
@@ -584,10 +599,13 @@ def dump_meta(kind: str = "daily-k") -> Dict[str, Any]:
 
 
 def fund_snapshot(codes: Iterable[str]) -> List[Dict[str, Any]]:
-    """场内基金（ETF/LOF）行情快照（≤100 只）。"""
+    """场内基金（ETF/LOF）行情快照（≤100 只）。
+
+    实测：参数名是 **`thscode`**（单数、逗号分隔多个），不是 thscodes。
+    """
     cs = [to_thscode(c) for c in codes]
     out: List[Dict[str, Any]] = []
     for i in range(0, len(cs), 100):
-        d = get("/api/fund/market/snapshot", {"thscodes": ",".join(cs[i:i + 100])})
+        d = get("/api/fund/market/snapshot", {"thscode": ",".join(cs[i:i + 100])})
         out += d.get("item") or []
     return out

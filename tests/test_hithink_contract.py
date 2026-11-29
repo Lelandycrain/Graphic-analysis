@@ -42,9 +42,20 @@ def test_date_helpers():
 
 
 def test_no_key_raises_unavailable(monkeypatch):
+    """既没环境变量、也没有 Key 文件 → 抛 HithinkUnavailable（调用方回退抓取）。"""
     monkeypatch.delenv(H.KEY_ENV, raising=False)
+    monkeypatch.setattr(H, "_key_file", lambda: "")
     with pytest.raises(H.HithinkUnavailable):
         H.get("/api/a-share/prices/snapshot", {"thscodes": "600519.SH"})
+
+
+def test_key_file_fallback(monkeypatch, tmp_path):
+    """环境变量为空时从 Key 文件读取（支持 BOM、去引号）。"""
+    monkeypatch.delenv(H.KEY_ENV, raising=False)
+    p = tmp_path / ".hithink_key"
+    p.write_bytes("\ufeffsk-test-123\n".encode("utf-8"))
+    monkeypatch.setenv("HITHINK_FINANCE_API_KEY_FILE", str(p))
+    assert H.api_key() == "sk-test-123"
 
 
 def test_permission_error_flag():

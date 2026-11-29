@@ -47,6 +47,41 @@ def parse_pool_stats(payload: Dict[str, Any], rows: Sequence[Dict[str, Any]]) ->
     }
 
 
+def recompute_lianban(history: List[Dict[str, Any]],
+                      calendar: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
+    """用**带代码的池历史**逐日回溯，重算 `lianban` / `max_board`（原地修改并返回）。
+
+    为什么必须重算（v7.03，2026-11-27 与官方对账发现）：
+        旧实现解析 `high_days`（"4天3板"）取尾数当连板 → 把**累计板数**当**连续板数**，
+        11-27 报 38 家 / 7 板；官方 `continue_day_cnt` 口径是 29 家 / 6 板（同花顺 App 显示 29）。
+
+    口径：
+        连板数(某股, T) = 从 T 起向前逐交易日连续出现在 `zt_codes` 的天数；
+        最高板 = max(连板数)；连板家数 = count(连板数 ≥ 2)。
+        只对**有数据**的交易日推进；`calendar` 给了交易日序列就按它走，
+        遇到「日历是交易日但当日无数据」→ 连板链**断开**（宁可少算，不虚增）。
+    """
+    by_date = {str(h.get("date")): h for h in history if h.get("date")}
+    dates = [str(d) for d in (calendar or sorted(by_date))]
+    streak: Dict[str, int] = {}
+    for d in dates:
+        h = by_date.get(d)
+        if h is None or h.get("zt") is None:
+            streak = {}                      # 断链：无数据日不推断
+            continue
+        codes = {str(c).zfill(6) for c in (h.get("zt_codes") or [])}
+        streak = {c: streak.get(c, 0) + 1 for c in codes}
+        boards = list(streak.values())
+        h["max_board_today"] = max(boards) if boards else 0    # 当日连板高度
+        h["lianban_cnt"] = sum(1 for b in boards if b >= 2)   # 当日连板家数（≥2板）
+        # 兼容旧键：把「按 high_days 算的」原始值留档，避免丢失可追溯性
+        h.setdefault("max_board_legacy", h.get("max_board"))
+        h.setdefault("lianban_legacy", h.get("lianban"))
+        h["max_board"] = h["max_board_today"]
+        h["lianban"] = h["lianban_cnt"]
+    return history
+
+
 def _pct_rank(series: List[float], value: float) -> float:
     """value 在 series（含历史）中的分位（0~1，含并列取中位）。"""
     if not series:

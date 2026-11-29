@@ -22,7 +22,7 @@ import time
 import pandas as pd
 import requests
 
-from src.factors.pool_temp import parse_pool_stats
+from src.factors.pool_temp import parse_pool_stats, recompute_lianban
 
 UA = {"User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                      "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"),
@@ -102,8 +102,18 @@ def main() -> None:
                  st["max_board"], st["lianban"]), flush=True)
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     out = [hist[k] for k in sorted(hist)]
+    # v7.03：连板/最高板必须用「带代码的池历史」逐日回溯（high_days 的尾数是累计板数，不是连板）
+    try:
+        from src.data import hithink as _H
+        _cal = _H.trading_days(min(hist), max(hist)) if _H.enabled() else None
+    except Exception:  # noqa: BLE001
+        _cal = None
+    recompute_lianban(out, _cal)
     io.open(OUT, "w", encoding="utf-8").write(json.dumps(out, ensure_ascii=False))
     print("写入 %s：%d 个交易日（本次新增 %d）" % (OUT, len(out), ok))
+    _last = out[-1] if out else {}
+    print("校准后最新一日：%s 连板(≥2板)=%s 最高板=%s"
+          % (_last.get("date"), _last.get("lianban"), _last.get("max_board")))
 
 
 if __name__ == "__main__":
