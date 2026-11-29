@@ -108,8 +108,11 @@ def main() -> None:
     unsigned = os.path.join(BUILD, "unsigned.apk")
     run([AAPT, "package", "-f", "-M", manifest, "-S", res, "-I", jar, "-F", unsigned])
 
-    # ⑤ 放入 classes.dex（用 zip 追加）
-    run([AAPT, "add", unsigned, os.path.join(BUILD, "dex", "classes.dex")])
+    # ⑤ 放入 classes.dex（必须位于 APK 根目录；aapt add 用绝对路径会把
+    #    "D:/.../classes.dex" 原样写进入口名 → 安装时报「软件包似乎无效」）
+    import zipfile
+    with zipfile.ZipFile(unsigned, "a", zipfile.ZIP_DEFLATED) as z:
+        z.write(os.path.join(BUILD, "dex", "classes.dex"), arcname="classes.dex")
 
     # ⑥ 对齐
     aligned = os.path.join(BUILD, "aligned.apk")
