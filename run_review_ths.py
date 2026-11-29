@@ -1099,6 +1099,20 @@ for r in rows:
             kw[p] += 1
 log("  高频催化词：" + "、".join("%s %d" % (k, v) for k, v in kw.most_common(12)))
 log("  外围市场：N/A（未取）")
+# 官方快讯（全量入库）× 涨停原因 交叉（v7.16）：官方无红字字段，重要性由「催化词匹配」自建
+try:
+    from src.factors import news_flash as _NF
+
+    _cache = _NF.load_daily(D)
+    if not _cache:
+        log("  官方快讯：本日未入库（建议 `py run_news_flash.py %s`，或复盘前跑 auto 默认步骤）" % D)
+    else:
+        _kws = _NF.split_reasons([r.get("reason") or "" for r in rows])
+        _m = _NF.match(_cache, _kws, limit=12)
+        for _ln in _NF.format_lines(_m, len(_cache), len(_kws)):
+            log(_ln)
+except Exception as _e:  # noqa: BLE001
+    log("  官方快讯交叉：跳过（%s）" % type(_e).__name__)
 log()
 
 log("## 主线 / 支线（判定=涨停家数 × 概念命中率；环节=行业链位；催化=THS 涨停理由）")

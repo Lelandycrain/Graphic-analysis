@@ -109,6 +109,8 @@ def main() -> None:
     # v7.13：板块/概念是**周级**数据（全量 sectors ≈6 分钟），默认不进日常链路；
     #        每周跑一次 `py run_review_auto.py --with-sectors` 即可。
     with_sectors = "--with-sectors" in args
+    # v7.16：官方快讯每天入库（约 30 秒）；复盘只读缓存，缺了会提示
+    skip_news = "--skip-news" in args
     arg = next((a for a in args if a.isdigit() and len(a) == 8), None)
     date, why = pick_date(arg)
 
@@ -134,6 +136,9 @@ def main() -> None:
                         "S1 产业链成分（官方概念，17 个板块）"))
         steps.insert(2, (["py", "run_hithink_sectors.py"],
                         "S2 板块映射（官方，5584 只）"))
+    if not skip_news:
+        steps.append((["py", "run_news_flash.py", date],
+                      "2c 官方快讯入库（与涨停原因交叉）"))
     if not skip_fin:
         steps.append((["py", "run_fin_metrics.py", "--date", date], "③ C1~C4 + PE 快照"))
     _rv = ["py", "run_review_ths.py", date, "--no-fetch"] + (["--fast"] if fast else [])
