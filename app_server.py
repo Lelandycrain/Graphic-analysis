@@ -118,6 +118,13 @@ class Handler(BaseHTTPRequestHandler):
         if path in ("/manifest.json", "/sw.js", "/icon-192.png", "/icon-512.png",
                     "/icon-512-maskable.png"):
             return self._static(path.lstrip("/"))
+        # 本机分发 APK（私有仓库也能装：手机同 Wi-Fi 直接下）
+        if path in ("/app.apk", "/download/app.apk"):
+            p = os.path.join(ROOT, "dist", "ReviewApp-debug.apk")
+            if not os.path.exists(p):
+                return self._json({"error": "APK 未构建", "hint": "py scripts/build_apk.py"}, 404)
+            with open(p, "rb") as f:
+                return self._send(200, f.read(), "application/vnd.android.package-archive")
         return self._json({"error": "not found", "path": path}, 404)
 
     def do_POST(self):
