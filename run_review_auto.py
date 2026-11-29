@@ -117,6 +117,8 @@ def main() -> None:
     if not skip_prefetch:
         steps.append((["py", "run_review_prefetch.py", date],
                       "② 补数据：个股日线（同花顺）+ 基准指数 + 全A名称"))
+        # ②' 用官方 dump 校验/校正本地 pkl 的最新 K（v7.05；无 Key 时自动跳过）
+        steps.append((["py", "run_hithink_sync.py", date], "②' 官方 dump 校正最新 K"))
     if not skip_fin:
         steps.append((["py", "run_fin_metrics.py", "--date", date], "③ C1~C4 + PE 快照"))
     _rv = ["py", "run_review_ths.py", date, "--no-fetch"] + (["--fast"] if fast else [])

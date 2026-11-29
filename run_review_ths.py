@@ -800,6 +800,46 @@ if _rl:
                if _rd.get("ratio30") is not None else "N/A",
                100 * _ra, _mark))
     log("     ℹ️ ≥80.00% 打 ⚠️ 不给优先权；≥100.00% 按 12.3 禁开仓（见 9.3 G8 / 12.3.3.4）")
+# X7 严重异动/重点监控：官方名单 ∪ 我们自算（**两个都要列**，官方会漏）
+try:
+    from src.factors import risk_monitor as RM
+
+    _off = RM.official("current")
+    if _off:
+        SP.record("严重异动监控", "ths")
+    _ours = RM.from_review_rows(rows)
+    # 官方名单里、但不在今日候选池的票 → 临时补日线算一遍，避免"自算漏报"被误读为"没问题"
+    _in_rows = {r["code"] for r in rows}
+    _missing = [x for x in _off if x["code"] not in _in_rows]
+    if _missing and DEV_STAT:
+        try:
+            ensure_bars([x["code"] for x in _missing][:10], D)
+            _extra = []
+            for x in _missing[:10]:
+                _d = dev_pack(x["code"], DEV_STAT, _end, _cal)
+                if _d.get("dev10") is not None or _d.get("dev30") is not None:
+                    _extra.append({"code": x["code"], "name": x["name"],
+                                   "dev10": _d.get("dev10"), "dev30": _d.get("dev30"),
+                                   "red": _d.get("red")})
+            if _extra:
+                _ours = _ours + RM.from_review_rows(_extra, thr=0.0)   # 只要算得出就列出来
+        except Exception as _e2:  # noqa: BLE001
+            log("     （官方名单补算失败：%s）" % type(_e2).__name__)
+    _merged = RM.merge(_off, _ours)
+    log("  X7 严重异动/重点监控（官方 ∪ 自算；官方名单**可能遗漏**，故两侧并列）：")
+    for _ln in RM.format_lines(_merged):
+        log(_ln)
+    # 官方名单里出现的票，若在候选池内则把等级补注到明细行（便于交叉核对）
+    _offmap = {}
+    for x in _off:
+        _offmap[x["code"]] = x["level"]
+    if _offmap:
+        _hit = [r for r in rows if r["code"] in _offmap]
+        log("     其中在今日涨停池内的官方监控股 %d 只：%s"
+            % (len(_hit), "、".join("%s(%s)" % (r["code"], _offmap[r["code"]]) for r in _hit[:10])
+               or "—"))
+except Exception as _e:  # noqa: BLE001
+    log("  X7 严重异动/重点监控：跳过（%s）" % type(_e).__name__)
 log()
 
 # ---------- 资金面 / 情绪面 / 新闻面 ----------

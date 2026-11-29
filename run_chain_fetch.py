@@ -183,6 +183,50 @@ def ths_members(kind: str, code: str, max_page: int = 5) -> List[str]:
     return out
 
 
+def fetch_hithink(tags: List[str]) -> tuple:
+    """官方 API：概念目录 → 逐板块成分（**全量，无 5 页截断**）。
+
+    返回 (members, unresolved, resolved)；与 fetch_ths 同构，可直接替换。
+    """
+    from src.data import hithink as H
+
+    if not H.enabled():
+        print("[chain] 官方 API 未配置 Key → 跳过")
+        return {}, list(tags), {}
+    cat = H.index_catalog("cn_concept")
+    allb = {x.get("name"): x.get("thscode") for x in cat if x.get("name")}
+    print(f"[chain] 官方概念目录 {len(allb)} 个")
+    members: Dict[str, Any] = {}
+    unresolved: List[str] = []
+    resolved: Dict[str, str] = {}
+    for t in tags:
+        name = THS_ALIAS.get(t, t)
+        code = allb.get(name)
+        if not code:
+            cand = [n for n in allb if len(name) >= 2 and (name in n or n in name)]
+            if cand:
+                name, code = cand[0], allb[cand[0]]
+        if not code:
+            unresolved.append(t)
+            continue
+        try:
+            item = H.index_constituents(code)
+        except Exception as e:  # noqa: BLE001
+            print(f"[chain] 官方 {t}({code}) 失败: {type(e).__name__}")
+            unresolved.append(t)
+            continue
+        codes = [str(x.get("ticker") or "").zfill(6) for x in item if x.get("ticker")]
+        codes = [c for c in codes if c and c != "000000"]
+        if codes:
+            members["HITHINK" + str(code).split(".")[0]] = {"name": name, "codes": codes}
+            resolved[t] = name
+            print(f"[chain] 官方 {t} -> {name}({code}) 成分 {len(codes)}")
+        else:
+            unresolved.append(t)
+        time.sleep(0.05)
+    return members, unresolved, resolved
+
+
 def fetch_ths(tags: List[str]) -> tuple:
     """返回 (members, unresolved, resolved)。"""
     boards = ths_boards()
@@ -330,9 +374,19 @@ def main(source: str = "auto", with_regions: bool = False) -> int:
     unresolved: List[str] = []
     used = ""
 
-    # ① 同花顺优先（概念 361 / 行业 140，最接近交易 App；无需 cookie）
-    if source in ("auto", "ths"):
-        print("[chain] 首选同花顺（概念 361/行业 140）")
+    # ⓿ 官方 API 最优先（概念 390，成分**全量无截断**；需 Key）
+    if source in ("auto", "hithink"):
+        print("[chain] 首选官方 API（概念目录 + 全量成分）")
+        try:
+            members, unresolved, _ = fetch_hithink(tags)
+            if members:
+                used = "hithink"
+        except Exception as e:  # noqa: BLE001
+            print(f"[chain] 官方 API 失败：{type(e).__name__}")
+
+    # ① 同花顺网页（概念 361 / 行业 140，最接近交易 App；无需 cookie）
+    if source in ("auto", "ths") and not members:
+        print("[chain] 切同花顺网页（概念 361/行业 140）")
         try:
             members, unresolved, _ = fetch_ths(tags)
             if members:
