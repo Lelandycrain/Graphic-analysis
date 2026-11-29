@@ -167,14 +167,20 @@ def load_daily(date: str) -> List[Dict[str, Any]]:
 
 
 def match_by_stock(stocks: Iterable[Dict[str, Any]], items: Iterable[Dict[str, Any]],
-                   max_per: int = 1, min_len: int = 3,
-                   title_only: bool = True) -> Dict[str, List[Dict[str, Any]]]:
-    """**按股票**交叉：每只票用自己的涨停原因词去找命中的快讯（v7.17）。
+                   max_per: int = 1, min_len: int = 4,
+                   title_only: bool = True,
+                   share_soft: float = 0.30,
+                   max_share: float | None = None) -> Dict[str, List[Dict[str, Any]]]:
+    """**按股票**交叉：每只票用自己的涨停原因词去找命中的快讯（v7.18）。
 
-    精度控制（v7.17b，实测把命中率从 37% 压到合理区间）：
-        min_len=3   —— 只用 ≥3 字的催化词（`算力` 这类 2 字通用词不参与）
-        title_only  —— 只匹配**标题**（摘要里常带无关行业词，噪声大）
-    返回 {code: [{title, hits, score, time_ms, url}]}（每只票最多 max_per 条）。
+    精度控制（全部实测过，见文档「十四」）：
+        min_len=4    只用 ≥4 字的催化词（**默认**）。天然排除 `机器人`/`算力` 这类 3 字泛词，
+                     同时保留 `人形机器人`/`算力租赁`/`半导体设备` 等具体催化。
+        title_only   只匹配标题（摘要带无关行业词，是误配主因）。
+        share_soft   词的「覆盖多少只涨停」占比 > 该值 → **降权** `score × share_soft/share`（不剔除）。
+                     为什么降权而非剔除：`人形机器人` 覆盖 9%、`半导体设备` 8.3%，
+                     它们恰恰是**当日主线**，硬剔除会把主线新闻一起杀掉。
+        max_share    给值则**严格剔除**占比超它的词（默认 None 不启用；实测 0.06 会把命中压到 2%，太狠）。
     """
     news = []
     for x in items or []:
@@ -196,12 +202,27 @@ def match_by_stock(stocks: Iterable[Dict[str, Any]], items: Iterable[Dict[str, A
         if w:
             per_words[code] = w
             need |= set(w)
-    if not per_words:
+    if not per_words or not need:
         return {}
 
-    inv: Dict[str, List[int]] = {k: [] for k in need}
+    # IDF：词覆盖了多少只票（占比越高越“板块级” → 降权）
+    n_stock = len(per_words)
+    df: Counter = Counter()
+    for _w in per_words.values():
+        for k in _w:
+            df[k] += 1
+    share = {k: df[k] / max(1, n_stock) for k in need}
+    weight: Dict[str, float] = {}
+    for k in need:
+        if max_share is not None and share[k] > max_share:
+            continue                                  # 严格模式：剔除
+        weight[k] = 1.0 if share[k] <= share_soft else (share_soft / share[k])
+    if not weight:
+        return {}
+
+    inv: Dict[str, List[int]] = {k: [] for k in weight}
     for i, (_id, _ts, _t, text, _u) in enumerate(news):
-        for w in need:
+        for w in weight:
             if w in text:
                 inv[w].append(i)
 
@@ -214,12 +235,13 @@ def match_by_stock(stocks: Iterable[Dict[str, Any]], items: Iterable[Dict[str, A
                     continue
                 seen.add(i)
                 _id, _ts, _t, _text, _u = news[i]
-                hits = [x for x in kws if x in _text]
+                hits = [h for h in kws if h in _text and h in weight]
                 if not hits:
                     continue
                 rows.append({"id": _id, "time_ms": _ts, "title": _t, "url": _u,
                              "hits": ["%s×%d" % (h, kws[h]) for h in hits],
-                             "score": sum(len(h) + min(kws[h], 5) for h in hits)})
+                             "score": round(sum((len(h) + min(kws[h], 5)) * weight[h]
+                                                for h in hits), 3)})
         if rows:
             rows.sort(key=lambda r: (-r["score"], -r["time_ms"]))
             out[code] = rows[:max_per]

@@ -64,16 +64,41 @@ def test_match_by_stock_picks_best_per_stock():
 def test_match_by_stock_max_per_and_dedup():
     """max_per 生效；同一条新闻被两个词命中只出现一次。"""
     items = [
-        {"id": "n1", "title": "人形机器人 与 减速器 双双放量", "create_time_ms": 2},
+        {"id": "n1", "title": "人形机器人 与 谐波减速器 双双放量", "create_time_ms": 2},
         {"id": "n2", "title": "人形机器人再获订单", "create_time_ms": 1},
     ]
-    stocks = [{"code": "002164", "name": "宁波东力", "reason": "人形机器人+减速器"}]
+    stocks = [{"code": "002164", "name": "宁波东力", "reason": "人形机器人+谐波减速器"}]
     m = NF.match_by_stock(stocks, items, max_per=2)
     rows = m["002164"]
     assert len(rows) == 2
     assert len({r["id"] for r in rows}) == 2          # 去重
     assert rows[0]["id"] == "n1"                       # 双词命中排第一
     assert len(rows[0]["hits"]) == 2
+
+
+def test_match_by_stock_idf_downweights_generic_words():
+    """IDF 降权：板块级词（覆盖 >share_soft）得分被压；具体词胜出。"""
+    items = [
+        {"id": "g", "title": "机器人板块集体走强", "create_time_ms": 2},
+        {"id": "s", "title": "人形机器人再获订单", "create_time_ms": 1},
+    ]
+    # 10 只票里 9 只都含 “机器人板块” → 覆盖 90% → 降权
+    stocks = [{"code": "%06d" % (100000 + i), "reason": "机器人板块+算力"} for i in range(9)]
+    stocks.append({"code": "300001", "reason": "机器人板块+人形机器人"})
+    m = NF.match_by_stock(stocks, items, min_len=4, share_soft=0.30)
+    # 300001 应优先贴具体词那条（人形机器人 score 更高）
+    assert m["300001"][0]["id"] == "s"
+    # 其余只含泛词的票，得分应被降权（< 未降权时的 4+1=5）
+    assert m["100000"][0]["score"] < 5
+
+
+def test_match_by_stock_strict_max_share_drops_words():
+    """max_share 严格模式：覆盖超阈值的词直接不参与。"""
+    items = [{"id": "g", "title": "机器人板块走强", "create_time_ms": 1}]
+    stocks = [{"code": "%06d" % (200000 + i), "reason": "机器人板块"} for i in range(5)]
+    stocks.append({"code": "300002", "reason": "机器人板块"})
+    assert NF.match_by_stock(stocks, items, min_len=4, max_share=0.30) == {}
+    assert NF.match_by_stock(stocks, items, min_len=4, max_share=1.0) != {}
 
 
 def test_match_by_stock_empty_inputs():
