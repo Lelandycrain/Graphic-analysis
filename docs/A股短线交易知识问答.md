@@ -1356,17 +1356,18 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.95 | 修 APK 装不上（安装失败 -2）：根因是 AndroidManifest.xml 缺 <uses-sdk>（aapt dump badging 里只有 compileSdk… |
 | v6.96 | 私有仓库也能装 APK：app_server.py 增加 GET /app.apk（与 /download/app.apk）直接分发 dist/ReviewApp-debug.… |
 | v6.97 | 定位 APK「软件包似乎无效」真正原因：aapt add <apk> <绝对路径> 会把 D:/VS Code workspace/.../classes.dex 原样写进入口… |
 | v6.98 | APK 产物改名：scripts/build_apk.py 输出由 ReviewApp-debug.apk 改为 Graphic analysis.apk（包名 com.lel… |
 | v6.99 | 安卓桌面名改为 Graphic analysis：AndroidManifest.xml 的 android:label 由「复盘」→ Graphic analysis（str… |
+| v7.00 | 接入同花顺官方金融数据 API（fuyao.aicubes.cn）：① 新增 src/data/hithink.py（Header X-api-key + code==0 校验… |
 
 ## 附录E 与代码的对应关系（速查）
 
 | 文档章节 | 代码模块 | 说明 |
 |---|---|---|
 | 1.2 / 1.5 | `src/factors/*`、`src/strategy/*` | 因子与规则的落点见 1.2.2 与附录A |
+| **同花顺官方 API** | **`src/data/hithink.py`** | 官方数据服务（fuyao.aicubes.cn，Header `X-api-key`）：`snapshot` / `history` / `history_batch` / **`limit_up_pool`** / **`limit_break_pool`** / `limit_down_pool` / **`limit_up_ladder`** / `dragon_tiger` / `hot_stock_list` / `financial_indicators` / `valuation_snapshot` / `index_list` / `index_constituents` / `dump_url`；未配置 Key 抛 `HithinkUnavailable`（回退抓取）。探针：`run_hithink_probe.py`；说明：`docs/同花顺官方API接入说明.md` |
 | 16.3 数据源 | `src/data/ths_pool.py`、`src/data/sina_quotes.py` | 涨停池唯一实现 `fetch_limit_pool` / `limit_up_codes`（含官方聚合家数）；行情与成交额统一入口 `hq_quote` / `index_snapshot` / `index_amount`（沪深京） |
 | **指数/成交额（THS）** | **`src/data/ths_market.py`** | `today_quote`（today.js 快照）/`year_kline`（历史成交额）/ `market_snapshot`（上证/创业板，涨跌幅用前收现算）/ `market_amount`（沪深）；深成指/北证50 THS 无端点 → 新浪/东财兜底 |
 | 第 2 章（量价形态） | `src/strategy/pattern.py` | `classify_pattern` / `tag_patterns` / `pattern_series` |
