@@ -1372,6 +1372,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **官方板块映射** | **`run_hithink_sectors.py`** | 5,584 只 × 概念/行业/地域/特色（≤100 只/批，`--resume` 续跑）→ `data/cache/hithink_sectors.json`；实测 ≈6 分钟（F10 抓取需 1.9 小时）。**概念可替代（交集 99.2%）；行业不可替代（官方每股仅 1 个、粒度混），产业链仍用本地三级** |
 | **X7 严重异动（官方∪自算）** | **`src/factors/risk_monitor.py`** | 官方 `abnormal-monitor-list`（有持续期、会漏）∪ 自算 dev10/dev30（**双向**：10日 +100%/−50%、30日 +200%/−70%）；报告并列 `[双方]/[仅官方]/[仅我们]`，并对官方名单里不在候选池的票临时补日线再算。单测 `test_risk_monitor.py` |
 | **最新 K 校正** | **`run_hithink_sync.py`** | dump 找与本地 pkl 不一致 → 官方 `prices/historical(adjust=forward)` 替换最近 10 日（同口径），改写前备份到 `bulk_hist/_bak/`；已接入 `run_review_auto.py` 第 ②' 步（无 Key 自动跳过） |
+| **涨停池适配器** | **`src/data/ths_pool_official.py`** | 官方池 → 网页池行结构（`ticker→code`、`continue_day_text→high_days`、`limit_up_time→first_limit_up_time`、`seal_money→order_amount`、`open_times→open_num`）；**ST 单列**（家数用 `limit_up_statistics` 的 413，与 App 一致）；官方无换手率/涨停类型 → 记 `None`/`-`，不编造 |
 | 16.3 数据源 | `src/data/ths_pool.py`、`src/data/sina_quotes.py` | 涨停池唯一实现 `fetch_limit_pool` / `limit_up_codes`（含官方聚合家数）；行情与成交额统一入口 `hq_quote` / `index_snapshot` / `index_amount`（沪深京） |
 | **指数/成交额（THS）** | **`src/data/ths_market.py`** | `today_quote`（today.js 快照）/`year_kline`（历史成交额）/ `market_snapshot`（上证/创业板，涨跌幅用前收现算）/ `market_amount`（沪深）；深成指/北证50 THS 无端点 → 新浪/东财兜底 |
 | 第 2 章（量价形态） | `src/strategy/pattern.py` | `classify_pattern` / `tag_patterns` / `pattern_series` |

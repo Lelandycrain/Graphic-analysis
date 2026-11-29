@@ -46,18 +46,44 @@ OUT = "output/review_%s_ths.txt" % D
 os.makedirs("output", exist_ok=True)
 O = io.open(OUT, "w", encoding="utf-8")
 _WARN0 = []                      # 取数告警（写正文开头）
+_SRC_POOL: list = []              # 涨停池实际来源（hithink / ths_web）
 
 def log(s=""):
     O.write(str(s) + "\n")
     O.flush()
 
 def ths_pool(date):
-    """返回 (明细, 明细条数, payload)（**统一实现**：`src/data/ths_pool.py`）。"""
+    """返回 (明细, 明细条数, payload)。**官方 API 优先，网页池兜底**（v7.06）。
+
+    官方优先：不受网页 WAF/限流影响，字段更全（涨停原因/峰值封单/是否 ST）；
+    网页兜底：无 Key 时仍能跑。
+    差异（显式记录）：官方池**无换手率**、**无涨停类型**（一字/换手/T 字），且**含 ST**。
+    """
+    try:
+        from src.data import hithink as H
+
+        if H.enabled():
+            from src.data import ths_pool_official as PO
+
+            rows, total, payload = PO.zt_rows(date)
+            if rows:
+                _SRC_POOL.append("hithink")
+                _num = payload.get("_stat_num")
+                _stn = int(payload.get("_st_n") or 0)
+                if _stn:
+                    _WARN0.append("涨停池=官方（ST %d 只已单列，不计入家数）" % _stn)
+                if _num and int(_num) != len(rows):
+                    _WARN0.append("官方统计 %s 家 vs 池明细 %d 条（差 %+d，含 15:00 尾盘竞价封板）"
+                                  % (_num, len(rows), len(rows) - int(_num)))
+                return rows, int(_num or total or len(rows)), payload
+    except Exception as _e:  # noqa: BLE001
+        _WARN0.append("官方涨停池失败（%s）→ 网页兜底" % type(_e).__name__)
     from src.data.ths_pool import fetch_limit_pool
 
     r = fetch_limit_pool(date)
     if not r["rows"]:
         _WARN0.append("THS 涨停池为空（%s）" % date)
+    _SRC_POOL.append("ths_web")
     return r["rows"], int(r["total"] or len(r["rows"])), r["payload"]
 
 def ths_pool_agg(date):
@@ -101,9 +127,23 @@ def em_pool(kind, date, size=400):
 zt, zt_n, ZT_PAYLOAD = ths_pool(D)
 # ---- 炸板 / 跌停：**家数以同花顺池聚合为准**（§0.5 同花顺优先）；
 #      个股级明细只有东财有 → 明细仍取东财，并在报告标注「仅明细」
-AGG = ths_pool_agg(D)
-_zb_rows, _zb_tc = em_pool("ZB", D)
-_dt_rows, _dt_tc = em_pool("DT", D)
+AGG = (ZT_PAYLOAD.get("limit_up_count") and {"zt": (ZT_PAYLOAD["limit_up_count"].get("today") or {}).get("num"),"zb": (ZT_PAYLOAD["limit_up_count"].get("today") or {}).get("open_num"),"dt": ((ZT_PAYLOAD.get("limit_down_count") or {}).get("today") or {}).get("num")}) if (_SRC_POOL and _SRC_POOL[-1] == "hithink") else ths_pool_agg(D)
+_zb_rows, _zb_tc = None, None
+_dt_rows, _dt_tc = None, None
+try:
+    from src.data import hithink as _H
+
+    if _H.enabled():
+        from src.data import ths_pool_official as _PO
+
+        _zb_rows, _zb_tc = _PO.zb_rows(D)
+        _dt_rows, _dt_tc = _PO.dt_rows(D)
+except Exception:  # noqa: BLE001
+    _zb_rows, _dt_rows = None, None
+if _zb_rows is None:
+    _zb_rows, _zb_tc = em_pool("ZB", D)
+if _dt_rows is None:
+    _dt_rows, _dt_tc = em_pool("DT", D)
 zb, dt = _zb_rows, _dt_rows
 zb_n = AGG.get("zb") if AGG.get("zb") is not None else _zb_tc
 dt_n = AGG.get("dt") if AGG.get("dt") is not None else _dt_tc
@@ -205,6 +245,8 @@ def board_of(hd):
 
 def fbt_of(x):
     t = x.get("first_limit_up_time")
+    if isinstance(t, str) and len(t) == 5 and t[2] == ":":
+        return t                      # 官方 API 直接给 HH:MM（v7.06）
     try:
         ts = pd.to_datetime(int(t), unit="s", utc=True).tz_convert("Asia/Shanghai")
         return ts.strftime("%H:%M")
@@ -220,7 +262,7 @@ for x in zt:
         "hd": x.get("high_days"), "type": x.get("limit_up_type"),
         "fbt": fbt_of(x), "open_num": int(x.get("open_num") or 0),
         "order_amount": float(x.get("order_amount") or 0),
-        "turnover": float(x.get("turnover_rate") or 0),
+        "turnover": (float(x["turnover_rate"]) if x.get("turnover_rate") is not None else None),   # 官方池无 → None，不编 0
         "reason": x.get("reason_type") or "", "h1": h1, "h2": h2, "h3": h3,
         "region": ths_reg(c), "conc": ths_conc(c),
     })
@@ -230,8 +272,9 @@ for x in zb:
     h1, h2, h3 = ths_ind(c)
     zrows.append({"code": c, "name": x.get("n"), "h1": h1, "h2": h2, "h3": h3,
                   "region": ths_reg(c), "conc": ths_conc(c),
-                  "fund": float(x.get("fund") or 0), "zbc": int(x.get("zbc") or 0),
-                  "fbt": int(x.get("fbt") or 0)})
+                  "fund": (float(x["fund"]) if x.get("fund") is not None else None),  # 官方无封单额
+                  "zbc": int(x.get("zbc") or 0),
+                  "fbt": (x.get("fbt") if isinstance(x.get("fbt"), str) else int(x.get("fbt") or 0))})
 # ---- 连板高度 / 反包板（用**带代码的池历史**逐日回溯；不靠猜） ----
 # 口径（v6.79 修正）：连板 = 昨日涨停 ∩ 今日涨停，再向前逐日连续；
 #   旧实现用 `_rv_data.json` 的 hist，而该缓存只到 11-25（缺 11-26）→ 连板少算 18 家
@@ -738,7 +781,7 @@ for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"]))[:10]:
            ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
            ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
            r["h1"], r["h3"],
-           r["order_amount"] / 1e8, r["turnover"], r["fbt"], r["reason"][:20]))
+           r["order_amount"] / 1e8, (r["turnover"] if r["turnover"] is not None else -1.0), r["fbt"], r["reason"][:20]))
 log("  C1~C4（同花顺 F10 财务/大事 + 腾讯估值）：见下方「C1~C4 基本面」段")
 log()
 
@@ -773,8 +816,9 @@ if CAP is not None:
         "单票 ≤30%%、单笔风险 ≤1%%" % (STAGE, 100 * CAP))
 else:
     log("  X4 仓位：阶段 N/A → 仅给硬约束：单票 ≤30%、单笔风险 ≤1%")
-log("  X5 数据质量：涨停=THS(%d)｜炸板/跌停=东财(%d/%d)｜行业/概念/地域=THS 缓存(5657 只)"
-    % (zt_n, zb_n, dt_n))
+log("  X5 数据质量：涨停=%s(%d)｜炸板/跌停=%s(%d/%d)｜行业/概念/地域=THS 缓存(5657 只)"
+    % ((_SRC_POOL[-1] if _SRC_POOL else "?"), zt_n,
+       ("hithink" if _SRC_POOL and _SRC_POOL[-1] == "hithink" else "em"), zb_n, dt_n))
 # X7 红线接近度：强势股「秀肌肉」会贴线试探，这里按 max(dev10/100%, dev30/200%) 排序
 _rl = []
 for r in rows:
@@ -995,7 +1039,7 @@ SP.record("基准指数日线", "tencent", "THS 指数线 502；腾讯 fqkline +
 SP.record("个股日线", "ths")       # review_bars: THS v6/line 前复权
 log("  涨停股封单合计 %.1f 亿｜封单中位 %.2f 亿｜换手率中位 %.1f%%"
     % (sum(oa) / 1e8 if oa else 0, (oa[len(oa) // 2] / 1e8) if oa else 0,
-       sorted(r["turnover"] for r in rows)[len(rows) // 2] if rows else 0))
+       sorted((r["turnover"] or 0) for r in rows)[len(rows) // 2] if rows else 0))
 if CF_IN:
     log("  概念净流入 TOP5：" + "、".join("%s %+.2f亿(%+.2f%%)" % (x["name"], x["net"], x["pct"] or 0)
                                     for x in CF_IN))
@@ -1158,16 +1202,16 @@ for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"])):
            ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
            ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
            r["h1"], r["h3"], r["region"] or "-",
-           "/".join(r["conc"][:3]) or "-", r["order_amount"] / 1e8, r["turnover"]))
+           "/".join(r["conc"][:3]) or "-", r["order_amount"] / 1e8, (r["turnover"] if r["turnover"] is not None else -1.0)))
 log("  [炸板] 代码 名称｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿")
-for z in sorted(zrows, key=lambda x: -x["fund"]):
+for z in sorted(zrows, key=lambda x: (x["fund"] is None, -(x["fund"] or 0))):
     log("   %s %-6s｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f"
         % (z["code"], z["name"],
            z.get("lu20") if z.get("lu20") is not None else "-",
            ("%+.2f%%" % z["dev10"]) if z.get("dev10") is not None else "N/A",
            ("%+.2f%%" % z["dev30"]) if z.get("dev30") is not None else "N/A",
            z["h1"], z["h3"], z["region"] or "-",
-           "/".join(z["conc"][:3]) or "-", z["fund"] / 1e8))
+           "/".join(z["conc"][:3]) or "-", (z["fund"] / 1e8 if z["fund"] else -1.0)))
 log()
 log("### 数据完整性")
 log("  日线补抓：%s｜基准指数：%s" % (

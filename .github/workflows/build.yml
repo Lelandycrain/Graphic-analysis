@@ -42,7 +42,8 @@ jobs:
             tests/test_accounts.py \
             tests/test_strong_score.py \
             tests/test_hithink_contract.py \
-            tests/test_lianban_caliber.py
+            tests/test_lianban_caliber.py \
+            tests/test_ths_pool_official.py
 
   apk:
     # 只在打 tag 时构建 APK（方案 A 的壳几乎不变，平时不必每次出包）
