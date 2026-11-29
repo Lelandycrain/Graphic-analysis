@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v6.94 | CI 出包收口：v6.93 的 apk job 已能成功构建 APK（aapt→javac→d8→zipalign→apksigner 全绿），仅 上传 APK 到 Relea… |
 | v6.95 | 修 APK 装不上（安装失败 -2）：根因是 AndroidManifest.xml 缺 <uses-sdk>（aapt dump badging 里只有 compileSdk… |
 | v6.96 | 私有仓库也能装 APK：app_server.py 增加 GET /app.apk（与 /download/app.apk）直接分发 dist/ReviewApp-debug.… |
 | v6.97 | 定位 APK「软件包似乎无效」真正原因：aapt add <apk> <绝对路径> 会把 D:/VS Code workspace/.../classes.dex 原样写进入口… |
 | v6.98 | APK 产物改名：scripts/build_apk.py 输出由 ReviewApp-debug.apk 改为 Graphic analysis.apk（包名 com.lel… |
+| v6.99 | 安卓桌面名改为 Graphic analysis：AndroidManifest.xml 的 android:label 由「复盘」→ Graphic analysis（str… |
 
 ## 附录E 与代码的对应关系（速查）
 

@@ -25,6 +25,7 @@
 | 项 | 值 |
 |---|---|
 | 文件名 | **`dist/Graphic analysis.apk`**（CI 同名上传到 Release） |
+| 桌面显示名 | **Graphic analysis**（`android:label`） |
 | 包名 | `com.leland.reviewapp` |
 | 大小 | 约 12.8 KB（WebView 壳，不含任何业务逻辑） |
 | 权限 | `INTERNET`、`ACCESS_NETWORK_STATE` |
