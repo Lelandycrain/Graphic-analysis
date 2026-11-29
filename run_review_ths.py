@@ -417,7 +417,18 @@ try:
     from src.factors.pool_temp import temperature
     from src.factors.sentiment import classify_cycle_temperature
 
-    _hist = json.load(open("data/cache/pool_history_ths.json", encoding="utf-8"))
+    # v7.08：T/ΔT 优先用**官方**池历史（limit-up-statistics，250 个交易日、与 App 同口径）；
+    # 缺失或当日不在其中时回退抓取序列（pool_history_ths）。
+    _HIST_SRC = "抓取"
+    _hist = None
+    try:
+        _off = json.load(open("data/cache/pool_history_official.json", encoding="utf-8"))
+        if any(str(x.get("date")) == D and x.get("zt") is not None for x in _off):
+            _hist, _HIST_SRC = _off, "官方"
+    except Exception:  # noqa: BLE001
+        _hist = None
+    if _hist is None:
+        _hist = json.load(open("data/cache/pool_history_ths.json", encoding="utf-8"))
     TEMP = temperature(_hist, D)
     STAGE = classify_cycle_temperature({"temperature": TEMP.get("temperature"),
                                         "temperature_delta": TEMP.get("temperature_delta"),
@@ -468,7 +479,7 @@ _zts = [x for x in zt if isinstance(x, dict)]
 _T = None
 try:
     from src.factors.pool_temp import temperature as _temp
-    _T = _temp(json.load(open("data/cache/pool_history_ths.json", encoding="utf-8")), D)
+    _T = _temp(_hist, D)
 except Exception:  # noqa: BLE001
     pass
 
@@ -813,8 +824,9 @@ log("  X1 情绪：涨停 %d｜炸板 %d（率 %.1f%%）｜跌停 %d｜最高 %d
        lianban, 100 * jinji / len(pzt_codes) if pzt_codes else 0, jinji, len(pzt_codes)))
 if TEMP and not TEMP.get("error"):
     parts = TEMP.get("parts") or {}
-    log("  X1 温度：T=%.1f（%d 日分位）｜ΔT=%+.1f｜阶段 %s｜分项 涨停%.0f/封板%.0f/连板%.0f/最高板%.0f/跌停%.0f"
-        % (TEMP["temperature"], TEMP.get("window") or 0, TEMP.get("temperature_delta") or 0,
+    log("  X1 温度：T=%.1f（%d 日分位·%s序列）｜ΔT=%+.1f｜阶段 %s｜分项 涨停%.0f/封板%.0f/连板%.0f/最高板%.0f/跌停%.0f"
+        % (TEMP["temperature"], TEMP.get("window") or 0, _HIST_SRC,
+           TEMP.get("temperature_delta") or 0,
            STAGE, parts.get("zt", 0), parts.get("seal_rate", 0), parts.get("lianban", 0),
            parts.get("max_board", 0), parts.get("dt", 0)))
     if STAGE == "divergence" and 20 <= (TEMP["temperature"] or 0) < 45 and (TEMP.get("temperature_delta") or 0) < 0:
