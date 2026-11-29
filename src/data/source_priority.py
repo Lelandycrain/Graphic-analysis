@@ -12,13 +12,23 @@ v6.84 起不再只靠"记得先试 THS"，而是**机制化**：
 已知「THS 有等价端点」的数据项（**禁止降级**）：
     * 涨停池 / 炸板家数 / 跌停家数（池 payload 的 open_num / limit_down_count）
     * 历史成交额（指数年度线 `v6/line/zs_{code}/01/{year}.js` 字段 7）
-    * 行业 / 概念 / 地域（F10 逐股反查）
+    * 行业 / 概念 / 地域（F10 逐股反查；官方 API 可进一步用 ths-index-list-by-stock）
 
 已知 THS 不可用、允许降级（**必须写理由**）：
-    * 炸板/跌停**个股明细**（THS 只有家数）→ 东财 push2ex
     * 北证50 成交额（`zs_899050` 404）→ 东财 push2his
     * 指数实时快照（`v6/realhead` 502）→ 新浪
-    * 板块基准指数日线 / 外围 / ETF → 腾讯；C1 财务 → 新浪；全 A 名称 → 新浪
+    * 外围 / ETF → 腾讯
+
+v7.01 起**官方 API（fuyao.aicubes.cn，见 src/data/hithink.py）**扭转了上表的大部分「不可用」，
+但需要 `HITHINK_FINANCE_API_KEY`；未配置 Key 时仍按上面的抓取降级路径执行。
+官方 API 能提供（当前抓取是降级方案，配 Key 后可切首选）：
+    * 炸板/跌停**个股明细**（limit-break-pool / limit-down-pool）→ 现用东财 push2ex
+    * 指数实时快照与历史线（a-share-index/prices/snapshot、historical）→ 现用新浪/腾讯
+    * C1 财务 / C3 估值（financials、valuations）→ 现用 THS F10 / 新浪 / 腾讯
+    * 全 A 代码表（meta/tickers/list）→ 现用新浪
+官方明确「端内专用」（Key 不授权，**必须降级或不用**）：
+    * 资金流向（capital-flow）、高频动向（high-frequency）、筹码形态、成交额预测、
+      资讯事件库（news/events/search）、指数主力资金分时
 """
 from __future__ import annotations
 
@@ -48,8 +58,16 @@ FIELDS: Dict[str, Dict] = {
     "龙虎榜": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "个股日线": {"prefer": ("ths",), "allow": ("ths", "baostock", "tencent"), "need_reason": True},
     # —— THS 不可用（允许降级，须写理由）——
-    "炸板明细": {"prefer": ("em",), "allow": ("em",), "need_reason": False},
-    "跌停明细": {"prefer": ("em",), "allow": ("em",), "need_reason": False},
+    # v7.01：官方 API 已提供个股级明细，故首选回到 ths（配 Key 即用官方，未配则如实降级 em）
+    "炸板明细": {"prefer": ("ths",), "allow": ("ths", "em"), "need_reason": True},
+    "跌停明细": {"prefer": ("ths",), "allow": ("ths", "em"), "need_reason": True},
+    # —— 仅官方 API 可取（未配 Key 则整段不可用，不做抓取降级）——
+    "涨停统计": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    "连板天梯": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    "严重异动监控": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    "集合竞价": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    "热榜": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    "异动原因": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "北证成交额": {"prefer": ("ths",), "allow": ("ths", "em", "sina"), "need_reason": True},
     "指数快照": {"prefer": ("ths",), "allow": ("ths", "sina", "tencent"), "need_reason": True},
     "基准指数日线": {"prefer": ("tencent",), "allow": ("tencent", "baostock"), "need_reason": True},

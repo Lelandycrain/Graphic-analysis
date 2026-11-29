@@ -1,0 +1,209 @@
+# 同花顺金融数据 API 文档
+
+> 面向 AI Agent、量化研究与 Fintech 应用的 A 股结构化金融数据 REST API + MCP Tools 文档站。
+> 完整聚合见 [llms-full.txt](https://fuyao.aicubes.cn/llms-full.txt)。在线浏览 https://fuyao.aicubes.cn/docs
+
+## 调用频率与限流
+
+本服务当前不限制累计调用次数。为保障服务稳定性，请根据业务场景合理控制请求频率，避免短时间内集中或高并发调用。服务可能依据实时负载动态调整限流策略；HTTP 429 响应或 `code=4001` 均表示触发限流。此时请降低并发量和请求频率，避免立即连续重试，并在稍后重新发起请求。
+
+## 入门
+
+- [用 AI 助手快速接入](https://fuyao.aicubes.cn/ai-quickstart.md): 让 ChatGPT / Claude / Cursor 帮你 3 分钟内完成第一次 API 或 MCP 调用
+- [同花顺金融数据API](https://fuyao.aicubes.cn/docs/): 面向 AI Agent / 量化研究 / Fintech 应用的结构化金融数据服务
+- [项目介绍](https://fuyao.aicubes.cn/docs/introduction/): 同花顺金融数据产品的能力范围与接入方式
+- [快速开始](https://fuyao.aicubes.cn/docs/quickstart/): 3 步获取 API Key 并发起第一次调用
+
+## REST API 参考
+
+- [接口总览](https://fuyao.aicubes.cn/docs/api-reference/overview/): REST API 端点总览
+- [股票行情数据](https://fuyao.aicubes.cn/docs/api-reference/prices/): A 股行情快照与历史 K 线接口
+- [全市场数据导出](https://fuyao.aicubes.cn/docs/api-reference/market-dumps/): A 股全市场 10 年日 K、最近 10 交易日日 K 与复权因子 Parquet 文件下载
+- [标的检索](https://fuyao.aicubes.cn/docs/api-reference/ticker-search/): 按 thscode / ticker / 名称检索证券、基金、期货与期权标的
+- [除复权数据](https://fuyao.aicubes.cn/docs/api-reference/corporate-actions/): A 股复权因子事件流（分红 / 送股 / 配股）
+- [标的列表获取](https://fuyao.aicubes.cn/docs/api-reference/ticker-list/): 按资产类型分页获取证券、基金、期货与期权代码表
+- [财务报表](https://fuyao.aicubes.cn/docs/api-reference/financials/): A 股整体合并利润表 / 资产负债表 / 现金流量表多期序列
+- [交易日历](https://fuyao.aicubes.cn/docs/api-reference/calendar/): A 股交易日序列与指定区间查询
+- [指数数据](https://fuyao.aicubes.cn/docs/api-reference/a-share-index/): 指数目录、成分股、个股行业/板块反查、行情快照与历史 K 线
+- [基金总览](https://fuyao.aicubes.cn/docs/api-reference/funds/): 基金资料、持仓、业绩、经理、财务、资讯与行情数据 API 总览
+- [特色数据](https://fuyao.aicubes.cn/docs/api-reference/special-data/): A 股特色数据：涨跌停与炸板数据、同花顺热榜、个股异动原因与龙虎榜
+- [新股发行与申购](https://fuyao.aicubes.cn/docs/api-reference/a-share-ipo/): A股新股发行与申购日历数据契约
+- [异动股票](https://fuyao.aicubes.cn/docs/api-reference/abnormal-monitor/): 严重异动与重点监控记录数据契约
+- [异动解读](https://fuyao.aicubes.cn/docs/api-reference/anomaly-analysis/): A 股个股异动原因列表与按股票查询能力
+- [集合竞价机会](https://fuyao.aicubes.cn/docs/api-reference/auction-opportunities/): 集合竞价个股机会筛选、集合竞价可选交易日期数据契约
+- [集合竞价数据](https://fuyao.aicubes.cn/docs/api-reference/auction/): 查询 A 股集合竞价快照与短线风向标竞价基准
+- [主力资金](https://fuyao.aicubes.cn/docs/api-reference/capital-flow/): 股票资金快照、历史及分钟序列。仅限端内访问。
+- [同花顺筹码形态](https://fuyao.aicubes.cn/docs/api-reference/chip-shape/): 同花顺AI客户端内的筹码形态可选日期、筹码形态股票筛选数据契约
+- [龙虎榜数据](https://fuyao.aicubes.cn/docs/api-reference/dragon-tiger-data/): A 股龙虎榜榜单，覆盖全部、机构榜与游资榜
+- [营业部数据](https://fuyao.aicubes.cn/docs/api-reference/dragon-tiger-department/): 营业部经典战绩、营业部历史上榜记录数据契约
+- [个股机构交易详情](https://fuyao.aicubes.cn/docs/api-reference/dragon-tiger-institution/): 个股龙虎榜机构金额详情数据契约
+- [宽基ETF申购净流入](https://fuyao.aicubes.cn/docs/api-reference/etf-net-flow/): 同花顺AI客户端内的宽基ETF日统计净流入序列数据契约
+- [财务指标数据](https://fuyao.aicubes.cn/docs/api-reference/financial-indicators/): A 股财务指标数据，一次返回成长、盈利、偿债、营运、现金流五类指标
+- [基金在线回测](https://fuyao.aicubes.cn/docs/api-reference/fund-backtest/): 执行基金在线回测并查询可用指标
+- [基金公司详情](https://fuyao.aicubes.cn/docs/api-reference/fund-company/): 按基金公司 ID 查询公司名称、类型、成立日期、基金数量与规模
+- [基金分红记录](https://fuyao.aicubes.cn/docs/api-reference/fund-corporate-actions/): 查询单只基金的历史分红与权益登记日期
+- [基金诊断详情](https://fuyao.aicubes.cn/docs/api-reference/fund-diagnostics/): 查询基金诊断维度、同类对比、概率区间与韧性指标
+- [基金财务数据](https://fuyao.aicubes.cn/docs/api-reference/fund-financials/): 查询基金财务指标、利润表与资产负债表
+- [基金持有人数据](https://fuyao.aicubes.cn/docs/api-reference/fund-holders/): 查询基金持有人结构与前十大持有人
+- [基金重仓持仓](https://fuyao.aicubes.cn/docs/api-reference/fund-holdings/): 查询基金定期披露的股票、债券与基金持仓及汇总指标
+- [基金经理数据](https://fuyao.aicubes.cn/docs/api-reference/fund-managers/): 查询基金经理投资风格、业绩、从业经历与详情
+- [基金行情数据](https://fuyao.aicubes.cn/docs/api-reference/fund-market/): 查询场内基金行情快照与场内基金前复权历史日线行情
+- [基金资讯列表](https://fuyao.aicubes.cn/docs/api-reference/fund-news/): 查询单只基金的资讯文章并使用游标分页
+- [基金募集列表](https://fuyao.aicubes.cn/docs/api-reference/fund-offerings/): 查询当前募集或即将募集的新发基金
+- [基金净值与业绩](https://fuyao.aicubes.cn/docs/api-reference/fund-performance/): 查询基金历史净值与批量最新净值，以及区间收益、历史业绩指标和最大回撤
+- [基金持仓与资产配置](https://fuyao.aicubes.cn/docs/api-reference/fund-portfolio/): 查询基金历史股票债券持仓、报告期、资产配置与行业配置
+- [基金基本资料](https://fuyao.aicubes.cn/docs/api-reference/fund-profile/): 查询基金名称、规模、净值、管理人与基金经理等基本资料
+- [QDII 额度](https://fuyao.aicubes.cn/docs/api-reference/fund-quota/): 查询QDII分类额度汇总与基金列表
+- [期货基差](https://fuyao.aicubes.cn/docs/api-reference/futures-basis/): 查询期货主连最新基差与历史基差
+- [期货交易日](https://fuyao.aicubes.cn/docs/api-reference/futures-calendar/): 查询期货合约在日期范围内的交易日及对应交易时间安排
+- [期货主力与指数合约](https://fuyao.aicubes.cn/docs/api-reference/futures-contracts-extended/): 查询期货主连、主力、次主力与商品指数合约资料
+- [期货F10基本面指标历史数据](https://fuyao.aicubes.cn/docs/api-reference/futures-fundamentals/): 仅供同花顺AI客户端内使用的期货 F10 基本面指标历史数据
+- [期货总览](https://fuyao.aicubes.cn/docs/api-reference/futures-overview/): 期货基础资料、持仓、仓单、基差、交易日与行情 API 总览
+- [期货持仓](https://fuyao.aicubes.cn/docs/api-reference/futures-positions/): 查询期货品种、公司与合约维度的持仓数据
+- [期货行情](https://fuyao.aicubes.cn/docs/api-reference/futures-prices/): 查询期货合约及期货商品指数分时与 K 线行情
+- [期货合约基础资料](https://fuyao.aicubes.cn/docs/api-reference/futures-reference/): 查询期货合约详情与合约基础信息列表
+- [期货交易时间轴](https://fuyao.aicubes.cn/docs/api-reference/futures-session-timeline/): 查询期货合约最近交易日交易时间轴
+- [期货品种资料](https://fuyao.aicubes.cn/docs/api-reference/futures-varieties/): 查询期货品种基础资料
+- [期货品种板块](https://fuyao.aicubes.cn/docs/api-reference/futures-variety-plates/): 查询期货品种所属板块
+- [期货历史仓单](https://fuyao.aicubes.cn/docs/api-reference/futures-warehouse-receipts/): 查询期货合约的历史仓单数据
+- [高频动向](https://fuyao.aicubes.cn/docs/api-reference/high-frequency/): 查询 A 股个股与指数的高频历史和单日分时数据
+- [新股发行与认购](https://fuyao.aicubes.cn/docs/api-reference/hk-share-ipo/): 港股新股递表记录、港股认购与待上市日历、港股新股发行详情数据契约
+- [同花顺热榜](https://fuyao.aicubes.cn/docs/api-reference/hot-list-data/): A 股热度榜单、历史热股排行与个股排名走势
+- [指数主力资金分时与分钟序列](https://fuyao.aicubes.cn/docs/api-reference/index-capital-flow/): 查询单只指数的分时和分钟主力资金。仅限端内访问。
+- [指数概况](https://fuyao.aicubes.cn/docs/api-reference/index-overview/): 指数基本信息、成分股、权重接口（敬请期待）
+- [涨跌停与炸板数据](https://fuyao.aicubes.cn/docs/api-reference/limit-up-data/): A 股涨停、跌停、炸板股票池与连板天梯
+- [涨停强度与晋级统计](https://fuyao.aicubes.cn/docs/api-reference/limit-up-statistics/): 涨停市场汇总与连板统计数据契约
+- [同花顺新增概念](https://fuyao.aicubes.cn/docs/api-reference/new-concepts/): 同花顺AI客户端内的同花顺新增概念列表数据契约
+- [日期范围异动解读](https://fuyao.aicubes.cn/docs/api-reference/news-anomaly-analysis/): 日期范围异动解读查询接口与字段说明
+- [资讯详情](https://fuyao.aicubes.cn/docs/api-reference/news-article-detail/): 资讯详情查询接口与字段说明
+- [资讯事件库](https://fuyao.aicubes.cn/docs/api-reference/news-events/): 仅供同花顺AI客户端内使用的资讯事件检索
+- [快讯](https://fuyao.aicubes.cn/docs/api-reference/news-flash/): 快讯查询接口与字段说明
+- [公告详情与解读](https://fuyao.aicubes.cn/docs/api-reference/news-notice-detail/): 公告详情与解读查询接口与字段说明
+- [个股分时新闻](https://fuyao.aicubes.cn/docs/api-reference/news-stock-timeline/): 个股分时新闻查询接口与字段说明
+- [热门深度专题](https://fuyao.aicubes.cn/docs/api-reference/news-topics/): 热门深度专题查询接口与字段说明
+- [期权总览](https://fuyao.aicubes.cn/docs/api-reference/options-overview/): 期权基础资料、行情与交易时间 API 总览
+- [期权行情](https://fuyao.aicubes.cn/docs/api-reference/options-prices/): 查询期权合约分时与 K 线行情
+- [期权合约基础资料](https://fuyao.aicubes.cn/docs/api-reference/options-reference/): 查询期权合约详情与合约基础信息列表
+- [期权交易时间轴](https://fuyao.aicubes.cn/docs/api-reference/options-session-timeline/): 查询期权合约最近交易日交易时间轴
+- [期权品种资料](https://fuyao.aicubes.cn/docs/api-reference/options-varieties/): 查询期权品种基础资料
+- [股票基础信息](https://fuyao.aicubes.cn/docs/api-reference/stock-basics/): A 股标的基础信息接口（敬请期待）
+- [市场成交额预测](https://fuyao.aicubes.cn/docs/api-reference/turnover-prediction/): 同花顺AI客户端内的市场成交额预测快照数据契约
+- [估值数据](https://fuyao.aicubes.cn/docs/api-reference/valuations/): A 股多股票最新估值快照，固定返回市盈率 TTM/MRQ、市净率 MRQ、市销率 TTM 和市现率 TTM 五个估值指标
+
+## MCP 接入
+
+- [MCP 工具概览](https://fuyao.aicubes.cn/docs/mcp/overview/): 公开 MCP 服务、工具清单与客户端配置。港股新股和资讯目前仅提供 REST API。
+
+## MCP 工具
+
+- [短线风向标竞价基准](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_auction_short_term_benchmark/): 查询短线风向标集合竞价基准数据
+- [A股集合竞价快照](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_auction_snapshot/): 查询一个或多个 A 股标的的集合竞价快照
+- [A股交易日历](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_calendar_trading_days/): A 股交易日序列与指定区间查询
+- [复权因子事件流](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_corporate_actions_adjustment_factors/): 单只 A 股的复权因子事件流（分红 / 送股 / 配股）
+- [批量资产负债表](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_financials_balance_sheets_batch/): 对比多只 A 股的整体合并资产负债表，单次最多 10 个代码。所有标的共用报告期和取数模式：annual / quarterly；最近 N 期的 limit 默认 4、范围 1 至 20；或同时提供 start / end 查询不超过 10 个自然年的区间。两种模式互斥，半开区间或区间与 limit 混用返回 1004。
+- [资产负债表](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_financials_balance_sheets/): 单只 A 股的整体合并资产负债表多期序列
+- [批量现金流量表](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_financials_cash_flow_statements_batch/): 对比多只 A 股的整体合并现金流量表，单次最多 10 个代码。所有标的共用报告期和取数模式：annual / quarterly；最近 N 期的 limit 默认 4、范围 1 至 20；或同时提供 start / end 查询不超过 10 个自然年的区间。两种模式互斥，半开区间或区间与 limit 混用返回 1004。
+- [现金流量表](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_financials_cash_flow_statements/): 单只 A 股的整体合并现金流量表多期序列
+- [批量利润表](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_financials_income_statements_batch/): 对比多只 A 股的整体合并利润表，单次最多 10 个代码。所有标的共用报告期和取数模式：annual / quarterly；最近 N 期的 limit 默认 4、范围 1 至 20；或同时提供 start / end 查询不超过 10 个自然年的区间。两种模式互斥，半开区间或区间与 limit 混用返回 1004。
+- [利润表](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_financials_income_statements/): 单只 A 股的整体合并利润表多期序列
+- [财务指标数据](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_financials_indicators/): 单只 A 股指定报告期的财务指标数据
+- [THS 指数目录](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_index_catalog_ths_index_list/): 按 tag 列出同花顺指数清单
+- [个股反查对应行业/板块](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_index_constituents_ths_index_list_by_stock/): 批量查询个股对应的概念、行业、地域、特色板块
+- [THS 指数成分股列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_index_constituents_ths_stock_list/): 按指数 thscode 取当前成分股清单
+- [指数概况](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_index_overview/): 指数基本信息、成分股、权重 MCP 工具（敬请期待）
+- [A股指数批量历史K线](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_index_prices_historical_batch/): 在同一时间窗口比较交易所指数、同花顺概念或行业指数。单次最多 10 个代码，仅支持日线 1d；查询范围为近 5 个自然年，下界以本次查询日（Asia/Shanghai）向前滚动 5 年的当地零点计算。例如查询日为 2026-11-03，下界为 2021-11-03 零点；并非任意两个历史日期间的 5 年跨度。
+- [A股指数历史K线](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_index_prices_historical/): 单只 A 股指数、同花顺板块或行业指数近 5 年的历史 K 线序列
+- [A股指数行情快照](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_index_prices_snapshot/): 按 thscodes 批量获取 A 股指数、同花顺板块或行业指数的最新行情
+- [A股新股发行与申购日历](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_ipo_calendar_list/): 按沪深或京市及待申购、可申购、待上市阶段查询股票发行记录
+- [A股批量历史K线](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_prices_historical_batch/): 在同一时间窗口比较多只 A 股的历史走势。单次最多 10 个代码，支持 1d / 1w / 1mo，窗口跨度最长 10 个自然年；复权方式为 forward / none / backward，默认 forward。
+- [A股历史K线](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_prices_historical/): 单只标的的 A 股历史 K 线序列
+- [A股行情快照](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_prices_snapshot/): A 股行情快照（按 thscodes 批量或全市场分页）
+- [严重异动与重点监控记录](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_abnormal_monitor_list/): 查询当前或历史异动监控记录
+- [A股个股异动原因](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_anomaly_analysis_stock/): 按同花顺代码批量查询当日个股异动原因
+- [集合竞价可选交易日期](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_auction_opportunity_dates/): 查询集合竞价可用交易日期
+- [集合竞价个股机会筛选](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_auction_stock_opportunities/): 筛选实时或历史集合竞价机会，一个股票可包含多条机会记录
+- [营业部经典战绩](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_dragon_tiger_department_classic_record/): 查询营业部身份及一条代表战绩
+- [营业部历史上榜记录](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_dragon_tiger_department_history/): 分页查询营业部上榜股票，支持净买入金额档位和排序；同股不同上榜记录分别保留
+- [A股龙虎榜](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_dragon_tiger_list/): 查询龙虎榜榜单，覆盖全部、机构榜与游资榜
+- [个股龙虎榜机构金额详情](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_dragon_tiger_stock_institution/): 按股票和交易日查询机构买入、卖出、净买入金额，以及机构数量、比例和营业部身份
+- [A股历史热股榜](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_hot_stock_list_history/): 按自然日返回历史热股榜排行
+- [A股热股榜](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_hot_stock_list/): 返回 A 股热股榜单
+- [A股热股排名趋势](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_hot_stock_rank_trend/): 查询单只 A 股在指定日期区间内的热股榜排名走势
+- [A股炸板池](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_limit_break_pool/): 按交易日分页查询 A 股涨停炸板股票池
+- [A股跌停池](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_limit_down_pool/): 按交易日分页查询 A 股跌停股票池
+- [A股涨停天梯](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_limit_up_ladder/): 返回近 30 个交易日的连板梯队矩阵
+- [A股涨停池](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_limit_up_pool/): 按交易日返回 A 股涨停 / 连板股票池
+- [涨停市场汇总与连板统计](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_limit_up_statistics/): 查询封板率、涨停打开家数、页面板数档位及精确连板家数
+- [A股飙升榜](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_special_data_skyrocket_list/): 返回 A 股飙升热榜
+- [股票基础信息查询](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_stock_basics/): A 股标的基础信息查询 MCP 工具（敬请期待）
+- [A股估值快照](https://fuyao.aicubes.cn/docs/mcp/tools/get_a_share_valuations_snapshot/): A 股多股票最新估值快照 MCP 工具
+- [基金回测指标](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_backtest_indicators/): 查询在线回测支持的指标与规则
+- [基金在线回测](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_backtest_result/): 执行基金在线回测并返回交易与曲线结果
+- [基金公司详情](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_companies_detail/): 按基金公司 ID 查询公司详情
+- [基金分红记录](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_corporate_actions_dividends/): 查询单只基金的历史分红记录
+- [基金诊断详情](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_diagnostics_detail/): 查询基金诊断维度、同类对比与韧性指标
+- [基金资产负债表](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_financials_balance_sheets/): 查询基金资产、负债与所有者权益
+- [基金利润表](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_financials_income_statements/): 查询基金经营业绩及收益分配
+- [基金财务指标](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_financials_indicators/): 查询基金主要财务指标
+- [基金持有人结构](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_holders_detail/): 查询基金机构、个人投资者与持有人结构
+- [基金前十大持有人](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_holders_top/): 查询基金前十大持有人及持有份额
+- [基金经理详情](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_managers_detail/): 查询基金经理基本信息与雷达对比
+- [基金经理从业经历](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_managers_experience/): 查询基金经理荣誉、重仓资产与投资经历
+- [基金经理投资风格](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_managers_investment_style/): 查询基金经理代表基金、投资理念与行业偏好
+- [基金经理业绩](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_managers_performance/): 查询基金经理、同类与基准的收益序列
+- [ETF批量历史日线行情](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_market_historical_batch/): 比较多只 ETF 的前复权历史日线，单次最多 10 个代码，仅支持 1d。查询窗口最长 5 个自然年，可获取的实际行情为近 5 年；较早数据可能为空，5 年窗口上限并不保证任意历史年份均有行情。
+- [ETF 历史日线行情](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_market_historical/): 查询单只场内基金近 5 年内的前复权日线行情（当前仅支持 ETF）
+- [基金行情快照](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_market_snapshot/): 按单个或多个完整代码查询 ETF 和 LOF 的最新行情快照
+- [基金资讯列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_news_article_list/): 游标分页查询单只基金的资讯文章
+- [基金募集列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_offerings_list/): 查询当前募集或即将募集的新发基金
+- [基金回撤指标](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_performance_drawdowns/): 单查或批量查询十个区间的最大回撤。回撤为非负的百分数原值。
+- [基金历史业绩指标](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_performance_indicators_historical/): 查询基金净值波动、趋势强弱与估值百分位序列
+- [基金最新净值快照](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_performance_nav_snapshot/): 批量查询最新单位净值和复权净值。净值按四位小数返回。
+- [基金净值](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_performance_nav/): 查询基金单位净值、复权净值与区间净值序列
+- [基金区间收益](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_performance_returns/): 单查或批量查询区间收益、同类平均与排名。收益率为百分数原值。
+- [基金资产配置](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_portfolio_asset_allocation/): 查询基金股票、债券、存款与其他资产配置比例
+- [基金历史债券持仓](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_portfolio_bond_history/): 查询基金指定报告期的历史债券持仓
+- [基金债券持仓报告日期](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_portfolio_bond_report_dates/): 查询基金债券持仓可用报告期
+- [基金重仓股](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_portfolio_holdings/): 查询基金定期披露的股票、债券与基金持仓及汇总指标
+- [基金行业配置](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_portfolio_industry_allocation/): 查询单只基金的申万行业配置
+- [基金历史股票持仓](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_portfolio_stock_history/): 查询基金指定报告期的历史股票持仓
+- [基金股票持仓报告日期](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_portfolio_stock_report_dates/): 查询基金股票持仓可用报告期
+- [基金基本资料](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_profile_detail/): 查询基金名称、规模、净值、管理人与基金经理等基本资料
+- [QDII额度列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_quota_list/): 查询QDII分类下的基金额度
+- [QDII额度汇总](https://fuyao.aicubes.cn/docs/mcp/tools/get_fund_quota_summary/): 查询QDII分类额度汇总
+- [期货历史基差](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_basis_historical/): 查询指定期货合约的历史基差序列。
+- [期货主连最新基差](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_basis_main_continuous_latest/): 查询期货主连的最新现货、期货价格与基差。
+- [期货会话时间轴](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_calendar_session_timeline/): 查询期货合约所属交易会话时间轴
+- [期货交易日日程](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_calendar_trading_schedule/): 查询指定期货合约在日期范围内的交易日及对应交易时间安排。
+- [期货商品指数资料](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_contracts_commodity_index_list/): 查询期货商品指数资料
+- [期货合约详情](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_contracts_detail/): 按完整同花顺代码查询期货合约详情。
+- [期货合约基础信息列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_contracts_list/): 从完整目录快照分页查询期货合约基础信息
+- [期货主连列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_contracts_main_continuous_list/): 查询期货主连资料
+- [期货主力合约列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_contracts_main_list/): 查询期货主力合约
+- [期货次主力合约列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_contracts_secondary_main_list/): 查询期货次主力合约
+- [期货公司列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_positions_company_list/): 查询可用于持仓检索的期货公司列表。
+- [公司品种日持仓](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_positions_company_variety_daily/): 查询指定日期和品种集合的期货公司持仓。
+- [期货合约日持仓](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_positions_contract_daily/): 查询指定合约和交易日的公司持仓与多空均价。
+- [期货合约历史持仓](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_positions_contract_historical/): 查询指定公司在合约上的历史持仓与多空均价。
+- [期货品种日持仓](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_positions_variety_daily/): 查询指定交易日的期货品种持仓。
+- [期货K线](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_prices_daily/): 查询期货 K 线；端外仅支持日 K，AI 客户端内支持完整周期。
+- [期货分时](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_prices_intraday/): 查询期货合约或期货商品指数当前或最近交易日指定行情阶段的分时行情。
+- [期货品种资料](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_varieties_list/): 查询期货品种、交易所、交易单位与时段等基础资料。
+- [期货品种板块](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_variety_plates_list/): 查询期货品种板块资料
+- [期货历史仓单](https://fuyao.aicubes.cn/docs/mcp/tools/get_futures_warehouse_receipts_historical/): 查询期货合约在指定日期范围内的仓单记录。
+- [标的目录（代码表浏览）](https://fuyao.aicubes.cn/docs/mcp/tools/get_meta_tickers_list/): 批量获取代码表（按资产类别过滤）
+- [标的检索（跨市场消歧）](https://fuyao.aicubes.cn/docs/mcp/tools/get_meta_tickers_search/): 公司名 / 代码片段解析为标准 thscode
+- [期权会话时间轴](https://fuyao.aicubes.cn/docs/mcp/tools/get_options_calendar_session_timeline/): 查询期权合约所属交易会话时间轴
+- [期权合约详情](https://fuyao.aicubes.cn/docs/mcp/tools/get_options_contracts_detail/): 按完整同花顺代码查询期权合约详情。
+- [期权合约基础信息列表](https://fuyao.aicubes.cn/docs/mcp/tools/get_options_contracts_list/): 从完整目录快照分页查询期权合约基础信息
+- [期权K线](https://fuyao.aicubes.cn/docs/mcp/tools/get_options_prices_daily/): 查询期权 K 线；端外仅支持日 K，AI 客户端内支持完整周期。
+- [期权分时](https://fuyao.aicubes.cn/docs/mcp/tools/get_options_prices_intraday/): 查询期权合约当前或最近交易日指定行情阶段的分时行情。
+- [期权品种资料](https://fuyao.aicubes.cn/docs/mcp/tools/get_options_varieties_list/): 查询期权品种、交易所、交易单位与交割方式等基础资料。
+
+## 开发工具
+
+- [开发工具](https://fuyao.aicubes.cn/docs/developer-tools/overview/): 使用 CLI、Python SDK 和 Agent Skill 快速接入同花顺金融数据。
+- [CLI 快速开始](https://fuyao.aicubes.cn/docs/developer-tools/cli/): 安装 hithink-finance CLI，完成认证并发起第一次数据查询。
+- [Python SDK 快速开始](https://fuyao.aicubes.cn/docs/developer-tools/python-sdk/): 在 Python 项目中使用远程数据 toolkit 和本地 marketdb。
+- [Agent Skill 快速开始](https://fuyao.aicubes.cn/docs/developer-tools/agent-skill/): 为 Codex、Claude Code 等 Agent 安装 hithink-finance Skill。
+

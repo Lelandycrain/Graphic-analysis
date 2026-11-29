@@ -31,10 +31,15 @@
 | 概念/行业目录与成分 | **5657 只逐股反查**（慢、易封） | `catalog/ths-index-list` + `constituents/ths-stock-list` | ⭐⭐ 彻底替代反查 |
 | 新股/基金/期货期权/资讯 | 部分 | 有对应域 | 按需 |
 
-**仍拿不到（公开接入范围外）**：分钟 K、tick、Level-2、**资金流向**、高频动向、筹码形态、成交额预测 ——
-这些在 README 里标为「端内专用」，API Key **不授予**该权限（需要同花顺 AI 客户端）。
+**仍拿不到（官方明确「端内专用 / 未开放外部接入」，`code=2003`）**：
+- **资金流向**（`/api/a-share/capital-flow/*`）
+- **高频动向**（`/api/a-share/high-frequency/*`）
+- **筹码形态**、**成交额预测**、**指数主力资金分时**
+- **资讯事件库**（`/api/news/events/search`）
+- 分钟 K、tick、Level-2、港股/美股行情、宏观数据、新闻公告与研报原文、基金申赎交易
 
-> 对我们的影响：`I6/资金面` 里的「板块/概念资金流」仍得靠抓取或客户端；`X2` 的分时/五档仍不可用。
+> 对我们的影响：`I6/资金面` 的「板块/概念资金流」仍得靠抓取或客户端；`X2` 的分时/五档仍不可用。
+> 但这些能力**在同花顺 AI 客户端里可用**（<https://lumi.10jqka.com.cn/?channel=Hithink-API>）。
 
 ## 三、本项目怎么接（已完成的骨架）
 
@@ -42,22 +47,87 @@
 
 ```python
 from src.data import hithink as H
-H.enabled()                      # 是否配置了 Key
-H.snapshot(["600519", "000001"])           # 行情快照
-H.limit_up_pool("20261127")                # 涨停池（连板/封单/首封/原因）
-H.limit_break_pool("20261127")             # 炸板池（含开板次数）
-H.limit_up_ladder()                        # 连板天梯
-H.dragon_tiger("20261127")                 # 龙虎榜（历史）
-H.hot_stock_list()                         # 热股榜
-H.history("600519", "20260101", "20261129")# 日 K（forward 默认）
-H.index_list(); H.index_constituents("<index_code>")   # 板块目录/成分
-H.dump_url("daily-k")                      # 全市场 Parquet 签名 URL（5 分钟有效）
+H.enabled(); H.ping()                        # 是否配 Key / 连通性（不带 Key 也返回业务码）
+
+# 基础
+H.ticker_search("贵州茅台"); H.tickers_list("a-share"); H.all_a_share_codes()
+H.trading_days("20260101", "20261127")
+
+# 行情（个股 / 指数；指数必须传 thscodes）
+H.snapshot(["600519", "000001"]); H.history("600519", "20260101", "20261127")
+H.history_batch(["600519", "000001"], "20260101", "20261127")
+H.index_snapshot(["000001.SH", "399001.SZ", "399006.SZ"])
+H.index_history("000001.SH", "20260101", "20261127"); H.index_history_batch([...], s, e)
+
+# 特色数据（我们最缺的部分）
+H.limit_up_pool("20261127")          # 连板/封单/首封/涨停原因
+H.limit_break_pool("20261127")       # 炸板：open_times/first_seal_time/turnover ⭐
+H.limit_down_pool("20261127")
+H.limit_up_ladder()                  # 连板天梯（30 日 × 6 板位）
+H.limit_up_statistics("20261127")    # 封板率/晋级率/精确连板（X1 一 call 搞定）⭐
+H.dragon_tiger("20261127", "org")    # 龙虎榜（all/org/hot_money，一年内历史）
+H.hot_stock_list("day", 50); H.hot_stock_history("20261127"); H.skyrocket_list()
+H.anomaly_analysis_stock([...200 只以内分批...])   # 个股异动原因 ⭐
+H.abnormal_monitor("current")        # 严重异动/重点监控名单 ⭐ 对应 12.2
+H.auction_snapshot([...], "final"); H.auction_opportunities("20261127")  # X2/X6
+
+# 板块（替代 5657 只逐股反查）
+H.index_catalog("cn_concept")        # tag: cn_concept/industry/region/tszs
+H.index_constituents("886042.TI")    # 单个指数成分（参数名就是 thscode）
+H.sector_memberships([...100 只/批...])   # 个股 → 概念/行业/地域 ⭐⭐
+
+# 财务 / 估值 / 资讯
+H.financials("income", "600519", limit=4)          # 或 start+end（互斥）
+H.financials_batch("balance", [...], limit=2)
+H.financial_indicators("600519", "2025-1")         # 必填 report
+H.valuations([...])                                # pe_ttm/pb_mrq/ps_ttm/pcf_ttm
+H.news_flash(21103, "0"); H.news_anomaly_analysis("20261117", "20261127")
+
+# 全市场 Parquet（5 分钟有效，勿落盘/勿打印）
+H.dump_url("daily-k"); H.dump_meta("daily-k-10d")
 ```
 
 统一错误：`HithinkUnavailable`（无 Key）/ `HithinkError(code, message, request_id)`（业务错误）。
 
 探针脚本：`py run_hithink_probe.py 20261127` → 写 `output/hithink_probe.txt`
 （逐项打印 OK/ERR 与返回字段名；**不打印 Key、不打印预签名 URL**）。
+
+## 三·附、官方文档逐条核对（v7.01，已验证）
+
+本地存档：`docs/同花顺金融数据 API 文档/llms-full.txt`（14,683 行，全文聚合）+ `llms.txt`（索引）。
+线上同址：<https://fuyao.aicubes.cn/llms-full.txt>（已验证 HTTP 200，与本地一致）。
+
+**旧版客户端凭记忆写的 5 处契约错误，本轮已改并加测试锁定**：
+
+| # | 旧写法（错） | 官方文档 | 现状 |
+|---|---|---|---|
+| 1 | `index_constituents(index_code=...)` | 参数名是 **`thscode`**，且**不接受逗号**（单指数） | 已改，`tests/test_hithink_contract.py` 锁定 |
+| 2 | `financial_indicators(code, limit=N)` | 必填 **`report`**（如 `2025-1`），返回 `abilities[]`，`value` 是**字符串** | 已改 |
+| 3 | `hot_stock_list(date)` 走分页 | 只有 `period`(day/hour) + `limit`(1~100)，**无日期、无分页**；历史用 `hot-stock-list-history?date=yyyy-MM-dd` | 已改 |
+| 4 | `dragon_tiger(date)` 走 `_paged` | `date=yyyy-MM-dd` + `board_type`(all/org/hot_money)，返回 `data.stock_items`，**非分页** | 已改 |
+| 5 | `index_list()` 无参 | 需 **`tag`**：`cn_concept` / `industry` / `region` / `tszs` | 已改（`index_catalog(tag)`） |
+
+本轮额外修正（同样来自文档）：
+
+| 项 | 正确契约 |
+|---|---|
+| 资讯详情 `/api/news/article/detail` | 必填 `client_type`(WEB/WEB_ENCRYPTED/PC/PC_LIST) + `encoded_seq` |
+| 日期范围异动解读 `/api/news/anomaly/analysis` | 用 **`begin_date`/`end_date`（yyyy-MM-dd 字符串）**，不是毫秒 |
+| 快讯 `/api/news/flash/list` | `tag_id` 是 **int**、`seq` 是 **str**（首屏传 `"0"`） |
+| 涨停统计 `?date=` | **yyyy-MM-dd**（不是 `date_ms`），范围一年 |
+| 三表财务 | `limit`（1~20）与 `start`+`end` **互斥**，同时给 → `1004` |
+| dump 下载链接 | 官方文档**未给出响应字段名** → 客户端按 `presigned_url/download_url/url/signed_url` 兜底，`dump_meta()` 可查真实键名 |
+
+**限流**：不限制累计调用次数，但 `HTTP 429` 或 `code=4001` 要**降并发 + 退避**（客户端已做 2 次退避重试）。
+
+**第二种接法（无需 API Key）：CLI + 同花顺账号 OAuth**
+
+```powershell
+npm install -g @hithink-tech/hithink-finance-cli
+hithink-finance auth login --method oauth      # 浏览器授权，用你的同花顺账号
+hithink-finance market snapshot --thscodes 600519.SH --format json
+```
+适合“只想本机取数、不想管理 Key”的场景；但**本项目代码走 REST + Key**（可复现、无浏览器依赖）。
 
 ## 四、迁移顺序（按“收益/风险”排，逐批切换）
 
@@ -68,10 +138,21 @@ H.dump_url("daily-k")                      # 全市场 Parquet 签名 URL（5 �
 | **B3** | 概念/行业目录 + 成分 | **替代 5657 只逐股反查**，从 1 小时降到秒级 | 机器人/华为/AIDC 等 5 个概念成分与现有 `ths_stock_concepts.json` 交集 ≥95% |
 | **B4** | 龙虎榜 / 热股榜 / 估值 / 财务 / 集合竞价 / 异动原因 | 补 A10、C1、C3、X2 的空缺 | 字段归一后写入 `data/cache/`，报告台账新增 `hithink` 源 |
 
-**切换方式（关键设计）**：`src/data/source_priority.py` 的 `FIELDS` 增加 `"hithink"` 作为**最高优先级**，
-顺序变为 `hithink > ths(抓取) > em > sina/tencent > baostock`；每个取数点先试 `H.xxx()`，
-抛 `HithinkUnavailable/HithinkError` 时**自动回退**抓取并写告警（与现有台账机制一致，违规仍退出码 2）。
-> 未验证前**不改优先级**：现在 `hithink.py` 只是可选客户端，不影响任何现有报告。
+**切换方式（关键设计）**：官方 API 与网页抓取**同属 `ths` 源**（优先级规则不变：THS > EM > 其他），
+所以**不新增源名**，而是在取数点做「官方优先、抓取兜底」：
+
+```python
+try:
+    rows = H.limit_up_pool(date)          # 官方
+except (H.HithinkUnavailable, H.HithinkError):
+    rows = ths_pool(date)                 # 抓取（现有实现）
+SP.record("涨停池", "ths")
+```
+
+`source_priority.FIELDS` 里把「仅官方 API 可取」的项单独登记（`涨停统计 / 连板天梯 /
+严重异动监控 / 集合竞价 / 热榜 / 异动原因`），一旦配了 Key 就能直接 `record`。
+`炸板明细 / 跌停明细` 的首选**已从 em 改回 ths**（官方有明细），未配 Key 时如实降级并写理由。
+> 未验证前**不改任何现有取数逻辑**：`hithink.py` 目前是可选用客户端，不影响任何报告。
 
 ## 五、本地研究（可选，但强烈建议）
 
@@ -110,11 +191,21 @@ GET /api/dump/market-dumps/adjustment-factors/download-url  # 复权事件
 
 ## 八、下一步（需要你提供什么）
 
-1. 到 <https://fuyao.aicubes.cn/admin/> 生成 API Key；
+**方式一（推荐，代码用这条）：API Key**
+
+1. 到 <https://fuyao.aicubes.cn/admin/> 生成 API Key（同花顺账号登录）；
 2. 本机设置（不写入仓库）：
    ```powershell
    $env:HITHINK_FINANCE_API_KEY="<你的Key>"
    py run_hithink_probe.py 20261127
    ```
-3. 把 `output/hithink_probe.txt` 的「通过 N/M」与 ERRs 发我（**不要发 Key**）；
-4. 我据结果做 **B1**（涨停/炸板/跌停/连板天梯接入 + 对账），再依次 B2→B4。
+3. 把 `output/hithink_probe.txt` 的「通过 N/M（无权限 x，失败 y）」发我（**不要发 Key**）；
+   - 探针现在覆盖 **38 项**（基础 3 / 行情 5 / 特色数据 14 / 竞价 3 / 板块 5 / 财务 4 / 资讯 2 / 导出基金 2），
+     并把「无权限（2003，端内专用）」与「参数错误」分开统计；
+4. 我据结果做 **B1**（涨停/炸板/跌停/连板天梯 + 与 11-27 的 413 涨停/41 炸板/0 跌停/连板 29 逐项对账），
+   再依次 B2 → B4。
+
+**方式二（不想管 Key）：CLI OAuth** —— 见「三·附」末尾，适合手工取数；代码接入仍需 Key。
+
+> 结论引用需注明：数据时间、复权口径、报告期；本服务是**数据源**，不构成投资建议。
+

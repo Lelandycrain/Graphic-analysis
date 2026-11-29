@@ -115,8 +115,10 @@ SP.record("炸板家数", "ths" if AGG.get("zb") is not None else "em",
           "" if AGG.get("zb") is not None else "THS 池 open_num 缺失，降级东财 push2ex")
 SP.record("跌停家数", "ths" if AGG.get("dt") is not None else "em",
           "" if AGG.get("dt") is not None else "THS 池 limit_down_count 缺失，降级东财")
-SP.record("炸板明细", "em")   # THS 无个股级明细（prefer 即 em）
-SP.record("跌停明细", "em")
+_EM_REASON = ("未配置 HITHINK_FINANCE_API_KEY（官方 limit-break-pool / limit-down-pool "
+              "可取个股级明细），降级东财 push2ex")
+SP.record("炸板明细", "em", _EM_REASON)
+SP.record("跌停明细", "em", _EM_REASON)
 if AGG.get("zb") is None or AGG.get("dt") is None:
     _WARN0.append("家数降级东财（§0.5 例外）：炸板=%s｜跌停=%s" % (ZB_SRC, DT_SRC))
 if AGG.get("zb") is not None and _zb_tc and abs(int(_zb_tc) - int(zb_n)) > 0:
