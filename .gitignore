@@ -40,3 +40,7 @@ dist/
 android/build/
 android/local.properties
 *.iml
+
+# 同花顺官方 API Key（绝不入库）
+.hithink_key
+.hithink_finance_key

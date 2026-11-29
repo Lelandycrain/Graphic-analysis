@@ -193,11 +193,22 @@ GET /api/dump/market-dumps/adjustment-factors/download-url  # 复权事件
 
 **方式一（推荐，代码用这条）：API Key**
 
-1. 到 <https://fuyao.aicubes.cn/admin/> 生成 API Key（同花顺账号登录）；
-2. 本机设置（不写入仓库）：
+1. 到 <https://fuyao.aicubes.cn/admin/> 生成 API Key（同花顺账号登录，Key 只显示一次）；
+2. 配 Key，二选一（**不要写进代码、不要发给我**）：
+
    ```powershell
-   $env:HITHINK_FINANCE_API_KEY="<你的Key>"
-   py run_hithink_probe.py 20261127
+   # A. 用户级环境变量（永久生效，但要新开终端才看得到）
+   [Environment]::SetEnvironmentVariable('HITHINK_FINANCE_API_KEY','<你的Key>','User')
+
+   # B. 项目内 Key 文件（已 gitignore，立即生效，不用重开终端；手机端/服务端也共用）
+   Set-Content -LiteralPath '.hithink_key' -Value '<你的Key>' -NoNewline -Encoding utf8
+   ```
+   > 客户端读取顺序：`HITHINK_FINANCE_API_KEY` → `.hithink_key`（项目根） → `~/.hithink_finance_key`
+   > （支持 `$HITHINK_FINANCE_API_KEY_FILE` 指定其它路径；读文件用 utf-8-sig，容忍 BOM）
+3. 验证 + 对账：
+   ```powershell
+   py run_hithink_probe.py 20261127        # 38 项 → output/hithink_probe.txt
+   py run_hithink_reconcile.py 20261127    # B1 对账 → output/hithink_reconcile_20261127.txt
    ```
 3. 把 `output/hithink_probe.txt` 的「通过 N/M（无权限 x，失败 y）」发我（**不要发 Key**）；
    - 探针现在覆盖 **38 项**（基础 3 / 行情 5 / 特色数据 14 / 竞价 3 / 板块 5 / 财务 4 / 资讯 2 / 导出基金 2），

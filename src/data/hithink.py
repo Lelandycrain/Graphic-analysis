@@ -65,8 +65,36 @@ class HithinkError(RuntimeError):
         return self.code == 4001
 
 
+def _key_file() -> str:
+    """Key 文件位置（按优先级）。用于「不想设环境变量」或服务/手机端场景。
+
+    1) $HITHINK_FINANCE_API_KEY_FILE
+    2) 项目根目录 .hithink_key（已 gitignore）
+    3) ~/.hithink_finance_key
+    用 utf-8-sig 读，容忍 PowerShell Set-Content 写入的 BOM。
+    """
+    cands = []
+    envp = (os.environ.get("HITHINK_FINANCE_API_KEY_FILE") or "").strip()
+    if envp:
+        cands.append(envp)
+    cands.append(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__)))), ".hithink_key"))
+    cands.append(os.path.join(os.path.expanduser("~"), ".hithink_finance_key"))
+    for p in cands:
+        try:
+            if os.path.isfile(p):
+                with open(p, "r", encoding="utf-8-sig") as f:
+                    t = f.read().strip().strip('"').strip("'")
+                if t:
+                    return t
+        except Exception:  # noqa: BLE001
+            continue
+    return ""
+
+
 def api_key() -> str:
-    return (os.environ.get(KEY_ENV) or "").strip()
+    """环境变量优先，其次 Key 文件（便于重装/服务端/手机端共用）。"""
+    return (os.environ.get(KEY_ENV) or "").strip() or _key_file()
 
 
 def enabled() -> bool:
