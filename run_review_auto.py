@@ -113,12 +113,18 @@ def main() -> None:
     log.write("\n" + "=" * 60 + "\n%s 复盘任务｜目标日 %s（%s）\n"
               % (dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), date, why))
 
-    steps = [(["py", "run_pool_history.py", "--days", "8"], "① 池历史（T/ΔT 不断档）")]
+    steps = [(["py", "run_pool_history.py", "--days", "8"],
+              "① 抓取池历史（严格连板/晋级率要 zt_codes）"),
+             # v7.12：**必须**刷新官方池历史，否则 run_review_ths 的 T/ΔT 会静默退回抓取口径
+             #        （官方一年窗口 + --only-missing 只补缺日；无 Key 时脚本自身返回非 0 → 记 FAIL 但不阻断）
+             (["py", "run_pool_history_official.py", date, "--only-missing", "--with-dt"],
+              "①' 官方池历史（T/ΔT 官方序列）")]
     if not skip_prefetch:
         steps.append((["py", "run_review_prefetch.py", date],
                       "② 补数据：个股日线（同花顺）+ 基准指数 + 全A名称"))
         # ②' 用官方 dump 校验/校正本地 pkl 的最新 K（v7.05；无 Key 时自动跳过）
-        steps.append((["py", "run_hithink_sync.py", date], "②' 官方 dump 校正最新 K"))
+        steps.append((["py", "run_hithink_sync.py", date, "--reuse"],
+                      "②' 官方 dump 校正最新 K（--reuse 复用本地 dump）"))
     if not skip_fin:
         steps.append((["py", "run_fin_metrics.py", "--date", date], "③ C1~C4 + PE 快照"))
     _rv = ["py", "run_review_ths.py", date, "--no-fetch"] + (["--fast"] if fast else [])

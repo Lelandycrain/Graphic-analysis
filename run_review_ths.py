@@ -795,13 +795,13 @@ if _lu:
            sum(1 for r in _lu if r["lu20"] >= 3 and r["lbc"] < 2)))
 log("     ⚠️ 连板高度已不是强势股主流判据：红线试探/断板反包型（多涨停但非连续）才是；见 12.3.3 与 C6 专项 §新范式")
 for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"]))[:10]:
-    log("     %s %-6s %-8s（%s｜%d板｜近20日%d次涨停）｜dev10 %s / dev30 %s｜%s·%s｜封单 %.2f亿｜换手 %.1f%%｜首封 %s｜%s"
+    log("     %s %-6s %-8s（%s｜%d板｜近20日%d次涨停）｜dev10 %s / dev30 %s｜%s·%s｜封单 %.2f亿｜换手 %s｜首封 %s｜%s"
         % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"],
            r.get("lu20") if r.get("lu20") is not None else -1,
            ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
            ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
            r["h1"], r["h3"],
-           r["order_amount"] / 1e8, (r["turnover"] if r["turnover"] is not None else -1.0), r["fbt"], r["reason"][:20]))
+           r["order_amount"] / 1e8, ("%.1f%%" % r["turnover"]) if r["turnover"] is not None else "—", r["fbt"], r["reason"][:20]))
 log("  C1~C4（同花顺 F10 财务/大事 + 腾讯估值）：见下方「C1~C4 基本面」段")
 log()
 
@@ -1217,13 +1217,13 @@ log()
 log("## 逐股明细（涨停 %d 只 + 炸板 %d 只）" % (len(rows), len(zrows)))
 log("  [涨停] 代码 名称 形态 几天几板 当前连板｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿｜换手%")
 for r in sorted(rows, key=lambda x: (-x["lbc"], -x["order_amount"])):
-    log("   %s %-6s %-10s %-8s %d板｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f｜%.1f"
+    log("   %s %-6s %-10s %-8s %d板｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f｜%s"
         % (r["code"], r["name"], r["kind"], r["hd"], r["lbc"],
            r.get("lu20") if r.get("lu20") is not None else "-",
            ("%+.2f%%" % r["dev10"]) if r.get("dev10") is not None else "N/A",
            ("%+.2f%%" % r["dev30"]) if r.get("dev30") is not None else "N/A",
            r["h1"], r["h3"], r["region"] or "-",
-           "/".join(r["conc"][:3]) or "-", r["order_amount"] / 1e8, (r["turnover"] if r["turnover"] is not None else -1.0)))
+           "/".join(r["conc"][:3]) or "-", r["order_amount"] / 1e8, ("%.1f" % r["turnover"]) if r["turnover"] is not None else "—"))
 log("  [炸板] 代码 名称｜近20日涨停｜dev10｜dev30｜THS三级行业｜地域｜概念(前3)｜封单亿")
 for z in sorted(zrows, key=lambda x: (x["fund"] is None, -(x["fund"] or 0))):
     log("   %s %-6s｜%2s｜%8s｜%8s｜%s·%s｜%s｜%s｜%.2f"

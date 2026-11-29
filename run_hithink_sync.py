@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import glob
 import io
+import json
 import os
 import shutil
 import sys
@@ -36,6 +37,7 @@ args = sys.argv[1:]
 DATES = [a for a in args if a.isdigit() and len(a) == 8]
 DATE = DATES[0] if DATES else dt.datetime.now().strftime("%Y%m%d")
 DRY = "--dry-run" in args
+REUSE = "--reuse" in args        # v7.12：复用本地 daily-k-10d（复盘每次跑，别重复下 1MB）
 ONLY = []
 if "--codes" in args:
     ONLY = [c.strip().zfill(6) for c in args[args.index("--codes") + 1].split(",") if c.strip()]
@@ -62,7 +64,21 @@ if not H.enabled():
 
 # 1) dump（近 10 日，够覆盖“最新 K”问题）
 try:
-    D.download("daily-k-10d")
+    _need = True
+    if REUSE:
+        _st = os.path.join("data", "cache", "hithink_dumps", "state.json")
+        if os.path.exists(_st):
+            try:
+                _s = json.load(io.open(_st, encoding="utf-8"))
+                _need = str(_s.get("date_max") or "") < DATE
+            except Exception:  # noqa: BLE001
+                _need = True
+        else:
+            _need = True
+        if not _need:
+            w("dump: --reuse，本地 daily-k-10d 已覆盖 %s → 跳过下载" % DATE)
+    if _need:
+        D.download("daily-k-10d")
     dump = D.to_daily(D.load("daily-k-10d"))
 except Exception as e:  # noqa: BLE001
     w("跳过：dump 下载失败（%s）" % type(e).__name__)
@@ -72,6 +88,13 @@ except Exception as e:  # noqa: BLE001
 
 dates = sorted(dump["date"].unique())
 w("dump: %d 行 / %d 只 / %s~%s" % (len(dump), dump["ticker"].nunique(), dates[0], dates[-1]))
+try:                                   # v7.12：记 state，供 --reuse 判断下次是否要重下
+    D.save_state({"last_kind": "daily-k-10d",
+                  "last_at": dt.datetime.now().isoformat(timespec="seconds"),
+                  "rows": int(len(dump)), "stocks": int(dump["ticker"].nunique()),
+                  "dates": int(len(dates)), "date_min": dates[0], "date_max": dates[-1]})
+except Exception:  # noqa: BLE001
+    pass
 d2 = dump.pivot_table(index="date", columns="ticker", values="close", aggfunc="last")
 pct_dump = d2.pct_change()
 

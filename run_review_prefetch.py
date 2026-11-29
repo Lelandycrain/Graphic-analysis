@@ -57,6 +57,27 @@ def ths_codes(date: str):
     return out
 
 
+def hithink_codes(date: str):
+    """官方池取当日「涨停+炸板+跌停」代码（一把到位，替代网页 3 页 + 东财 2 次）。
+
+    v7.12：官方优先；未配 Key / 失败返回 None，由调用方回退抓取。
+    """
+    try:
+        from src.data import hithink as H
+
+        if not H.enabled():
+            return None
+        out = set()
+        for fn in (H.limit_up_pool, H.limit_break_pool, H.limit_down_pool):
+            for x in fn(date):
+                c = str(x.get("ticker") or "").zfill(6)
+                if c and c != "000000":
+                    out.add(c)
+        return sorted(out)
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def em_codes(kind: str, date: str):
     try:
         r = requests.get("https://push2ex.eastmoney.com/getTopic%sPool" % kind,
@@ -73,6 +94,17 @@ def pick_date(arg):
     if arg:
         return arg
     today = dt.date.today()
+    try:                                   # v7.12：官方交易日历（更快更准）
+        from src.data import hithink as _H
+
+        if _H.enabled():
+            _days = _H.trading_days((today - dt.timedelta(days=20)).strftime("%Y%m%d"),
+                                    today.strftime("%Y%m%d"))
+            _past = [d for d in _days if d <= today.strftime("%Y%m%d")]
+            if _past:
+                return _past[-1]
+    except Exception:  # noqa: BLE001
+        pass
     for back in range(0, 12):
         s = (today - dt.timedelta(days=back)).strftime("%Y%m%d")
         try:
@@ -130,9 +162,13 @@ def main():
     if no_bars:
         rep.append("① 个股日线：跳过（--no-bars）")
     else:
-        codes = sorted(set(ths_codes(date)) | set(em_codes("ZB", date))
-                       | set(em_codes("DT", date)))
-        rep.append("① 待补日线：涨停+炸板+跌停 共 %d 只" % len(codes))
+        codes = hithink_codes(date)          # v7.12 官方优先
+        src_note = "官方池"
+        if not codes:
+            codes = sorted(set(ths_codes(date)) | set(em_codes("ZB", date))
+                           | set(em_codes("DT", date)))
+            src_note = "THS 网页 + 东财"
+        rep.append("① 待补日线（%s）：涨停+炸板+跌停 共 %d 只" % (src_note, len(codes)))
         res = ensure_bars(codes, date)
         rep.append("   %s" % res.get("_", "-"))
         lim = "%s-%s-%s" % (date[:4], date[4:6], date[6:8])
