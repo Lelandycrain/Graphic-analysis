@@ -22,15 +22,16 @@
 from __future__ import annotations
 
 import datetime as dt
-try:
-    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-except Exception:  # noqa: BLE001
-    pass
 import io
 import json
 import os
 import subprocess
 import sys
+
+try:                                  # v7.13b：必须在 import sys 之后（原来写在前面永远失效）
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
 
 import requests
 
@@ -105,6 +106,9 @@ def main() -> None:
     skip_fin = "--skip-fin" in args
     skip_prefetch = "--skip-prefetch" in args
     fast = "--fast" in args          # 透传给主复盘（C5 用本地 pkl，零网络）
+    # v7.13：板块/概念是**周级**数据（全量 sectors ≈6 分钟），默认不进日常链路；
+    #        每周跑一次 `py run_review_auto.py --with-sectors` 即可。
+    with_sectors = "--with-sectors" in args
     arg = next((a for a in args if a.isdigit() and len(a) == 8), None)
     date, why = pick_date(arg)
 
@@ -125,6 +129,11 @@ def main() -> None:
         # ②' 用官方 dump 校验/校正本地 pkl 的最新 K（v7.05；无 Key 时自动跳过）
         steps.append((["py", "run_hithink_sync.py", date, "--reuse"],
                       "②' 官方 dump 校正最新 K（--reuse 复用本地 dump）"))
+    if with_sectors:
+        steps.insert(1, (["py", "run_chain_fetch.py", "--source", "hithink"],
+                        "S1 产业链成分（官方概念，17 个板块）"))
+        steps.insert(2, (["py", "run_hithink_sectors.py"],
+                        "S2 板块映射（官方，5584 只）"))
     if not skip_fin:
         steps.append((["py", "run_fin_metrics.py", "--date", date], "③ C1~C4 + PE 快照"))
     _rv = ["py", "run_review_ths.py", date, "--no-fetch"] + (["--fast"] if fast else [])
