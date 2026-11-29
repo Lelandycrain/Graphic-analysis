@@ -97,10 +97,18 @@ def compare_with_local(df: pd.DataFrame, sample: int = 20,
 
     做法：读 `data/cache/bulk_hist/*.pkl`（前复权），用同期「相邻两日收盘价之比」
     与 dump 的比值比较 —— 比值不受复权基准影响，能识别除权跳变与数据错位。
+
+    v7.09 性能：十年全量有 1000 万行，**先按日期过滤再透视**（原来直接对全表 pivot，
+    会吃满内存并跑几分钟）。
     """
     import glob
 
-    d = to_daily(df)
+    import numpy as np
+
+    # 先按 date_ms 取最近 12 个交易日，再转列名/pivot（10 年 dump 也能秒级完成）
+    ms = pd.to_numeric(df["date_ms"], errors="coerce")
+    last = sorted(ms.dropna().unique())[-12:]
+    d = to_daily(df[ms.isin(last)].copy())
     dates = sorted(d["date"].unique())[-10:]
     if len(dates) < 2:
         return {"error": "dump 覆盖不足 2 个交易日"}
@@ -109,8 +117,10 @@ def compare_with_local(df: pd.DataFrame, sample: int = 20,
     pct_dump = d2.pct_change().dropna(how="all")
 
     rows = []
-    files = glob.glob(os.path.join("data", "cache", "bulk_hist", "*.pkl"))[:sample]
+    files = glob.glob(os.path.join("data", "cache", "bulk_hist", "*.pkl"))[:sample * 3]
     for f in files:
+        if len(rows) >= sample:
+            break
         code = os.path.basename(f).split("_")[0].zfill(6)
         if code not in d2.columns:
             continue
@@ -118,8 +128,7 @@ def compare_with_local(df: pd.DataFrame, sample: int = 20,
             loc = pd.read_pickle(f)
             loc["date"] = pd.to_datetime(loc["date"], errors="coerce").dt.strftime("%Y%m%d")
             s = loc.set_index("date")["close"].reindex(d2.index)
-            pct_loc = s.pct_change()
-            diff = (pct_dump[code] - pct_loc).abs()
+            diff = (pct_dump[code] - s.pct_change()).abs()
             rows.append({"code": code, "n": int(diff.notna().sum()),
                          "max_abs_diff": float(diff.max()) if diff.notna().any() else None})
         except Exception:  # noqa: BLE001

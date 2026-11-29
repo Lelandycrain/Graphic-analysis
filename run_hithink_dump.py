@@ -26,6 +26,7 @@ from src.data import hithink_dump as D  # noqa: E402
 args = sys.argv[1:]
 KIND = args[args.index("--kind") + 1] if "--kind" in args else "daily-k-10d"
 CHECK = "--check" in args
+NO_DL = "--no-download" in args          # 复用已下载的 parquet（十年全量 174MB，别重复下）
 
 OUT = os.path.join("output", "hithink_dump_%s.txt" % KIND)
 os.makedirs("output", exist_ok=True)
@@ -48,14 +49,17 @@ if not H.enabled():
 
 # 1) 下载
 w("=== 1. 下载（预签名 5 分钟有效，取到即用） ===")
-try:
-    r = D.download(KIND)
-    w("  %s ｜ %.2f MB" % (r["path"], r["bytes"] / 1024 / 1024))
-except Exception as e:  # noqa: BLE001
-    w("  失败：%s: %s" % (type(e).__name__, str(e)[:200]))
-    o.close()
-    print("download failed ->", OUT)
-    raise SystemExit(1)
+if NO_DL:
+    w("  --no-download：复用已有 %s" % D._path(KIND))
+else:
+    try:
+        r = D.download(KIND)
+        w("  %s ｜ %.2f MB" % (r["path"], r["bytes"] / 1024 / 1024))
+    except Exception as e:  # noqa: BLE001
+        w("  失败：%s: %s" % (type(e).__name__, str(e)[:200]))
+        o.close()
+        print("download failed ->", OUT)
+        raise SystemExit(1)
 
 # 2) 规模
 w("")

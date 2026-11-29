@@ -303,7 +303,32 @@ py run_hithink_sectors.py            # 全量 5,584 只；--resume 可续跑
 | **X7 严重异动** | `src/factors/risk_monitor.py`：官方名单 ∪ 自算（双向），报告两侧并列 | 官方 4 只（卡莱特/华东重机/北纬科技/奥精医疗）；自算：卡莱特 涨·越线 105.8%、奥精医疗 **跌·贴线 94.5%**（旧实现漏掉向下异动） |
 | **最新 K 校正** | `run_hithink_sync.py`：dump 找不一致 → 官方前复权序列替换最近 10 日（改写前备份） | 5,223 只全检：一致 5,170、被标记 50（其中 **收盘真错 16 只**，其余为除权日口径差） |
 
-## 十、后续（仅剩 B2-full）
+## 十、B2-full：十年全量 dump（已完成，v7.09）
+
+```powershell
+py run_hithink_dump.py --kind daily-k --check              # 首次：下载 + 体检
+py run_hithink_dump.py --kind daily-k --check --no-download # 之后：复用本地文件（别重复下 174MB）
+```
+
+| 项 | 实测 |
+|---|---|
+| 文件 | `data/cache/hithink_dumps/daily-k.parquet`（**174.52 MB**，gitignore） |
+| 规模 | **10,423,457 行 ｜ 5,581 只 ｜ 2,428 个交易日（2016-11-29 ~ 2026-11-27）** |
+| 每日行数 | 中位 4,434（早期上市少）｜最少 2,555 ｜最多 5,578 |
+| 列 | `thscode, currency, interval, adjusted(=none), date_ms, open/high/low/close_price, volume, turnover` |
+| 对账 | 抽样 40 只、按「相邻日收盘价比」比本地 pkl：**最差差 0.000000**（阈值 0.01）✅ |
+| 耗时 | 下载约 13 分钟（~183MB，≈0.23MB/s）；`--no-download` 复用后体检 **< 2 分钟** |
+
+**性能修正**：十年全量有 1000 万行，原来 `compare_with_local` 直接对**全表**做 `pivot_table`
+（吃内存、跑几分钟）。现改为**先按 `date_ms` 过滤最近 12 个交易日再透视**，全量也能快速完成。
+
+**这套 dump 能做什么**：
+- 替代 `data/cache/bulk_hist/*.pkl` 的自建缓存（含 2016 年以来完整历史，天然带 `turnover` 成交额）；
+- 配合 `adjustment-factors.parquet`（57,903 条）自行计算前/后复权；
+- 需要 SQL 时 `pip install duckdb` 后直接把 parquet 当表查（本机暂未安装，非必需）。
+
+> 注：dump 是**未复权**价；前复权请叠加 `adjustment-factors` 事件流，不要与 pkl 混用口径。
+
 
 B1/B2-lite/B3 已完成，剩余：
 
