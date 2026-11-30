@@ -744,6 +744,22 @@ log("  I5 概念集中度（THS 全量成分）：")
 for n, hit, tot in ch:
     log("     %s: 涨停 %d／成分 %d = %.1f%%" % (n, hit, tot, 100 * hit / tot if tot else 0))
 log("  I3/I6：N/A（估值分位、北向·ETF 未取）")
+# I7 组合体检：纸面账户的事后归因（`risk/post_attribution.py`）
+try:
+    from src.paper import store as _PS1
+    from src.risk.post_attribution import format_report as _fmt1
+
+    _closed1 = _PS1.load_closed()
+    _eqc1 = _PS1.load_equity()
+    if _closed1 or (not _eqc1.empty):
+        _lines1 = [x for x in _fmt1(closed=_closed1,
+                                    equity_curve=(_eqc1 if not _eqc1.empty else None),
+                                    ).split("\n") if x.strip()]
+        log("  I7 组合体检（纸面账户事后归因）：" + " ｜ ".join(_lines1))
+    else:
+        log("  I7 组合体检：N/A（未建立纸面账户 → 先跑 py run_paper_step.py <T> [--enter]）")
+except Exception as _e1:  # noqa: BLE001
+    log("  I7 组合体检：N/A（%s）" % type(_e1).__name__)
 log()
 
 # ---------- C 层 ----------
@@ -820,6 +836,32 @@ if NEWS_BY_CODE:
     log("     📰 = 官方快讯命中该票涨停原因（%d/%d 只有命中；来源：news_flash_%s.jsonl）"
         % (len(NEWS_BY_CODE), len(rows), D))
 log("  C1~C4（同花顺 F10 财务/大事 + 腾讯估值）：见下方「C1~C4 基本面」段")
+# C7 联合排序：13.2 反向强势分 × G4 缩量回踩（`signal/joint_rank.py`）
+try:
+    from src.config import CONFIG as _CFG7
+    from src.data.review_bars import load_bars as _lb7
+    from src.signal.joint_rank import format_joint_line as _fjl7
+    from src.signal.joint_rank import joint_rank as _jr7
+
+    _bars7 = {}
+    for _r in rows:
+        _d = _lb7(_r["code"])
+        if _d is not None and not _d.empty:
+            _bars7[_r["code"]] = _d
+    _extra7 = {r["code"]: {"name": r["name"], "h3": r["h3"], "hd": r["hd"],
+                           "dev10": r.get("dev10")} for r in rows}
+    _rank7 = _jr7(_bars7, config=_CFG7, top_n=15, extra=_extra7)
+    _w7 = ((_CFG7.get("signal") or {}).get("joint_rank") or {}).get("weights") or {}
+    log("  C7 联合排序（13.2 反向分 × G4 缩量回踩；权重 反向%.1f/回踩%.1f；候选 %d 只）：%s"
+        % (float(_w7.get("strong", 0.7)), float(_w7.get("pullback", 0.3)),
+           len(_rank7), _fjl7(_rank7, 6)))
+    _pb7 = [r for r in _rank7 if r.get("pullback")]
+    if _pb7:
+        log("     今日构成回踩的：%s" % "、".join(
+            "%s(反向%.0f)" % (r["code"], r["strong_used"]) for r in _pb7[:5]))
+    log("     口径：反向分给「选谁」、回踩给「什么时候」；两者单独都不构成买点（见 13.2.2 / 9.3 G4）")
+except Exception as _e7:  # noqa: BLE001
+    log("  C7 联合排序：N/A（%s）" % type(_e7).__name__)
 log()
 
 # ---------- X 层 ----------
@@ -857,6 +899,44 @@ else:
 log("  X5 数据质量：涨停=%s(%d)｜炸板/跌停=%s(%d/%d)｜行业/概念/地域=THS 缓存(5657 只)"
     % ((_SRC_POOL[-1] if _SRC_POOL else "?"), zt_n,
        ("hithink" if _SRC_POOL and _SRC_POOL[-1] == "hithink" else "em"), zb_n, dt_n))
+# X4' 盘中风控：纸面账户的实际状态（`risk/in_trade.evaluate`）
+try:
+    from src.config import CONFIG as _CFG4
+    from src.data.review_bars import load_bars as _lb4
+    from src.paper import store as _PS4
+    from src.risk import in_trade as _IT4
+
+    _book4, _new4 = _PS4.load_book()
+    if _new4:
+        log("  X4' 盘中风控：N/A（未建立纸面账户 → 先跑 py run_paper_step.py <T>）")
+    else:
+        _px4 = {}
+        for _c4 in list(_book4.lots):
+            try:
+                _d4 = _lb4(_c4)
+                if _d4 is not None and not _d4.empty:
+                    _px4[_c4] = float(pd.to_numeric(_d4["close"], errors="coerce").dropna().iloc[-1])
+            except Exception:  # noqa: BLE001
+                continue
+        _eq4 = _book4.equity(_px4)
+        _h4 = _PS4.load_equity()
+        _peak4 = max([_eq4] + ([float(x) for x in _h4["equity"].tolist()] if not _h4.empty else []))
+        _prev4 = float(_h4.sort_values("date")["equity"].iloc[-1]) if not _h4.empty else None
+        _day4 = (_eq4 / _prev4 - 1.0) if (_prev4 and _prev4 > 0) else None
+        _pos4 = [{"code": _c, "cost": _book4.avg_cost(_c), "price": _px4.get(_c, 0.0)}
+                 for _c in _book4.lots]
+        _v4 = _IT4.evaluate(positions=_pos4, equity=_eq4, peak_equity=_peak4, day_return=_day4,
+                            closed_pnls=[float(x.get("pnl") or 0) for x in _book4.closed],
+                            config=_CFG4)
+        log("  X4' 盘中风控：开新仓闸门 %s｜减半 %s｜持仓 %d 只｜权益 %.2f｜日收益 %s%s"
+            % ("关" if _v4["block_open"] else "开", "是" if _v4["reduce"] else "否",
+               len(_pos4), _eq4, "N/A" if _day4 is None else "%+.2f%%" % (100 * _day4),
+               ("｜" + "；".join(_v4["notes"])) if _v4["notes"] else ""))
+        if _v4["exits"]:
+            log("     立即离场：%s" % "、".join("%s(%s)" % (e["code"], e["rule"])
+                                          for e in _v4["exits"]))
+except Exception as _e4:  # noqa: BLE001
+    log("  X4' 盘中风控：N/A（%s）" % type(_e4).__name__)
 # X7 红线接近度：强势股「秀肌肉」会贴线试探，这里按 max(dev10/100%, dev30/200%) 排序
 _rl = []
 for r in rows:

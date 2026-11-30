@@ -16,6 +16,21 @@ def _as_ts(x: Any) -> pd.Timestamp:
     return pd.to_datetime(x)
 
 
+def _parse_dates(values: Any) -> pd.Series:
+    """稳健日期解析：先按 `%Y%m%d`（20261127），失败再走通用解析。
+
+    原因：`pd.to_datetime("20261127")` 会被当成**纳秒时间戳**（→ 1970-01-01），
+    这正是复盘里「最大回撤 1970-01-01」的来源。
+    """
+    s = pd.Series(values).astype(str)
+    d = pd.to_datetime(s, format="%Y%m%d", errors="coerce")
+    miss = d.isna()
+    if bool(miss.any()):
+        d = d.copy()
+        d[miss] = pd.to_datetime(s[miss], errors="coerce")
+    return d
+
+
 def _closed_df(closed: Optional[Any]) -> pd.DataFrame:
     if closed is None:
         return pd.DataFrame()
@@ -23,7 +38,7 @@ def _closed_df(closed: Optional[Any]) -> pd.DataFrame:
     if df.empty:
         return df
     if "date" in df.columns:
-        df["date"] = pd.to_datetime(df["date"], errors="coerce")
+        df["date"] = _parse_dates(df["date"])
     for c in ("pnl", "shares", "price", "cost", "fee"):
         if c in df.columns:
             df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -67,7 +82,7 @@ def drawdown_window(equity_curve: pd.DataFrame) -> Dict[str, Any]:
     if equity_curve is None or equity_curve.empty or "equity" not in equity_curve.columns:
         return out
     eq = equity_curve.copy()
-    eq["date"] = pd.to_datetime(eq["date"])
+    eq["date"] = _parse_dates(eq["date"])
     eq = eq.sort_values("date").reset_index(drop=True)
     eq["equity"] = pd.to_numeric(eq["equity"], errors="coerce")
     run_max = eq["equity"].cummax()
@@ -95,7 +110,7 @@ def drawdown_attribution(equity_curve: pd.DataFrame, trades: pd.DataFrame,
     if trades is None or trades.empty or "pnl" not in trades.columns:
         return out
     tr = trades.copy()
-    tr["date"] = pd.to_datetime(tr["date"])
+    tr["date"] = _parse_dates(tr["date"])
     if win["peak_date"] and win["trough_date"]:
         tr = tr[(tr["date"] > _as_ts(win["peak_date"]))
                 & (tr["date"] <= _as_ts(win["trough_date"]))]
@@ -139,7 +154,7 @@ def signal_fill_rate(signals: pd.DataFrame, trades: pd.DataFrame,
     if signals is None or signals.empty:
         return out
     sg = signals.copy()
-    sg["date"] = pd.to_datetime(sg["date"])
+    sg["date"] = _parse_dates(sg["date"])
     sg["code"] = sg["code"].astype(str).str.zfill(6)
     has_act = "action" in sg.columns
     act = sg["action"].astype(str).str.lower() if has_act else pd.Series(["buy"] * len(sg))
@@ -149,7 +164,7 @@ def signal_fill_rate(signals: pd.DataFrame, trades: pd.DataFrame,
     if trades is None or trades.empty or "action" not in trades.columns:
         return out
     tr = trades.copy()
-    tr["date"] = pd.to_datetime(tr["date"])
+    tr["date"] = _parse_dates(tr["date"])
     tr["code"] = tr["code"].astype(str).str.zfill(6)
     tr = tr[tr["action"].astype(str).str.lower() == "buy"]
     filled = 0

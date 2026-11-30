@@ -307,6 +307,8 @@ py tests/test_in_trade.py                # 盘中风控（浮亏 -10% / 单日 -
 py tests/test_post_attribution.py        # 事后归因（止损统计 / 回撤归因 / 集中度 / 信号-成交 / IC）
 py tests/test_signal_combiner.py         # 信号合成（z-score / IC 加权 / 样本不足退等权 / 取前 N）
 py tests/test_metrics_extra.py           # 绩效扩展（Sortino/Calmar/最大连亏/换手）+ 前视自检 + 开板回封
+py tests/test_paper_store.py             # 纸面账户持久化（state 往返 / 权益同日覆盖 / 成交追加）
+py tests/test_joint_rank.py               # 联合排序（13.2 反向分 × G4 回踩 / 权重 / 回踩过滤 / 缺数据）
 ```
 
 ## 风险提示

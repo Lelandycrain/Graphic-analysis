@@ -119,6 +119,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     },
     # 纸面交易（阶段 7；src/paper/paper_broker.py）
     "paper": {"min_fee": 5.0},
+    # 信号合成（阶段 4；src/signal/combiner.py / joint_rank.py）
+    "signal": {
+        "joint_rank": {
+            "weights": {"strong": 0.7, "pullback": 0.3},
+            "direction": "reverse",
+            "min_strong_used": 0.0,
+        },
+    },
     "pattern": {
         "volume_window": 5,
         "pos_short": 20,

@@ -98,6 +98,15 @@ def test_format_report_lines():
     assert "止损统计" in txt and "最大回撤" in txt and "集中度" in txt
 
 
+def test_date_parsing_yyyymmdd():
+    """`20261127` 不能被当成纳秒时间戳（否则回撤窗口显示 1970-01-01）。"""
+    eq = pd.DataFrame({"date": ["20261125", "20261126", "20261127"],
+                       "equity": [1_000_000, 990_000, 1_010_000]})
+    w = A.drawdown_window(eq)
+    assert w["peak_date"] == "2026-11-25" and w["trough_date"] == "2026-11-26"
+    assert w["recovered"] is True
+
+
 def _run_all():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     ok = 0

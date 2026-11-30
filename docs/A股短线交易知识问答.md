@@ -1362,6 +1362,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | v6.99 | 安卓桌面名改为 Graphic analysis：AndroidManifest.xml 的 android:label 由「复盘」→ Graphic analysis（str… |
 | v7.00 | 接入同花顺官方金融数据 API（fuyao.aicubes.cn）：① 新增 src/data/hithink.py（Header X-api-key + code==0 校验… |
 | v7.01 | **开发计划阶段 4~7 落地（6 项新建 + 3 处小改）**：① `src/paper/position_book.py`（T+1 可用量/FIFO/库存股/持仓上限含库存/ST 单日额度）；② `src/paper/paper_broker.py`（一字板买不进、**开板回封按涨停价可成交**、一字跌停卖不出、最低佣金 5 元）；③ `src/risk/in_trade.py`（浮亏 -10%、**单日 -20% 停机**、净值 15%/25%、**连亏 3 笔暂停 1 日**、参与率 1%、负面消息、`evaluate` 汇总）；④ `src/risk/post_attribution.py`（止损统计/回撤归因/集中度/信号-成交/IC）；⑤ `metrics.py` 扩 Sortino·Calmar·最大连亏·payoff·换手·仓位；⑥ `src/signal/combiner.py`（z-score + IC 加权 + 统一 `Signal`）；⑦ `engine.check_lookahead()` 前视偏差告警；⑧ `engine.run(allow_open_board_rebuy=True)`；⑨ `run_review_auto.py --weekly`（⑤周涨幅榜 + ⑥本周复盘）。口径按确认：**单日与净值回撤并存取更严、连亏纳入、持仓上限含库存**。新增 44 项单测，合跑 **97 passed / 0 failed**；配置新增 `risk.in_trade` 与 `paper.min_fee` |
+| v7.02 | **复盘接入风控/归因/联合排序**：① `src/signal/joint_rank.py`（13.2 反向分 × G4 回踩加权排序，权重 `signal.joint_rank.weights`＝0.7/0.3，`direction` 默认 reverse）；② `src/paper/store.py`（纸面账户持久化：state.json / equity.csv / trades.csv，原子写）；③ `run_paper_step.py`（盯市→`in_trade.evaluate` 离场→`--enter` 按联合排序建仓→落盘，`--reset` 清账）；④ 复盘新增三行：**I7 组合体检**（`post_attribution.format_report`）、**X4' 盘中风控**（`in_trade.evaluate`）、**C7 联合排序**（`joint_rank`）；⑤ 修复 `post_attribution` 把 `20261127` 当纳秒时间戳（回撤窗口显示 1970-01-01）。实测（2026-11-27）：C7 候选 412 只，Top4 均为"反向 76~93 + 回踩"；X4' 持仓 4 只、权益 999,750.80、日收益 −0.02%；I7 回撤窗口显示正确日期。新增 10 项单测（joint_rank 6 / store 4）+ 日期解析 1 项 |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1461,6 +1462,10 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **纸面持仓账本（新增）** | **`src/paper/position_book.py`** | `Lot` 批次 + `PositionBook`：`sellable`（T+1）/ `inventory_shares`（库存股）/ FIFO 成本 / 持仓上限**含库存** / ST 单日额度 / `snapshot` |
 | **纸面撮合（新增）** | **`src/paper/paper_broker.py`** | `PaperBroker`：一字板买不进 / **开板回封可成交（按涨停价）** / 一字跌停卖不出 / 最低佣金 5 元（`paper.min_fee`）/ `mark` 权益快照 |
 | **信号合成（新增）** | **`src/signal/combiner.py`** | `zscore` / `ic_weights`（`auto` 带符号、`positive` 取绝对值；样本不足退等权）/ `combine`（缺值不计分母）/ `to_signals` / `rank_rows` / `Signal` |
+| **联合排序（新增）** | **`src/signal/joint_rank.py`** | `joint_rank(bars, ...)`：13.2 **反向**强势分 × G4 缩量回踩 → z-score 加权（`signal.joint_rank.weights`，默认 0.7/0.3）→ 排名；`format_joint_line` 出日报一行。**两者单独都不构成买点**（13.2.2 / 9.3 G4 实测） |
+| **纸面账户持久化（新增）** | **`src/paper/store.py`** | `save_book` / `load_book` / `append_equity`（同日覆盖）/ `append_trades` / `load_closed`；落盘 `data/cache/paper/{state.json,equity.csv,trades.csv}`，原子写（临时文件 + `os.replace`） |
+| **纸面每日一步（新增）** | **`run_paper_step.py`** | 盯市 → `in_trade.evaluate` 离场 →（`--enter`）按联合排序建仓 → 落盘；`--reset` 清账本；产物 `output/paper_step_<T>.txt` |
+| **复盘 I7 / X4' / C7（新增）** | `run_review_ths.py` | I7 = `post_attribution.format_report`（止损统计/最大回撤/归因/集中度/信号成交）；X4' = `in_trade.evaluate`（开仓闸门/减半/持仓/日收益/离场）；C7 = `joint_rank` 联合排序（含"今日构成回踩的"） |
 | **前视偏差自检（新增）** | **`src/backtest/engine.py`** | `check_lookahead(price_data, signals)`（无行情 / 晚于最后一根 K / 早于第一根 K）；`run(warn_lookahead=True)` 默认打印告警 |
 | **开板回封可成交（新增）** | **`src/backtest/engine.py`** | `run(allow_open_board_rebuy=True)`：收盘封涨停但 `low < 涨停价` → 按涨停价成交；默认 False 保持旧口径 |
 | **绩效扩展（新增）** | **`src/backtest/metrics.py`** | `sortino` / `calmar` / `max_consec_loss` / `avg_win` / `avg_loss` / `payoff` / `turnover` / `exposure` |
