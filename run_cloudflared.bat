@@ -16,14 +16,28 @@ where cloudflared >nul 2>nul
 if errorlevel 1 (
   if not exist "cloudflared.exe" (
     echo [x] 没找到 cloudflared.exe
-    echo     安装：winget install Cloudflare.cloudflared
-    echo     或从 https://github.com/cloudflare/cloudflared/releases 下载后放到本目录
+    echo.
+    echo     方式一（推荐，本仓库已自带请跳过）：
+    echo       仓库根目录应有 cloudflared.exe；若没有，用下面命令下载：
+    echo       curl.exe -L -o cloudflared.exe https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe
+    echo     方式二：winget install Cloudflare.cloudflared
+    echo     方式三：手动从 https://github.com/cloudflare/cloudflared/releases 下载 windows-amd64.exe
+    echo           重命名为 cloudflared.exe 放到本目录（注意：必须下载完整，约 50MB）
     pause
     exit /b 1
   )
   set "CF=cloudflared.exe"
 ) else (
   set "CF=cloudflared"
+)
+
+REM 完整性自检：下载不完整/被杀软拦截时，这里会给出明确提示（而不是隧道一闪而过）
+"%CF%" --version >nul 2>nul
+if errorlevel 1 (
+  echo [x] cloudflared 无法运行（文件可能下载不完整或被拦截）
+  echo     请重新下载 windows-amd64 版本（约 50MB）到本目录，或改用 winget 安装。
+  pause
+  exit /b 1
 )
 
 if "%APP_TOKEN%"=="" (

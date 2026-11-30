@@ -44,3 +44,6 @@ android/local.properties
 # 同花顺官方 API Key（绝不入库）
 .hithink_key
 .hithink_finance_key
+
+# 公网隧道二进制（约 50MB，不入库；用 run_cloudflared.bat 下载）
+cloudflared.exe
