@@ -55,6 +55,45 @@ def _limit_price(prev_close: float, pct: float, up: bool = True) -> float:
     return round_price(prev_close * factor)
 
 
+def check_lookahead(price_data: Dict[str, pd.DataFrame], signals: pd.DataFrame) -> List[str]:
+    """前视偏差自检（开发计划「阶段 5」）。
+
+    只报**能确定**的问题，不做价格层面的推断：
+      1. 信号引用了行情里不存在的股票（无法成交 → 多数是数据没对齐）；
+      2. 信号日**晚于**该股最后一根 K 线（用了未来数据）；
+      3. 信号日**早于**该股第一根 K 线（窗口不足，因子多半是 NaN）。
+    返回人类可读的问题列表（空列表 = 通过）。
+    """
+    issues: List[str] = []
+    if signals is None or signals.empty:
+        return issues
+    sig = signals.copy()
+    sig["date"] = pd.to_datetime(sig["date"], errors="coerce")
+    sig = sig.dropna(subset=["date"])
+    sig["code"] = sig["code"].astype(str).str.zfill(6)
+    missing = {c for c in sig["code"].unique() if c not in price_data}
+    if missing:
+        issues.append("信号含 %d 只无行情股票（示例：%s）"
+                      % (len(missing), ", ".join(sorted(missing)[:3])))
+    late = early = 0
+    for code, g in sig.groupby("code"):
+        df = price_data.get(code)
+        if df is None or df.empty:
+            continue
+        d = df.copy()
+        d["date"] = pd.to_datetime(d["date"])
+        first, last = d["date"].min(), d["date"].max()
+        if (g["date"] > last).any():
+            late += 1
+        if (g["date"] < first).any():
+            early += 1
+    if late:
+        issues.append("%d 只股票存在**晚于最后一根 K 线**的信号日（前视偏差）" % late)
+    if early:
+        issues.append("%d 只股票存在**早于第一根 K 线**的信号日（窗口不足）" % early)
+    return issues
+
+
 class BacktestEngine:
     def __init__(self, config: Optional[Dict] = None, names: Optional[Dict[str, str]] = None):
         self.config = config or CONFIG
@@ -133,6 +172,8 @@ class BacktestEngine:
         sector_map: Optional[Dict[str, str]] = None,
         max_per_sector: Optional[int] = None,
         entry_price_mode: str = "close",
+        allow_open_board_rebuy: bool = False,
+        warn_lookahead: bool = True,
     ) -> BacktestResult:
         """回测主循环。
 
@@ -152,7 +193,15 @@ class BacktestEngine:
         entry_price_mode:
             "close" 按信号日收盘价成交（乐观，封板时买不进）
             "open"  按当日开盘价成交（配合把信号移到次日，模拟 T+1 竞价/开盘执行，F8）
+        allow_open_board_rebuy:
+            True 时"收盘封涨停但盘中开过板"的票**允许成交**（开板回封可成交）——
+            按涨停价买入；默认 False 保持旧口径（封板即买不进）。
+        warn_lookahead:
+            True 时在回测开始前跑 `check_lookahead`，有问题只 warning 不中断。
         """
+        if warn_lookahead:
+            for _issue in check_lookahead(price_data, signals):
+                logger.warning("[前视偏差] %s", _issue)
         initial = float(initial_capital or self.config["position"]["total_capital"])
         cash = initial
         positions: Dict[str, Position] = {}
@@ -305,11 +354,20 @@ class BacktestEngine:
                     lim = get_limit_pct(code, name=self.names.get(code, ""))
                     if self._is_yizi_limit_up(row, prev, lim):
                         continue  # 一字板买不进
+                    buy_px_override = None
                     if block_limit_up_buy and self._is_limit_up_close(row, prev, lim):
-                        continue  # 收盘封涨停，按收盘价买不进（默认开启，贴近实盘 F8）
+                        # 收盘封涨停。若盘中开过板（low < 涨停价）→ 开板回封可成交（按涨停价）
+                        up_px = _limit_price(prev, lim, True) if prev else float("nan")
+                        opened = (prev is not None and row["low"] < up_px - 1e-6)
+                        if allow_open_board_rebuy and opened:
+                            buy_px_override = float(up_px)
+                        else:
+                            continue  # 收盘封涨停，按收盘价买不进（F8）
                     px = float(row["close"]) * (1 + slip)
                     if str(entry_price_mode).lower() == "open":
                         px = float(row["open"]) * (1 + slip)
+                    if buy_px_override is not None:
+                        px = buy_px_override
                     if px <= 0:
                         continue
 

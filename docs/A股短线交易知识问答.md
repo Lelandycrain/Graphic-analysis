@@ -1361,6 +1361,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | v6.98 | APK 产物改名：scripts/build_apk.py 输出由 ReviewApp-debug.apk 改为 Graphic analysis.apk（包名 com.lel… |
 | v6.99 | 安卓桌面名改为 Graphic analysis：AndroidManifest.xml 的 android:label 由「复盘」→ Graphic analysis（str… |
 | v7.00 | 接入同花顺官方金融数据 API（fuyao.aicubes.cn）：① 新增 src/data/hithink.py（Header X-api-key + code==0 校验… |
+| v7.01 | **开发计划阶段 4~7 落地（6 项新建 + 3 处小改）**：① `src/paper/position_book.py`（T+1 可用量/FIFO/库存股/持仓上限含库存/ST 单日额度）；② `src/paper/paper_broker.py`（一字板买不进、**开板回封按涨停价可成交**、一字跌停卖不出、最低佣金 5 元）；③ `src/risk/in_trade.py`（浮亏 -10%、**单日 -20% 停机**、净值 15%/25%、**连亏 3 笔暂停 1 日**、参与率 1%、负面消息、`evaluate` 汇总）；④ `src/risk/post_attribution.py`（止损统计/回撤归因/集中度/信号-成交/IC）；⑤ `metrics.py` 扩 Sortino·Calmar·最大连亏·payoff·换手·仓位；⑥ `src/signal/combiner.py`（z-score + IC 加权 + 统一 `Signal`）；⑦ `engine.check_lookahead()` 前视偏差告警；⑧ `engine.run(allow_open_board_rebuy=True)`；⑨ `run_review_auto.py --weekly`（⑤周涨幅榜 + ⑥本周复盘）。口径按确认：**单日与净值回撤并存取更严、连亏纳入、持仓上限含库存**。新增 44 项单测，合跑 **97 passed / 0 failed**；配置新增 `risk.in_trade` 与 `paper.min_fee` |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1449,11 +1450,20 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | 第 14 章（仓位） | `src/strategy/portfolio.py`、`position.py` | |
 | 1.6.4 账户隔离 | **`src/strategy/accounts.py`** | `AccountBook`（底仓/波段/情绪三账户，`transfer` 默认拒绝，`snapshot` 出报表） |
 | 1.6.4-4 参数锁定 | **（未实现）** | 止损/止盈/持有期选定后不得中途更改：`exit_plan` 只给参数、不记录"锁定"状态，属下单前人工登记 |
-| 14.4-4 连续亏损暂停 | **（未实现）** | 无 `consecutive_loss` 变量；需在交易日志里人工统计连续亏损笔数后手动停手 |
+| 14.4-4 连续亏损暂停 | **`src/risk/in_trade.py`** | `consecutive_loss`（尾部连续亏损 ≥3 → 暂停 1 个交易日），`evaluate()` 汇总为 `block_open` |
 | 14.4-8 不补仓亏损股 | **（未实现）** | 无代码检查；`engine.py` 只做仓位/止损，"不摊平"需下单前人工核对浮亏 |
 | 13.1 / G4 缩量回踩 | `src/strategy/entry_signals.py` | `vol_pullback_flags` / `is_vol_pullback`（量比<0.8 + 触及 MA5 + 收盘不破） |
 | 7.7 情绪拐点 | `src/factors/sentiment.py` | `turn_signals`（逐日列）/ `turn_signal`（单日）/ `format_turn_line` |
 | 12.1 四事件排雷 | `src/factors/risk_events.py` | `unlock_ratio_30d` / `reduce_plan_ratio` / `pledge_ratio` / `goodwill_ratio` / `risk_event_gate` |
+| **14.4-4 连亏暂停（已实现）** | **`src/risk/in_trade.py`** | `consecutive_loss(closed_pnls, n=3, pause_days=1)`；`evaluate()` 命中即 `block_open=True`（口径经确认：纳入） |
+| **6.x 盘中风控（新增）** | **`src/risk/in_trade.py`** | `float_loss_exit`（浮亏 -10%）/ `daily_halt`（单日 -20%）/ `drawdown_state`（净值 15%·25%，与 `portfolio.drawdown_scale` 并存取更严）/ `liquidity_check`（参与率 1%）/ `negative_news` / `evaluate`；配置 `risk.in_trade` |
+| **事后归因（新增）** | **`src/risk/post_attribution.py`** | `stop_loss_stats` / `drawdown_window` / `drawdown_attribution` / `concentration` / `signal_fill_rate` / `ic_series` / `format_report` |
+| **纸面持仓账本（新增）** | **`src/paper/position_book.py`** | `Lot` 批次 + `PositionBook`：`sellable`（T+1）/ `inventory_shares`（库存股）/ FIFO 成本 / 持仓上限**含库存** / ST 单日额度 / `snapshot` |
+| **纸面撮合（新增）** | **`src/paper/paper_broker.py`** | `PaperBroker`：一字板买不进 / **开板回封可成交（按涨停价）** / 一字跌停卖不出 / 最低佣金 5 元（`paper.min_fee`）/ `mark` 权益快照 |
+| **信号合成（新增）** | **`src/signal/combiner.py`** | `zscore` / `ic_weights`（`auto` 带符号、`positive` 取绝对值；样本不足退等权）/ `combine`（缺值不计分母）/ `to_signals` / `rank_rows` / `Signal` |
+| **前视偏差自检（新增）** | **`src/backtest/engine.py`** | `check_lookahead(price_data, signals)`（无行情 / 晚于最后一根 K / 早于第一根 K）；`run(warn_lookahead=True)` 默认打印告警 |
+| **开板回封可成交（新增）** | **`src/backtest/engine.py`** | `run(allow_open_board_rebuy=True)`：收盘封涨停但 `low < 涨停价` → 按涨停价成交；默认 False 保持旧口径 |
+| **绩效扩展（新增）** | **`src/backtest/metrics.py`** | `sortino` / `calmar` / `max_consec_loss` / `avg_win` / `avg_loss` / `payoff` / `turnover` / `exposure` |
 | 附录C（回测） | `src/backtest/engine.py`、`metrics.py`、`walkforward.py` | |
 | 附录C（成本/成交） | `src/research/cost_model.py`、`liquidity.py` | |
 | 附录C（研究过程） | `src/research/factor_ic.py`、`data_audit.py` |；验证：`run_meta_study.py`（**数据审计（区间/缺列/除权跳变）** + **walk-forward 样本内外** + **Bonferroni / BH-FDR 多重检验**）；验证：`run_walkforward.py`（只用 2024-2026 缓存、内部切分 IS/OOS，重测 4 项核心结论（打板/龙头/位置/排雷）） |

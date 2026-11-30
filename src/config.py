@@ -105,7 +105,20 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "limit_down_score": {"warn_10d": 0.85, "warn_30d": 0.85, "block": 0.60, "reduce": 0.40},
         # 四事件排雷（doc 12.1；减持/质押沿用 governance.*，此处只定义解禁与商誉）
         "events": {"unlock_30d": 0.10, "goodwill": 0.30},
+        # 盘中/持仓风控（阶段 6；src/risk/in_trade.py）——口径经用户确认：
+        #   单日 -20% 停机（计划书）与净值 15%/25%（portfolio.drawdown_scale）并存，取更严；
+        #   连亏 3 笔暂停 1 个交易日（doc 14.4-4）；持仓上限含库存股。
+        "in_trade": {
+            "float_loss_stop": 0.10,
+            "daily_halt": -0.20,
+            "consecutive_loss": {"n": 3, "pause_days": 1},
+            "participation_cap": 0.01,
+            "negative_keywords": ["立案", "问询", "关注函", "减持", "违规", "处罚",
+                                  "退市", "冻结", "质押爆仓", "业绩预亏", "商誉减值"],
+        },
     },
+    # 纸面交易（阶段 7；src/paper/paper_broker.py）
+    "paper": {"min_fee": 5.0},
     "pattern": {
         "volume_window": 5,
         "pos_short": 20,

@@ -6,6 +6,7 @@
     py run_review_auto.py 20261125         # 指定日期
     py run_review_auto.py --dry-run        # 只打印计划，不执行
     py run_review_auto.py --skip-fin       # 跳过 C1~C4 抓取（用缓存）
+    py run_review_auto.py --weekly         # 复盘后追加「周涨幅榜 + 本周复盘」
 
 交易日判定（**不硬编码节假日**，用真实数据验证）：
     1) 读 data/cache/pool_history_ths.json 里已有日期；
@@ -145,6 +146,12 @@ def main() -> None:
         steps.append((["py", "run_fin_metrics.py", "--date", date], "③ C1~C4 + PE 快照"))
     _rv = ["py", "run_review_ths.py", date, "--no-fetch"] + (["--fast"] if fast else [])
     steps.append((_rv, "④ 主复盘（数据已备好）"))
+    # v7.2x（开发计划「阶段 9」）：--weekly 追加周复盘（周涨幅榜 + 本周复盘）
+    if "--weekly" in args:
+        steps.append((["py", "run_weekly_rank.py", date],
+                      "⑤ 周涨幅榜（区间口径 + dev 红线）"))
+        steps.append((["py", "run_weekly_review.py", date],
+                      "⑥ 本周复盘（情绪/概念/涨幅榜汇总）"))
 
     print("复盘日：%s（%s）" % (date, why))
     for cmd, name in steps:

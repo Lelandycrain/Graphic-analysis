@@ -16,7 +16,21 @@ import re
 from collections import Counter, defaultdict
 
 END, BASE = "20261127", "20261120"
-WEEK = ["20261123", "20261124", "20261125", "20261126", "20261127"]
+# v7.2x：支持命令行指定「期末日 / 基准日」，便于 run_review_auto --weekly 复用：
+#   py run_weekly_review.py 20261127           # 期末日，基准日自动取前一交易日
+#   py run_weekly_review.py 20261127 20261120  # 两者都指定
+_args = [a for a in __import__("sys").argv[1:] if a.isdigit() and len(a) == 8]
+if _args:
+    END = _args[0]
+if len(_args) > 1:
+    BASE = _args[1]
+else:
+    import pandas as _pd
+
+    _prev = _pd.bdate_range(end=_pd.Timestamp(END) - _pd.Timedelta(days=1), periods=1)
+    BASE = _prev[0].strftime("%Y%m%d") if len(_prev) else BASE
+WEEK = [d.strftime("%Y%m%d") for d in
+        __import__("pandas").bdate_range(start=BASE, end=END)][1:] or [END]
 OUT = "output/weekly_review_%s.txt" % END
 o = io.open(OUT, "w", encoding="utf-8")
 

@@ -1,4 +1,13 @@
-"""绩效指标：年化、最大回撤、夏普、胜率、盈亏比、平均持有天数。"""
+"""绩效指标：年化、最大回撤、夏普、胜率、盈亏比、平均持有天数 + 扩展项。
+
+扩展项（开发计划「阶段 5」，全部由现有入参算出，不新增必需输入）：
+    sortino          下行波动调整收益（只惩罚亏损波动）
+    calmar           年化收益 / 最大回撤
+    max_consec_loss  最大连续亏损笔数
+    avg_loss / payoff 平均亏损额、盈亏比（avg_win / |avg_loss|）
+    turnover         换手倍数 = 累计成交额 / 平均权益（评估成本敏感度）
+    exposure         平均仓位占比（持仓市值 / 权益）
+"""
 from __future__ import annotations
 
 import logging
@@ -39,6 +48,14 @@ def compute_metrics(
         "profit_factor": 0.0,
         "n_trades": 0,
         "avg_hold_days": 0.0,
+        "sortino": 0.0,
+        "calmar": 0.0,
+        "max_consec_loss": 0,
+        "avg_win": 0.0,
+        "avg_loss": 0.0,
+        "payoff": 0.0,
+        "turnover": 0.0,
+        "exposure": 0.0,
     }
     if equity_curve is None or equity_curve.empty:
         return metrics
@@ -65,6 +82,24 @@ def compute_metrics(
     if len(daily_ret) > 1 and daily_ret.std() > 0:
         metrics["sharpe"] = float(daily_ret.mean() / daily_ret.std() * np.sqrt(252))
 
+    # ---- 扩展：Sortino / Calmar ----
+    if len(daily_ret) > 1:
+        downside = daily_ret[daily_ret < 0]
+        dd_std = float(downside.std()) if len(downside) > 1 else 0.0
+        if dd_std > 0:
+            metrics["sortino"] = float(daily_ret.mean() / dd_std * np.sqrt(252))
+    mdd = abs(float(metrics["max_drawdown"]))
+    if mdd > 1e-9:
+        metrics["calmar"] = float(metrics["annual_return"] / mdd)
+
+    # ---- 扩展：平均仓位占比 ----
+    if "positions_value" in eq.columns:
+        pv = pd.to_numeric(eq["positions_value"], errors="coerce").fillna(0.0)
+        eqv = equity.replace(0, np.nan)
+        expo = (pv / eqv).replace([np.inf, -np.inf], np.nan).dropna()
+        if len(expo):
+            metrics["exposure"] = float(expo.mean())
+
     if trades is not None and not trades.empty:
         sells = trades[trades["action"] == "sell"].copy()
         metrics["n_trades"] = int(len(sells))
@@ -76,8 +111,27 @@ def compute_metrics(
             gp = float(wins.sum())
             gl = float(abs(losses.sum()))
             metrics["profit_factor"] = float(gp / gl) if gl > 0 else (float("inf") if gp > 0 else 0.0)
+            metrics["avg_win"] = float(wins.mean()) if len(wins) else 0.0
+            metrics["avg_loss"] = float(losses.mean()) if len(losses) else 0.0
+            if metrics["avg_loss"] < 0:
+                metrics["payoff"] = float(metrics["avg_win"] / abs(metrics["avg_loss"]))
+            # 最大连续亏损笔数（按平仓时间顺序）
+            streak = best = 0
+            for v in pnl.tolist():
+                if v < 0:
+                    streak += 1
+                    best = max(best, streak)
+                else:
+                    streak = 0
+            metrics["max_consec_loss"] = int(best)
         hold = _pair_hold_days(trades)
         if hold:
             metrics["avg_hold_days"] = float(np.mean(hold))
+        # 换手倍数 = 累计成交额 / 平均权益
+        if "amount" in trades.columns:
+            traded = float(pd.to_numeric(trades["amount"], errors="coerce").fillna(0).sum())
+            avg_eq = float(equity.mean()) if len(equity) else 0.0
+            if avg_eq > 0:
+                metrics["turnover"] = float(traded / avg_eq)
 
     return metrics

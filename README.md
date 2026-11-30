@@ -301,6 +301,12 @@ py tests/test_first_board_grade.py       # C6 首板分档（低位/中位/高�
 py tests/test_concept_heat.py            # I2/I5 概念集中度（命中家数 / 去重并集）
 py tests/test_chain_heat.py              # I5 产业链传导（涨停+炸板双口径 / 风口 / 行业兜底 / 缓存合并）
 py tests/test_hithink_contract.py        # 同花顺官方 API 契约（路径/参数名离线锁定，无需 Key）
+py tests/test_position_book.py           # 纸面持仓账本（T+1 可卖 / FIFO / 库存股 / 4 只上限 / ST 额度）
+py tests/test_paper_broker.py            # 纸面撮合（一字板买不进 / 开板回封可成交 / 跌停卖不出 / 最低佣金）
+py tests/test_in_trade.py                # 盘中风控（浮亏 -10% / 单日 -20% 停机 / 连亏暂停 / 流动性 / 负面消息）
+py tests/test_post_attribution.py        # 事后归因（止损统计 / 回撤归因 / 集中度 / 信号-成交 / IC）
+py tests/test_signal_combiner.py         # 信号合成（z-score / IC 加权 / 样本不足退等权 / 取前 N）
+py tests/test_metrics_extra.py           # 绩效扩展（Sortino/Calmar/最大连亏/换手）+ 前视自检 + 开板回封
 ```
 
 ## 风险提示
