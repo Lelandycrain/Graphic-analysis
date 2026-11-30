@@ -36,6 +36,22 @@ KINDS: Dict[str, Dict[str, Any]] = {
                  "out": "output/intraday_main.txt", "timeout": 600, "label": "盘中实时"},
     "dryrun": {"script": "run_review_auto.py", "args": ["--dry-run"], "out": "",
                "timeout": 120, "label": "计划（dry-run）"},
+    # ---- v7.22 扩展：把 A 层其余可一键项也挂上 ----
+    "weekly_rank": {"script": "run_weekly_rank.py", "args": ["{date}"],
+                    "out": "output/weekly_rank_{date}.txt", "timeout": 900,
+                    "label": "本周涨幅榜"},
+    "paper_step": {"script": "run_paper_step.py", "args": ["{date}"],
+                   "out": "output/paper_step_{date}.txt", "timeout": 600,
+                   "label": "纸面账户（盯市）"},
+    "news_red": {"script": "run_news_red.py", "args": ["24"], "out": "",
+                 "timeout": 300, "label": "红字 / 要闻（24h）"},
+    "name_meme": {"script": "run_name_meme_check.py", "args": ["{date}"],
+                  "out": "output/name_meme_check.txt", "timeout": 600,
+                  "label": "字辈检验"},
+    "pool_history": {"script": "run_pool_history.py", "args": ["--days", "75"], "out": "",
+                     "timeout": 1200, "label": "补池历史（温度）"},
+    "fin_metrics": {"script": "run_fin_metrics.py", "args": ["--date", "{date}"], "out": "",
+                    "timeout": 1200, "label": "财务 C1~C4"},
 }
 
 
@@ -67,12 +83,13 @@ class Task:
         return d
 
     def _read_output(self) -> str:
+        """优先读产物文件；无产物（如 pool_history / fin_metrics 只写 json）则回退 stdout。"""
         if not self.output or not os.path.exists(self.output):
-            return ""
+            return (self.stdout or "").strip()
         try:
             return io.open(self.output, encoding="utf-8", errors="replace").read()
         except Exception:  # noqa: BLE001
-            return ""
+            return (self.stdout or "").strip()
 
 
 class TaskManager:

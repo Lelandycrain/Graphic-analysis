@@ -99,6 +99,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "token 无效"}, 401)
         if path == "/api/kinds":
             return self._json({k: v["label"] for k, v in KINDS.items()})
+        if path == "/api/features":
+            # 全量功能清单（手机端「功能介绍」唯一来源；含最近交易日用于日期步进）
+            try:
+                from src.web.features import as_json as _features_json
+                return self._json(_features_json())
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": "features 失败：%s" % type(e).__name__}, 500)
         if path == "/api/running":
             return self._json({"running": MANAGER.list_running()})
         if path == "/api/latest":
@@ -166,13 +173,27 @@ def main() -> None:
     args = sys.argv[1:]
     if "--port" in args:
         port = int(args[args.index("--port") + 1])
+    public = "--public" in args
+    # 安全硬约束：公网模式（隧道/反代）必须设 APP_TOKEN，否则等于把「能执行命令」的接口裸奔
+    if public and not TOKEN:
+        print("=" * 60)
+        print("[拒绝启动] --public（公网模式）需要口令，但 APP_TOKEN 为空。")
+        print("  原因：/api/tasks 会执行 run_*.py，公网无鉴权等于开放远程命令执行。")
+        print("  正确做法（PowerShell）：")
+        print("    $env:APP_TOKEN=\"你的长随机串\"; py app_server.py --public")
+        print("  手机/网页端在「口令」处填同一个值。")
+        print("=" * 60)
+        sys.exit(2)
     srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     ip = lan_ip()
     print("=" * 56)
-    print("复盘 APP 后端已启动")
+    print("复盘 APP 后端已启动" + ("（公网模式）" if public else ""))
     print("  本机访问： http://127.0.0.1:%d/" % port)
     print("  手机访问： http://%s:%d/   （同一 Wi-Fi）" % (ip, port))
     print("  口令：%s" % ("已启用（APP_TOKEN）" if TOKEN else "未启用（APP_TOKEN 为空）"))
+    if public:
+        print("  公网：用 run_cloudflared.bat（或 cloudflared tunnel --url http://localhost:%d）" % port)
+        print("        把 https://xxx.trycloudflare.com 填到网页端「服务器地址」")
     print("=" * 56, flush=True)
     try:
         srv.serve_forever()

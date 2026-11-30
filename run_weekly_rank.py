@@ -31,7 +31,15 @@ from src.factors.dev_windows import dev_windows, red_line  # noqa: E402
 from src.utils import get_board, get_limit_pct             # noqa: E402
 
 END = sys.argv[1] if len(sys.argv) > 1 else "2026-11-27"
-BASE = sys.argv[2] if len(sys.argv) > 2 else "2026-11-20"
+# v7.22：基准日缺省时自动取「上一交易日」（此前写死 2026-11-20，换日期就会算错区间）
+if len(sys.argv) > 2:
+    BASE = sys.argv[2]
+else:
+    import pandas as _pd
+
+    _e = _pd.Timestamp(str(END).replace("-", ""))
+    _prev = _pd.bdate_range(end=_e - _pd.Timedelta(days=1), periods=1)
+    BASE = _prev[0].strftime("%Y%m%d") if len(_prev) else "2026-11-20"
 CACHE = "data/cache/bulk_hist"
 TX = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=%s,day,,,120,"
 IDX = {"000002": "sh000002", "399107": "sz399107", "399102": "sz399102",

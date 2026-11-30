@@ -1,0 +1,62 @@
+@echo off
+chcp 65001 >nul
+setlocal enabledelayedexpansion
+cd /d "%~dp0"
+
+REM ============================================================
+REM  公网模式：本机跑后端 + Cloudflare 隧道出 HTTPS
+REM  前置：
+REM    1) cloudflared.exe 放在本目录或 PATH（winget install Cloudflare.cloudflared）
+REM    2) 必须设置 APP_TOKEN（公网无鉴权 = 开放远程命令执行）
+REM  用法：双击本文件 → 记下隧道窗口里的 https://xxx.trycloudflare.com
+REM        → 填到网页/APP 的「服务器地址」
+REM ============================================================
+
+where cloudflared >nul 2>nul
+if errorlevel 1 (
+  if not exist "cloudflared.exe" (
+    echo [x] 没找到 cloudflared.exe
+    echo     安装：winget install Cloudflare.cloudflared
+    echo     或从 https://github.com/cloudflare/cloudflared/releases 下载后放到本目录
+    pause
+    exit /b 1
+  )
+  set "CF=cloudflared.exe"
+) else (
+  set "CF=cloudflared"
+)
+
+if "%APP_TOKEN%"=="" (
+  echo 公网模式需要口令（APP_TOKEN）。请输入一个长随机串：
+  set /p APP_TOKEN=
+)
+if "%APP_TOKEN%"=="" (
+  echo [x] 口令为空，已取消（这是安全限制，不是 bug）。
+  pause
+  exit /b 1
+)
+
+where py >nul 2>nul
+if errorlevel 1 (
+  where python >nul 2>nul
+  if errorlevel 1 (
+    echo [x] 没找到 Python
+    pause
+    exit /b 1
+  )
+  set "PYEXE=python"
+) else (
+  set "PYEXE=py"
+)
+
+echo.
+echo [1/2] 启动 cloudflared 隧道（新窗口会打印公网地址）...
+start "cloudflared" "%CF%" tunnel --url http://localhost:8000
+timeout /t 4 >nul
+
+echo [2/2] 启动后端（公网模式，端口 8000；口令已设置）...
+"%PYEXE%" app_server.py --public
+
+echo.
+echo 后端已停止。记得关闭 cloudflared 窗口。
+pause

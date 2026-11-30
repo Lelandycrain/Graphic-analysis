@@ -17,16 +17,88 @@ const META = {
   dryrun:      {ico:'🧪', nm:'连通测试',  ds:'不抓数据，只验证链路',       est:'约 5 秒'}
 };
 const ORDER = ['review','review_fast','hist','weekly','intraday','dryrun'];
+const WD = ['周日','周一','周二','周三','周四','周五','周六'];
 
-let KINDS = {}, curTask = null, timer = null, ONLINE = false, probing = false;
+let KINDS = {}, FEATURES = [], TRADING = [];
+let curTask = null, timer = null, ONLINE = false, probing = false;
+/* 后端地址：默认同源（局域网 / 本机）；GitHub Pages 上由用户填 Cloudflare Tunnel 的 https 地址 */
+let API_BASE = (localStorage.getItem('api_base') || '').replace(/\/+$/, '');
 
 /* ---------------- 基础 ---------------- */
-(function initDate(){
-  const d = new Date(Date.now() - new Date().getTimezoneOffset() * 60000);
-  $('#date').value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-})();
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const parseYmd = s => {
+  const [y, m, dd] = String(s || '').split('-').map(Number);
+  return new Date(y || 1970, (m || 1) - 1, dd || 1);
+};
+
+const dateState = { value: ymd(new Date()) };
+
+function setDate(v){
+  if (v) dateState.value = v;
+  const d = parseYmd(dateState.value);
+  $('#date').value = dateState.value;
+  $('#dateText').textContent = dateState.value;
+  $('#dateWd').textContent = WD[d.getDay()];
+  document.querySelectorAll('#dateChips .chip').forEach(c =>
+    c.classList.toggle('on', c.dataset.v === dateState.value));
+}
+
+/** 交易日步进：优先用后端交易日历；缺失时退化为「跳过周末」 */
+function stepDate(dir){
+  if (TRADING.length){
+    const cur = dateState.value.replace(/-/g, '');
+    const i = TRADING.indexOf(cur);
+    if (i >= 0){
+      const j = Math.min(Math.max(i - dir, 0), TRADING.length - 1);
+      const s = TRADING[j];
+      setDate(`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`);
+      return;
+    }
+  }
+  const d = parseYmd(dateState.value);
+  do { d.setDate(d.getDate() + dir); } while (d.getDay() === 0 || d.getDay() === 6);
+  setDate(ymd(d));
+}
+
+function buildChips(){
+  const today = new Date();
+  const chips = [{l: '今天', v: ymd(today)}];
+  const y = new Date(today); y.setDate(y.getDate() - 1);
+  chips.push({l: '昨天', v: ymd(y)});
+  if (TRADING.length){
+    const t = TRADING[0];
+    chips.push({l: '最近交易日',
+                v: `${t.slice(0,4)}-${t.slice(4,6)}-${t.slice(6,8)}`});
+    for (const s of TRADING){
+      const d = parseYmd(`${s.slice(0,4)}-${s.slice(4,6)}-${s.slice(6,8)}`);
+      if (d.getDay() === 5){ chips.push({l: '上周五', v: ymd(d)}); break; }
+    }
+  }
+  $('#dateChips').innerHTML = chips.map(c =>
+    `<button class="chip" data-v="${c.v}">${c.l}</button>`).join('');
+  document.querySelectorAll('#dateChips .chip').forEach(b =>
+    b.onclick = () => setDate(b.dataset.v));
+  setDate(dateState.value);
+}
+
+$('#date').onchange = e => setDate(e.target.value);
+$('#datePrev').onclick = () => stepDate(-1);
+$('#dateNext').onclick = () => stepDate(1);
+$('#dateText').onclick = () => {
+  const el = $('#date');
+  try { el.showPicker(); } catch (e) { el.focus(); el.click(); }
+};
+$('#dateWd').onclick = $('#dateText').onclick;
+
 $('#token').value = localStorage.getItem('token') || '';
 $('#token').onchange = e => localStorage.setItem('token', e.target.value.trim());
+
+/* 回到顶部 */
+const fab = $('#fab');
+window.addEventListener('scroll', () => {
+  fab.classList.toggle('show', window.scrollY > 320);
+}, {passive: true});
+fab.onclick = () => window.scrollTo({top: 0, behavior: 'smooth'});
 
 function hdrs(){
   const h = {'Content-Type':'application/json'};
@@ -36,12 +108,13 @@ function hdrs(){
 }
 const dateArg = () => ($('#date').value || '').replace(/-/g,'');
 
-/** 带超时的 fetch：默认 8 秒，避免"卡住不动"被误认为已连接 */
+/** 带超时的 fetch：默认 8 秒；跨域（Pages → 隧道）时自动拼 API_BASE */
 async function api(path, opt, ms){
+  const url = (/^https?:/i.test(path) ? path : (API_BASE + path));
   const ctl = ('AbortController' in window) ? new AbortController() : null;
   const t = ctl ? setTimeout(() => ctl.abort(), ms || 8000) : null;
   try{
-    const r = await fetch(path, Object.assign({headers: hdrs()}, opt || {},
+    const r = await fetch(url, Object.assign({headers: hdrs()}, opt || {},
                                   ctl ? {signal: ctl.signal} : {}));
     let js = null;
     try { js = await r.json(); } catch(e){}
@@ -50,7 +123,16 @@ async function api(path, opt, ms){
   } finally { if (t) clearTimeout(t); }
 }
 
+/** 后端地址（空 = 同源）。Pages 上填 Cloudflare Tunnel 的 https 地址 */
+function setApiBase(v){
+  API_BASE = String(v || '').trim().replace(/\/+$/, '');
+  localStorage.setItem('api_base', API_BASE);
+  setConn('wait', '连接中', API_BASE || location.host);
+}
+
 /* ---------------- 连接状态 ---------------- */
+const apiHost = () => (API_BASE || location.origin).replace(/^https?:\/\//, '').replace(/\/$/, '');
+
 function setConn(state, text, sub){
   const b = $('#connBtn');
   b.className = 'conn ' + state;
@@ -66,13 +148,13 @@ async function ping(tries){
   for (let i = 0; i < n; i++){
     try{
       const h = await api('/api/health', null, 5000);
-      setConn('on', '已连接', location.host + ' · Python ' + h.python);
+      setConn('on', '已连接', apiHost() + ' · Python ' + h.python);
       return h;
     }catch(e){
       if (i < n - 1) await new Promise(r => setTimeout(r, [800, 2000][i] || 2000));
     }
   }
-  setConn('off', '未连接', location.host);
+  setConn('off', '未连接', apiHost());
   return null;
 }
 $('#connBtn').onclick = async () => {
@@ -80,48 +162,123 @@ $('#connBtn').onclick = async () => {
   probing = true; setConn('wait', '连接中');
   const h = await ping(2);
   probing = false;
-  if (h) { await boot(true); } else { toast('仍连不上：确认电脑已运行 app_server.py'); }
+  if (h) { await boot(true); } else { toast('仍连不上：确认后端已启动 / 地址正确'); }
 };
 $('#retryBtn').onclick = () => $('#connBtn').click();
-$('#editHintBtn').onclick = () => alert(
-  'APP 版：长按页面（或按菜单键）→ 输入 http://电脑IP:8000/\n' +
-  '浏览器/PWA：直接在地址栏改\n\n' +
-  '电脑 IP 查看：启动 app_server.py 时会打印「手机访问」地址');
+$('#editHintBtn').onclick = () => {
+  const cur = API_BASE || '';
+  const v = prompt(
+    '后端地址（留空 = 与当前网页同源）\n'
+    + '· 局域网/手机APP：留空或填 http://192.168.x.x:8000\n'
+    + '· GitHub Pages 外网：填 Cloudflare Tunnel 给的 https://xxx.trycloudflare.com',
+    cur);
+  if (v === null) return;
+  setApiBase(v);
+  $('#connBtn').click();
+};
 
 
-/* ---------------- 任务宫格 ---------------- */
+/* ---------------- 任务宫格（按功能分组） ---------------- */
+const ICONS = {
+  review: '📊', review_fast: '⚡', hist: '🗓', weekly: '📅', weekly_rank: '🏆',
+  intraday: '⏱', paper_step: '📒', news_red: '📰', name_meme: '🔤',
+  pool_history: '🪣', fin_metrics: '📑', dryrun: '🧪',
+  backtest: '🧮', walkforward: '🔁', factor_sign: '📐', pullback: '↩️',
+  first_board: '🥇', joint_rank: '🔗', attribution: '🧾', cost: '💸',
+  hist_dl: '⬇️', prefetch: '📥', hithink_sync: '🛠', hithink_dump: '🗃',
+  sectors: '🧩', ths_concepts: '🏷', chain: '⛓', index: '📈',
+  doc_main: '📘', doc_plan: '🗂', doc_rules: '⚖️', doc_scripts: '📜',
+  doc_app: '📱', doc_online: '🌐'
+};
+
+function findItem(k){
+  for (const g of FEATURES) for (const it of g.items) if (it.key === k) return it;
+  return null;
+}
+
+function tileHtml(it){
+  const app = !!it.app;
+  const cls = 'tile' + (app ? '' : ' off') + ((it.key === 'review') ? ' hot' : '');
+  const badge = app ? '' : '<span class="badge">电脑端</span>';
+  const ico = ICONS[it.key] || (app ? '▶' : '💻');
+  return `<button class="${cls}" data-k="${it.key}" data-app="${app ? 1 : 0}">
+      ${badge}<span class="ico">${ico}</span>
+      <span class="nm">${esc(it.name)}</span>
+      <span class="ds">${esc(it.desc || '')}</span>
+      <span class="est">${esc(app ? (it.est || '') : '看命令')}</span>
+    </button>`;
+}
+
 function renderTiles(){
-  const ks = (Object.keys(KINDS).length ? ORDER.filter(k => KINDS[k]) : ORDER);
-  $('#grid').innerHTML = ks.map(k => {
-    const m = META[k] || {ico:'▶', nm:(KINDS[k] || k), ds:'', est:''};
-    return `<button class="tile ${m.hot ? 'hot' : ''}" data-k="${k}">
-      <span class="ico">${m.ico}</span>
-      <span class="nm">${esc(m.nm)}</span>
-      <span class="ds">${esc(m.ds)}</span>
-      <span class="est">${esc(m.est)}</span>
-    </button>`;
-  }).join('') + `<button class="tile" id="latestTile">
-      <span class="ico">🗂</span>
-      <span class="nm">最近结果</span>
-      <span class="ds">读缓存，秒开（不重跑）</span>
-      <span class="est">即时</span>
-    </button>`;
-  document.querySelectorAll('#grid .tile').forEach(b => b.onclick = () => submit(b.dataset.k));
-  const lt = $('#latestTile');
-  if (lt) lt.onclick = loadLatest;
+  const groups = FEATURES.length ? FEATURES : [{
+    name: '复盘', hint: '手机可一键跑',
+    items: ORDER.map(k => ({key: k, name: (META[k] || {}).nm || k,
+                            desc: (META[k] || {}).ds, est: (META[k] || {}).est, app: true}))
+  }];
+  let html = '';
+  groups.forEach(g => {
+    html += `<div class="gtitle"><b>${esc(g.name)}</b><span>${esc(g.hint || '')}</span></div>`;
+    html += '<div class="grid" style="margin-bottom:2px">' +
+            (g.items || []).map(tileHtml).join('') + '</div>';
+  });
+  html += `<div class="gtitle"><b>缓存</b><span>秒开，不重跑</span></div>
+    <div class="grid"><button class="tile" id="latestTile" data-k="__latest" data-app="1">
+      <span class="ico">🗂</span><span class="nm">最近结果</span>
+      <span class="ds">读缓存，立即显示</span><span class="est">即时</span>
+    </button></div>`;
+  $('#grid').innerHTML = html;
+  document.querySelectorAll('#grid .tile').forEach(b => {
+    const k = b.dataset.k;
+    if (k === '__latest') b.onclick = loadLatest;
+    else if (b.dataset.app === '1') b.onclick = () => submit(k);
+    else b.onclick = () => showCli(k);
+  });
+}
+
+/** 电脑端功能：把命令显示出来（不假装能一键跑） */
+function showCli(k){
+  const it = findItem(k);
+  if (!it){ toast('未知功能：' + k); return; }
+  const cmd = (it.cli || '').replace(/\{date\}/g, dateState.value.replace(/-/g, ''));
+  toast(it.name + '：需在电脑端执行');
+  setTimeout(() => alert(`${it.name}\n\n${it.desc || ''}\n\n入口：${it.entry || '-'}\n命令：\n${cmd}`), 60);
+}
+
+/* ---------------- 功能介绍 ---------------- */
+function renderFeatures(){
+  if (!FEATURES.length) return;
+  const total = FEATURES.reduce((n, g) => n + (g.items || []).length, 0);
+  let html = `<div class="muted" style="margin-bottom:6px">共 ${total} 项功能 · 分 ${FEATURES.length} 组</div>`;
+  FEATURES.forEach(g => {
+    html += `<div class="sec-title" style="margin-top:10px">${esc(g.name)}　<span style="font-weight:400">${esc(g.hint || '')}</span></div>`;
+    (g.items || []).forEach(it => {
+      const cmd = it.app ? '手机可一键运行' : (it.cli || '电脑端');
+      html += `<div class="fi"><span class="dot2"></span><div>
+        <div class="t">${esc(it.name)}${it.app ? '' : ' <span class="pill" style="font-size:10px">电脑端</span>'}</div>
+        <div class="d">${esc(it.desc || '')}</div>
+        <div class="c">${esc(cmd)}</div>
+      </div></div>`;
+    });
+  });
+  $('#featBody').innerHTML = html;
 }
 
 /* ---------------- 启动 ---------------- */
 async function boot(skipPing){
+  let h = null;
   try{
-    const h = await ping(skipPing ? 2 : 3);
-    if (!h) { renderTiles(); return; }
-    KINDS = await api('/api/kinds');
-    renderTiles();
-  }catch(e){
-    setConn('off', '未连接', location.host);
-    renderTiles();
-  }
+    h = await ping(skipPing ? 2 : 3);
+  }catch(e){ h = null; }
+  if (!h){ renderTiles(); buildChips(); return; }
+  try { KINDS = await api('/api/kinds') || {}; } catch(e){ KINDS = {}; }
+  try {
+    const f = await api('/api/features', null, 8000);
+    FEATURES = (f && f.groups) || [];
+    TRADING = (f && f.trading_days) || [];
+  } catch(e){ FEATURES = []; TRADING = []; }
+  renderFeatures();
+  buildChips();
+  renderTiles();
 }
 
 /* ---------------- 任务 ---------------- */
@@ -342,7 +499,7 @@ function toast(s){
 /* ---------------- PWA ---------------- */
 if ('serviceWorker' in navigator){
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
+    navigator.serviceWorker.register('sw.js').catch(() => {});   // 相对路径（Pages 子路径可用）
   });
 }
 
