@@ -25,6 +25,8 @@ jobs:
           pip install pandas numpy pyyaml requests pytest
       - name: 文档约定自检
         run: python scripts/check_doc_conventions.py
+      - name: 前端功能清单未漂移（web/features.json 与 src/web/features.py 一致）
+        run: python scripts/gen_web_features.py --check
       - name: 单元测试（纯逻辑子集：不依赖 data/cache 与外部接口）
         # 说明：仓库不含 data/cache（体积大），全量 tests 里有一部分要读本地缓存；
         #      CI 只跑确定性的纯函数测试，覆盖策略/风控/数据源台账等核心逻辑。

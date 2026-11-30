@@ -264,18 +264,32 @@ function renderFeatures(){
 }
 
 /* ---------------- 启动 ---------------- */
+/** 功能清单：优先 /api/features（含交易日历）；离线（如 GitHub Pages）退静态 features.json */
+async function loadFeatures(){
+  try{
+    const f = await api('/api/features', null, 6000);
+    FEATURES = (f && f.groups) || [];
+    TRADING = (f && f.trading_days) || [];
+  }catch(e){
+    try{
+      const r = await fetch('features.json', {cache: 'no-store'});
+      const f = await r.json();
+      FEATURES = (f && f.groups) || [];
+      TRADING = (f && f.trading_days) || [];
+      if (FEATURES.length) toast('离线模式：功能清单取自本地快照');
+    }catch(e2){ FEATURES = []; TRADING = []; }
+  }
+}
+
 async function boot(skipPing){
   let h = null;
   try{
     h = await ping(skipPing ? 2 : 3);
   }catch(e){ h = null; }
-  if (!h){ renderTiles(); buildChips(); return; }
-  try { KINDS = await api('/api/kinds') || {}; } catch(e){ KINDS = {}; }
-  try {
-    const f = await api('/api/features', null, 8000);
-    FEATURES = (f && f.groups) || [];
-    TRADING = (f && f.trading_days) || [];
-  } catch(e){ FEATURES = []; TRADING = []; }
+  if (h){
+    try { KINDS = await api('/api/kinds') || {}; } catch(e){ KINDS = {}; }
+  }
+  await loadFeatures();          // 连不上也要有完整功能清单（离线快照）
   renderFeatures();
   buildChips();
   renderTiles();

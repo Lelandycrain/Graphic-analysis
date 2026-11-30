@@ -2,9 +2,9 @@
    版本变化时改 CACHE 名即可（会清理旧缓存）
    v3（v7.22）：功能分组/日期控件/API_BASE + **相对路径**（GitHub Pages 子路径也能装）
    注意：SHELL 用相对路径，Pages 部署在 /<repo>/ 下时 scope 自动落在该子路径 */
-const CACHE = 'reviewapp-v4';
+const CACHE = 'reviewapp-v5';
 const SHELL = [
-  './', './index.html', './app.js',
+  './', './index.html', './app.js', './features.json',
   './manifest.json', './icon-192.png', './icon-512.png'
 ];
 
