@@ -87,7 +87,9 @@ def run(cmd: list, name: str, log) -> bool:
     log.write("\n$ %s\n" % " ".join(cmd))
     log.flush()
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=900)
+        _env = dict(os.environ, PYTHONIOENCODING="utf-8")   # v7.19：否则子进程 GBK 遇到 ⚠️/📰 会崩
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=900,
+                           encoding="utf-8", errors="replace", env=_env)
         out = (p.stdout or "") + (p.stderr or "")
         log.write(out[-1500:])
         log.flush()

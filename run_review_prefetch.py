@@ -22,6 +22,11 @@ import io
 import os
 import sys
 
+try:                                   # v7.19：win 控制台默认 GBK，遇到 ⚠️ 会 UnicodeEncodeError
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
+
 import pandas as pd
 import requests
 

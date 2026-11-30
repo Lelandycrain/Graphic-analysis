@@ -84,9 +84,9 @@ def ths_pool(date):
                 _num = payload.get("_stat_num")
                 _stn = int(payload.get("_st_n") or 0)
                 if _stn:
-                    _WARN0.append("涨停池=官方（ST %d 只已单列，不计入家数）" % _stn)
+                    _WARN0.append("[%s]涨停池=官方（ST %d 只已单列，不计入家数）" % (date, _stn))
                 if _num and int(_num) != len(rows):
-                    _WARN0.append("官方统计 %s 家 vs 池明细 %d 条（差 %+d，含 15:00 尾盘竞价封板）"
+                    _WARN0.append("[%s]官方统计 %s 家 vs 池明细 %d 条（差 %+d，含 15:00 尾盘竞价封板）"
                                   % (_num, len(rows), len(rows) - int(_num)))
                 return rows, int(_num or total or len(rows)), payload
     except Exception as _e:  # noqa: BLE001
@@ -95,7 +95,7 @@ def ths_pool(date):
 
     r = fetch_limit_pool(date)
     if not r["rows"]:
-        _WARN0.append("THS 涨停池为空（%s）" % date)
+        _WARN0.append("[%s]THS 涨停池为空" % date)
     _SRC_POOL.append("ths_web")
     return r["rows"], int(r["total"] or len(r["rows"])), r["payload"]
 
