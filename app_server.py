@@ -134,6 +134,13 @@ class Handler(BaseHTTPRequestHandler):
                         return self._send(200, f.read(),
                                           "application/vnd.android.package-archive")
             return self._json({"error": "APK 未构建", "hint": "py scripts/build_apk.py"}, 404)
+        # 根级静态兜底（v7.23）：让 `/app.js` 与 GitHub Pages 的裸目录托管保持一致。
+        # 例：Pages 上 index.html 引用 `app.js`（相对），本机也必须能按 `/app.js` 取到。
+        _rel = path.lstrip("/")
+        if _rel and ("/" not in _rel or _rel.startswith("static/")):
+            _name = _rel[len("static/"):] if _rel.startswith("static/") else _rel
+            if os.path.isfile(os.path.join(WEB, _name)):
+                return self._static(_name)
         return self._json({"error": "not found", "path": path}, 404)
 
     def do_POST(self):
