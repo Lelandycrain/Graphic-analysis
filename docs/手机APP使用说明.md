@@ -10,6 +10,7 @@
    py app_server.py --port 8100     # 换端口
    $env:APP_TOKEN="你的口令"; py app_server.py   # 需要口令时（手机页面填同一个）
    ```
+   > 不想记命令：**双击仓库根目录的 `run_app_server.bat`** 即可（自动找 Python 并启动）。
 2. 手机连**同一个 Wi-Fi**，浏览器打开启动时打印的地址（形如 `http://192.168.1.11:8000/`）。
 3. **装成 App（三种任选）**
    - **PWA**：浏览器菜单 →「添加到主屏幕」→ 全屏打开（零安装成本，推荐）；
@@ -17,17 +18,29 @@
    - **GitHub Release**：`https://github.com/Lelandycrain/Graphic-analysis/releases`（**仓库若转私有，此处需登录才能下载**）。
 
 > APK 首次打开填服务器地址；**长按网页**（或菜单键）可随时修改。
-> 版本 1.1 起已补 `uses-sdk(21/28)`，修复部分安装器报「安装失败(-2) 安装文件错误」。
-> 若仍失败：用浏览器下载（不要经第三方待办的附件转存），并确认「允许安装未知来源应用」。
+> 版本 **1.2** 起：连不上会弹「排查清单」对话框（带重试/改地址），并显示加载进度条；
+> 更早版本（≤1.1）连不上时只会显示系统错误页，容易被误认为"APP 坏了"。
+> 若安装失败：用浏览器下载（不要经第三方待办的附件转存），并确认「允许安装未知来源应用」。
 
-## 二、APK 说明
+## 二、界面说明（v1.2 起）
+
+| 区域 | 内容 |
+|---|---|
+| 顶部右侧**状态灯** | 绿=已连接（显示服务器地址 + Python 版本）；红=未连接（并展开排查卡片）；点击可重连 |
+| **日期 / 口令** | 日期默认今天；口令仅当电脑端设了 `APP_TOKEN` 时才需要填（会记在本机） |
+| **任务宫格** | 完整复盘 / 快速复盘 / 历史复盘 / 本周复盘 / 盘中快照 / 连通测试 + **最近结果**（读缓存秒开，不重跑） |
+| **任务状态** | 任务名、状态药丸（运行中带转圈）、开始/结束时间、产物与大小、错误信息 |
+| **复盘结果** | 按 `## 段` 折叠成卡片（关键信息/情绪/结构 默认展开）；**表格渲染成真表格**、`·`与`-` 渲染成列表、`**加粗**`、`+x.xx%` 标红 / `-x.xx%` 标绿、`⚠️` 高亮；底部保留「完整报告（原文）」可复制 |
+
+## 三、APK 说明
 
 | 项 | 值 |
 |---|---|
 | 文件名 | **`dist/Graphic analysis.apk`**（CI 同名上传到 Release） |
 | 桌面显示名 | **Graphic analysis**（`android:label`） |
 | 包名 | `com.leland.reviewapp` |
-| 大小 | 约 12.8 KB（WebView 壳，不含任何业务逻辑） |
+| 版本 | **1.2**（versionCode 3） |
+| 大小 | 约 **16.9 KB**（WebView 壳，不含任何业务逻辑） |
 | 权限 | `INTERNET`、`ACCESS_NETWORK_STATE` |
 | 明文 HTTP | 已开（`usesCleartextTraffic=true`），因为局域网是 http |
 | 签名 | debug keystore（`android/build/debug.keystore`，口令 android） |
@@ -35,28 +48,32 @@
 
 安装：手机传 APK → 允许「安装未知来源应用」→ 安装。
 
-## 三、本地重新构建 APK（无需 Gradle）
+## 四、本地重新构建 APK（无需 Gradle）
 
 ```powershell
-# 前置：Android SDK（build-tools 28.0.3 + platforms/android-28）、JDK 9+（脚本会自动找 JAVA_HOME）
-$env:JAVA_HOME="D:\...\jdk-17"      # 任一 JDK 17 解压目录
-py scripts/build_apk.py             # → dist/ReviewApp-debug.apk
+# 前置：Android SDK（build-tools 28.0.3 + platforms/android-28）、JDK 9+
+$env:JAVA_HOME="D:\...\jdk-17"      # 任一 JDK 17 解压目录（本仓库用 .tools/jdk17）
+py scripts/build_apk.py             # → dist/Graphic analysis.apk
 ```
 脚本做的事：`aapt` 生成 R.java → `javac --release 8` → `d8/dx`（直接 `java -cp lib/d8.jar`，绕开旧 .bat 在 JDK9+ 的 `-Djava.ext.dirs` 崩溃）→ `aapt package` → `zipalign` → `keytool` + `apksigner`。
 
-## 四、CI（GitHub Actions）
+## 五、CI（GitHub Actions）
 
 `.github/workflows/build.yml`：
 - **每次 push**：跑 `pytest` + `scripts/check_doc_conventions.py`；
-- **打 `v*` tag**：额外构建 APK，并把 `ReviewApp-debug.apk` 作为 Release 资产上传。
+- **打 `v*` tag**：额外构建 APK，并把 `Graphic analysis.apk` 作为 Release 资产上传。
 
 > 说明：方案 A 下 **Python 改动不需要重装 APK**（手机每次都是访问服务器，即时生效）；只有壳/前端变了才需要重打 APK。
 
-## 五、常见问题
+## 六、常见问题
 
 | 现象 | 处理 |
 |---|---|
-| 手机打不开页面 | 确认同一 Wi-Fi；Windows 防火墙放行 Python（专用网络）；用启动时打印的 IP，不要用 127.0.0.1 |
-| 页面能开但点按钮无反应 | 看页面顶部「已连接」是否显示；若提示 token，填 `APP_TOKEN` 相同的值 |
+| **经常连不上 / 白屏** | ① 电脑上是否在跑 `py app_server.py`（建议双击 **`run_app_server.bat`**）；② 手机与电脑是否**同一 Wi-Fi**（移动网络/访客网络不行）；③ **电脑 IP 是否变了**——路由器 DHCP 会给新 IP，App 里存的旧地址就失效，建议在路由器给电脑做 **IP 保留/静态 IP**；④ Windows 防火墙放行 Python（专用网络） |
+| 连不上时 APP 弹「排查清单」 | v1.2 起的行为：点「重试」重连；点「改地址」填新 IP（长按页面/菜单键同效） |
+| 状态灯是红的但页面能滚 | 说明 `/api/health` 失败：多半是端口不对（`--port`）或代理/VPN 劫持，关掉代理再试 |
+| 手机打不开页面 | 确认同一 Wi-Fi；防火墙放行；用启动时打印的 IP，不要用 127.0.0.1 |
+| 页面能开但点按钮无反应 | 看顶部「已连接」是否亮；若提示 token，填 `APP_TOKEN` 相同的值（会记住） |
 | 任务一直 running | 复盘本身要 5~7 分钟（`review_fast` 约 1~2 分钟）；看 `output/review_auto.log` |
-| 想在外网用 | 用 Tailscale（推荐）或 cloudflared/ngrok 把 `8000` 暴露出去；本机仍需开机 |
+| 报告里表格显示成文字 | 说明手机缓存了旧前端（v7.03 之前的 `sw.js`）——下拉刷新或清站点数据；v7.03 起 `CACHE=reviewapp-v2` 会自动更新 |
+| 想在外网用 | 用 Tailscale（推荐）或 cloudflared/ngrok 把端口暴露出去；本机仍需开机 |

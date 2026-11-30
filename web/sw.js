@@ -1,6 +1,7 @@
 /* Service Worker：只缓存「应用外壳」，API 一律走网络（数据实时）
-   版本变化时改 CACHE 名即可（会清理旧缓存） */
-const CACHE = 'reviewapp-v1';
+   版本变化时改 CACHE 名即可（会清理旧缓存）
+   v2（v7.03）：UI 重写（状态栏/宫格/报告表格渲染）→ 必须 bump，否则手机仍用旧外壳 */
+const CACHE = 'reviewapp-v2';
 const SHELL = [
   '/', '/index.html', '/static/app.js',
   '/manifest.json', '/icon-192.png', '/icon-512.png'
