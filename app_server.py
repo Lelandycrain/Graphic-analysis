@@ -95,6 +95,34 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self._json({"ok": True, "python": sys.version.split()[0], "root": ROOT,
                                "token": bool(TOKEN)})
+        # ---------------- 静态资源（公开：页面/图标/APK 不含任何数据） ----------------
+        # 目的：直接用隧道地址 `https://xxx.trycloudflare.com/` 也能打开页面；
+        # 只有 `/api/*` 需要 token（见下）。
+        if path in ("/", "/index.html"):
+            return self._static("index.html")
+        if path.startswith("/static/"):
+            return self._static(path[len("/static/"):])
+        # PWA 根文件（manifest / sw / 图标）
+        if path in ("/manifest.json", "/sw.js", "/icon-192.png", "/icon-512.png",
+                    "/icon-512-maskable.png", "/features.json"):
+            return self._static(path.lstrip("/"))
+        # 本机分发 APK（私有仓库也能装：手机同 Wi-Fi 直接下）
+        if path in ("/app.apk", "/download/app.apk"):
+            for name in ("Graphic analysis.apk", "ReviewApp-debug.apk"):
+                p = os.path.join(ROOT, "dist", name)
+                if os.path.exists(p):
+                    with open(p, "rb") as f:
+                        return self._send(200, f.read(),
+                                          "application/vnd.android.package-archive")
+            return self._json({"error": "APK 未构建", "hint": "py scripts/build_apk.py"}, 404)
+        # 根级静态兜底（v7.23）：让 `/app.js` 与 GitHub Pages 的裸目录托管保持一致。
+        _rel = path.lstrip("/")
+        if _rel and ("/" not in _rel or _rel.startswith("static/")):
+            _name = _rel[len("static/"):] if _rel.startswith("static/") else _rel
+            if os.path.isfile(os.path.join(WEB, _name)):
+                return self._static(_name)
+
+        # ---------------- 以下 /api 需要口令 ----------------
         if not self._auth_ok(qs):
             return self._json({"error": "token 无效"}, 401)
         if path == "/api/kinds":
@@ -117,30 +145,6 @@ class Handler(BaseHTTPRequestHandler):
             tid = path.rsplit("/", 1)[-1]
             r = MANAGER.get(tid, with_text=(qs.get("text", ["1"])[0] != "0"))
             return self._json(r or {"error": "任务不存在"}, 200 if r else 404)
-        if path in ("/", "/index.html"):
-            return self._static("index.html")
-        if path.startswith("/static/"):
-            return self._static(path[len("/static/"):])
-        # PWA 根文件（manifest / sw / 图标）
-        if path in ("/manifest.json", "/sw.js", "/icon-192.png", "/icon-512.png",
-                    "/icon-512-maskable.png"):
-            return self._static(path.lstrip("/"))
-        # 本机分发 APK（私有仓库也能装：手机同 Wi-Fi 直接下）
-        if path in ("/app.apk", "/download/app.apk"):
-            for name in ("Graphic analysis.apk", "ReviewApp-debug.apk"):
-                p = os.path.join(ROOT, "dist", name)
-                if os.path.exists(p):
-                    with open(p, "rb") as f:
-                        return self._send(200, f.read(),
-                                          "application/vnd.android.package-archive")
-            return self._json({"error": "APK 未构建", "hint": "py scripts/build_apk.py"}, 404)
-        # 根级静态兜底（v7.23）：让 `/app.js` 与 GitHub Pages 的裸目录托管保持一致。
-        # 例：Pages 上 index.html 引用 `app.js`（相对），本机也必须能按 `/app.js` 取到。
-        _rel = path.lstrip("/")
-        if _rel and ("/" not in _rel or _rel.startswith("static/")):
-            _name = _rel[len("static/"):] if _rel.startswith("static/") else _rel
-            if os.path.isfile(os.path.join(WEB, _name)):
-                return self._static(_name)
         return self._json({"error": "not found", "path": path}, 404)
 
     def do_POST(self):
@@ -175,11 +179,31 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f.read(), CT.get(ext, "application/octet-stream"))
 
 
+def port_in_use(port: int) -> bool:
+    """端口是否已有服务在监听（Windows 下 SO_REUSEADDR 会允许双绑，必须先探测）。"""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(0.6)
+    try:
+        return s.connect_ex(("127.0.0.1", port)) == 0
+    finally:
+        s.close()
+
+
 def main() -> None:
     port = 8000
     args = sys.argv[1:]
     if "--port" in args:
         port = int(args[args.index("--port") + 1])
+    # 端口占用：直接拒绝，避免"旧进程吃请求 + 新进程空转"这种诡异现象
+    if port_in_use(port):
+        print("=" * 60)
+        print("[拒绝启动] 端口 %d 已被占用（多半是另一个 app_server 还在跑）。" % port)
+        print("  为什么必须拦：Windows 允许两个进程绑同一端口（SO_REUSEADDR），")
+        print("  结果请求全进旧进程 —— 你会看到「启动成功但接口 404」。")
+        print("  处理：① 关掉旧的命令行窗口；或 ② 换端口：py app_server.py --port 8100")
+        print("  查占用：netstat -ano | findstr :%d" % port)
+        print("=" * 60)
+        sys.exit(3)
     public = "--public" in args
     # 安全硬约束：公网模式（隧道/反代）必须设 APP_TOKEN，否则等于把「能执行命令」的接口裸奔
     if public and not TOKEN:
