@@ -29,6 +29,7 @@ DENY = [
     (r"\.py[cod]$", "Python 编译产物"),
     (r"(^|/)\.pytest_cache/", "pytest 缓存"),
     (r"^data/cache/", "数据缓存（体积大，不入库）"),
+    (r"^data/(?!macro/)", "data/ 下只允许 data/macro/（静态数据表）；日志/临时请放 output/ 或 %TEMP%"),
     (r"^output/", "运行产物（每日重建，不入库）"),
     (r"^dist/", "构建产物（APK 等，不入库）"),
     (r"^\.tools/", "本地工具链（JDK/SDK，不入库）"),

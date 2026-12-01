@@ -16,7 +16,8 @@ from src.config import load_config
 from src.data.bulk import BulkDownloader
 from src.output.visualize import plot_equity_curve
 
-LOG = Path("data/run_node2_theme_log.txt")
+LOG = Path("output/run_node2_theme_log.txt")
+LOG.parent.mkdir(parents=True, exist_ok=True)
 
 
 def log(msg: str) -> None:
@@ -56,7 +57,8 @@ def main(argv=None) -> int:
 
     global LOG
     if args.tag:
-        LOG = Path(f"data/run_node2_theme_{args.tag}.log")
+        LOG = Path(f"output/run_node2_theme_{args.tag}.log")
+        LOG.parent.mkdir(parents=True, exist_ok=True)
     LOG.write_text("", encoding="utf-8")
     codes = [c.strip() for c in Path(args.codes).read_text(encoding="utf-8").splitlines() if c.strip()]
     code2ind = json.loads(Path(args.industry).read_text(encoding="utf-8"))

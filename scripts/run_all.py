@@ -23,7 +23,8 @@ from src.data.bulk import BulkDownloader
 from src.data.validate import quality_verdict, validate_sample
 from src.output.visualize import plot_equity_curve
 
-LOG = Path("data/run_all_log.txt")
+LOG = Path("output/run_all_log.txt")
+LOG.parent.mkdir(parents=True, exist_ok=True)
 
 
 def log(msg: str) -> None:

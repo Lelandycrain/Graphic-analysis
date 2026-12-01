@@ -53,6 +53,21 @@ def test_empty_input():
     assert check([]) == [] and check(None) == []
 
 
+def test_rejects_data_dir_except_macro():
+    """data/ 只允许 data/macro/（静态数据）；日志/临时一律拒绝。"""
+    bad = {b[0] for b in check([
+        "data/run_all_log.txt",
+        "data/run_daily_out.txt",
+        "data/_diag.txt",
+        "data/_yearly.py",
+        "data/whatever.csv",
+    ])}
+    assert bad == {"data/run_all_log.txt", "data/run_daily_out.txt",
+                   "data/_diag.txt", "data/_yearly.py", "data/whatever.csv"}, bad
+    # 合法：data/macro 下的静态表
+    assert check(["data/macro/events.csv", "data/macro/policy.csv"]) == []
+
+
 def _run_all():
     fns = [v for k, v in sorted(globals().items()) if k.startswith("test_")]
     ok = 0

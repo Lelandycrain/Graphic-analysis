@@ -32,6 +32,9 @@ _*.txt
 /_*.xml
 /_*.html
 /_*.csv
+# data/ 只应有「数据」（data/macro 静态表 + data/cache 缓存）。
+# 这三类规则是兜底：历史脚本曾把子进程输出重定向到这里（`> data/x_out.txt`），
+# 现在 run_*_log.txt 已迁到 output/；万一再出现，也不入库。
 data/_*
 data/*_out*.txt
 data/*_err*.txt

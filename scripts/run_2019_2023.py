@@ -15,7 +15,8 @@ from src.backtest.replay_node2_theme import run_node2_theme
 from src.config import load_config
 from src.output.visualize import plot_equity_curve
 
-LOG = Path("data/run_2019_2023_log.txt")
+LOG = Path("output/run_2019_2023_log.txt")
+LOG.parent.mkdir(parents=True, exist_ok=True)
 
 
 def log(msg: str) -> None:
