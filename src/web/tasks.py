@@ -132,7 +132,11 @@ class TaskManager:
     def _run(self, t: Task) -> None:
         spec = KINDS[t.kind]
         args = [a.format(date=t.date) for a in spec["args"]]
-        cmd = [PY, spec["script"]] + [a for a in args if a]
+        # v7.24：脚本已收进 scripts/，统一经 run.py 调度（集中处理 cwd / sys.path / 互相 import）
+        _name = str(spec["script"])
+        if _name.startswith("run_") and _name.endswith(".py"):
+            _name = _name[4:-3]
+        cmd = [PY, "run.py", _name] + [a for a in args if a]
         t.status = "running"
         try:
             p = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True,

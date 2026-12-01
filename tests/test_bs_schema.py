@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from download_hist_2019_2023 import rows_to_frame, to_bs_code  # noqa: E402
+from scripts.download_hist_2019_2023 import rows_to_frame, to_bs_code  # noqa: E402
 
 ROW = ["2019-01-02", "sh.600000", "6.90", "7.05", "6.85", "6.95", "6.90",
        "1000000", "6900000", "1.5", "0.72", "0"]

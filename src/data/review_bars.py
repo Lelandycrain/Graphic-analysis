@@ -151,7 +151,7 @@ def refresh_ths_bars(code: str, y0: int = 2024, y1: int = 2026) -> str:
     返回：ok:new / ok:merge / ok:refetch / ok:merge-unaligned / fail:xxx
     """
     try:
-        from download_hist_ths import fetch                     # 复用同一份解析
+        from scripts.download_hist_ths import fetch                     # 复用同一份解析
     except Exception:  # noqa: BLE001
         return "fail:import"
     old = load_bars(code)

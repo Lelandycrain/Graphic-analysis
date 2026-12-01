@@ -1042,7 +1042,7 @@ risk_deviation_level =
 | dev9 > dev10 为何常见 | 窗口不同 → 同一时刻多个 dev_n 并存 | `src/factors/dev_windows.py` |
 | 红线判据 | `ratio = max(dev_n/阈值_n)`，n 取窗口内最大值；≥80% 预警、≥100% 否决 | 同上 |
 
-> 工具：`py run_red_line_check.py`（红线清单）、`src/factors/dev_windows.py`（全窗口 + 次日推演）。
+> 工具：`py run.py run_red_line_check`（红线清单）、`src/factors/dev_windows.py`（全窗口 + 次日推演）。
 
 #### 12.3.4 次日跌停风险分（`risk_limit_down_next_day_score`，0~1）
 
@@ -1118,7 +1118,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 - 复盘清单**逐项映射到模块**（`src/factors/sentiment.py` 的 `attach_temperature` / `src/factors/sector_strength.py` / `src/factors/risk_filter.py` / `src/research/factor_ic.py`）、
   亏损原因对照表、不可能三角推导 → [因素专项_X0](因素专项_X0_研究过程（元因素）.md) §附录 ch15
-- 执行版：`py run_review.py`（见《[复盘脚本说明](复盘脚本说明.md)》）。
+- 执行版：`py run.py run_review`（见《[复盘脚本说明](复盘脚本说明.md)》）。
 
 ## 16. 附录：交易制度与偏离值精确规则
 
@@ -1228,7 +1228,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **M6 外围** | 腾讯 `qt.gtimg.cn`（usDJI/usIXIC/usINX/hkHSI）→ `market_flow.fetch_overseas()` | 涨跌幅 + 报价时间；**21:30 后的读数属 A 股次一交易日隔夜信息**（报告内标注） |
 | **I6 ETF** | 腾讯批量取 10 只宽基/行业 ETF → `market_flow.fetch_etf()` | 涨跌幅 + 成交额（万元→亿），输出「宽基均值 vs 行业均值」判断资金偏好 |
 | **I3 估值分位** | `run_fin_metrics.py` 每日把 PE/PB 写入 `data/cache/pe_history.csv` → `fin_metrics.pe_percentile()` | 涨停池 PE 中位在**历史各日 PE 中位**的分位；**历史 <5 日 → 明确显示"累积中"，不给假分位** |
-| 取数命令 | `py run_fin_metrics.py --date YYYYMMDD`（默认取当日涨停池，4 线程，缓存 `fin_metrics.json`，`PARSE_VERSION` 变更即重抓） | 51 只约 60~90s |
+| 取数命令 | `py run.py run_fin_metrics --date YYYYMMDD`（默认取当日涨停池，4 线程，缓存 `fin_metrics.json`，`PARSE_VERSION` 变更即重抓） | 51 只约 60~90s |
 
 **连板 / 反包判定（用池子回溯，不把 `high_days` 直接当连板）**
 
@@ -1504,7 +1504,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 ```bash
 py download_hist_2024_2026.py 120     # baostock 前复权，写 {code}_20240101_20261120.pkl，可续传
-py run_meta_study.py 150              # 覆盖率 >0 后，B 段自动输出样本内/样本外对比
+py run.py run_meta_study 150              # 覆盖率 >0 后，B 段自动输出样本内/样本外对比
 py tests/test_meta_check.py           # 校正逻辑自检
 ```
 

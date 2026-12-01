@@ -122,35 +122,35 @@ def main() -> None:
     log.write("\n" + "=" * 60 + "\n%s 复盘任务｜目标日 %s（%s）\n"
               % (dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), date, why))
 
-    steps = [(["py", "run_pool_history.py", "--days", "8"],
+    steps = [([sys.executable, "run.py", "pool_history", "--days", "8"],
               "① 抓取池历史（严格连板/晋级率要 zt_codes）"),
              # v7.12：**必须**刷新官方池历史，否则 run_review_ths 的 T/ΔT 会静默退回抓取口径
              #        （官方一年窗口 + --only-missing 只补缺日；无 Key 时脚本自身返回非 0 → 记 FAIL 但不阻断）
-             (["py", "run_pool_history_official.py", date, "--only-missing", "--with-dt"],
+             ([sys.executable, "run.py", "pool_history_official", date, "--only-missing", "--with-dt"],
               "①' 官方池历史（T/ΔT 官方序列）")]
     if not skip_prefetch:
-        steps.append((["py", "run_review_prefetch.py", date],
+        steps.append(([sys.executable, "run.py", "review_prefetch", date],
                       "② 补数据：个股日线（同花顺）+ 基准指数 + 全A名称"))
         # ②' 用官方 dump 校验/校正本地 pkl 的最新 K（v7.05；无 Key 时自动跳过）
-        steps.append((["py", "run_hithink_sync.py", date, "--reuse"],
+        steps.append(([sys.executable, "run.py", "hithink_sync", date, "--reuse"],
                       "②' 官方 dump 校正最新 K（--reuse 复用本地 dump）"))
     if with_sectors:
-        steps.insert(1, (["py", "run_chain_fetch.py", "--source", "hithink"],
+        steps.insert(1, ([sys.executable, "run.py", "chain_fetch", "--source", "hithink"],
                         "S1 产业链成分（官方概念，17 个板块）"))
-        steps.insert(2, (["py", "run_hithink_sectors.py"],
+        steps.insert(2, ([sys.executable, "run.py", "hithink_sectors"],
                         "S2 板块映射（官方，5584 只）"))
     if not skip_news:
-        steps.append((["py", "run_news_flash.py", date],
+        steps.append(([sys.executable, "run.py", "news_flash", date],
                       "2c 官方快讯入库（与涨停原因交叉）"))
     if not skip_fin:
-        steps.append((["py", "run_fin_metrics.py", "--date", date], "③ C1~C4 + PE 快照"))
-    _rv = ["py", "run_review_ths.py", date, "--no-fetch"] + (["--fast"] if fast else [])
+        steps.append(([sys.executable, "run.py", "fin_metrics", "--date", date], "③ C1~C4 + PE 快照"))
+    _rv = [sys.executable, "run.py", "review_ths", date, "--no-fetch"] + (["--fast"] if fast else [])
     steps.append((_rv, "④ 主复盘（数据已备好）"))
     # v7.2x（开发计划「阶段 9」）：--weekly 追加周复盘（周涨幅榜 + 本周复盘）
     if "--weekly" in args:
-        steps.append((["py", "run_weekly_rank.py", date],
+        steps.append(([sys.executable, "run.py", "weekly_rank", date],
                       "⑤ 周涨幅榜（区间口径 + dev 红线）"))
-        steps.append((["py", "run_weekly_review.py", date],
+        steps.append(([sys.executable, "run.py", "weekly_review", date],
                       "⑥ 本周复盘（情绪/概念/涨幅榜汇总）"))
 
     print("复盘日：%s（%s）" % (date, why))

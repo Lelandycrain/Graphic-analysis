@@ -9,9 +9,9 @@
      "key": "review",
      "name": "每日复盘",
      "desc": "官方源 + 26 因素（M/I/C/X）",
-     "entry": "run_review_auto.py",
+     "entry": "scripts/run_review_auto.py",
      "est": "3~7 分钟",
-     "cli": "py run_review_auto.py {date}",
+     "cli": "py run.py run_review_auto {date}",
      "app": true,
      "label": "每日复盘（一键）"
     },
@@ -19,9 +19,9 @@
      "key": "review_fast",
      "name": "快速复盘",
      "desc": "用本地缓存，跳过补数",
-     "entry": "run_review_auto.py --fast",
+     "entry": "scripts/run_review_auto.py --fast",
      "est": "1~2 分钟",
-     "cli": "py run_review_auto.py {date} --fast",
+     "cli": "py run.py run_review_auto {date} --fast",
      "app": true,
      "label": "每日复盘（快速）"
     },
@@ -29,9 +29,9 @@
      "key": "hist",
      "name": "历史日复盘",
      "desc": "指定历史日重跑",
-     "entry": "run_review_hist.py",
+     "entry": "scripts/run_review_hist.py",
      "est": "2~5 分钟",
-     "cli": "py run_review_hist.py {date}",
+     "cli": "py run.py run_review_hist {date}",
      "app": true,
      "label": "历史日复盘"
     },
@@ -39,9 +39,9 @@
      "key": "weekly",
      "name": "本周复盘",
      "desc": "情绪演进 + 概念命中 + 汇总",
-     "entry": "run_weekly_review.py",
+     "entry": "scripts/run_weekly_review.py",
      "est": "2~4 分钟",
-     "cli": "py run_weekly_review.py {date}",
+     "cli": "py run.py run_weekly_review {date}",
      "app": true,
      "label": "本周复盘"
     },
@@ -49,9 +49,9 @@
      "key": "weekly_rank",
      "name": "本周涨幅榜",
      "desc": "全市场区间涨幅 + dev 红线",
-     "entry": "run_weekly_rank.py",
+     "entry": "scripts/run_weekly_rank.py",
      "est": "1~3 分钟",
-     "cli": "py run_weekly_rank.py {date}",
+     "cli": "py run.py run_weekly_rank {date}",
      "app": true,
      "label": "本周涨幅榜"
     },
@@ -59,9 +59,9 @@
      "key": "intraday",
      "name": "盘中实时",
      "desc": "盘中情绪 / 结构快照",
-     "entry": "run_intraday_main.py",
+     "entry": "scripts/run_intraday_main.py",
      "est": "30 秒~2 分钟",
-     "cli": "py run_intraday_main.py",
+     "cli": "py run.py run_intraday_main",
      "app": true,
      "label": "盘中实时"
     },
@@ -69,9 +69,9 @@
      "key": "paper_step",
      "name": "纸面账户",
      "desc": "盯市 + 风控离场（会写账本）",
-     "entry": "run_paper_step.py",
+     "entry": "scripts/run_paper_step.py",
      "est": "20~60 秒",
-     "cli": "py run_paper_step.py {date}   # 加 --enter 才建仓",
+     "cli": "py run.py run_paper_step {date}   # 加 --enter 才建仓",
      "app": true,
      "label": "纸面账户（盯市）"
     },
@@ -79,9 +79,9 @@
      "key": "news_red",
      "name": "红字 / 要闻",
      "desc": "同花顺红字 + 财联社电报（24h）",
-     "entry": "run_news_red.py",
+     "entry": "scripts/run_news_red.py",
      "est": "20~60 秒",
-     "cli": "py run_news_red.py 24",
+     "cli": "py run.py run_news_red 24",
      "app": true,
      "label": "红字 / 要闻（24h）"
     },
@@ -89,9 +89,9 @@
      "key": "name_meme",
      "name": "字辈检验",
      "desc": "名称梗命中率 vs 全 A 基准",
-     "entry": "run_name_meme_check.py",
+     "entry": "scripts/run_name_meme_check.py",
      "est": "1~2 分钟",
-     "cli": "py run_name_meme_check.py {date}",
+     "cli": "py run.py run_name_meme_check {date}",
      "app": true,
      "label": "字辈检验"
     },
@@ -99,9 +99,9 @@
      "key": "pool_history",
      "name": "补池历史",
      "desc": "补齐涨停池（温度 T/ΔT 依赖它）",
-     "entry": "run_pool_history.py --days 75",
+     "entry": "scripts/run_pool_history.py --days 75",
      "est": "3~8 分钟",
-     "cli": "py run_pool_history.py --days 75",
+     "cli": "py run.py run_pool_history --days 75",
      "app": true,
      "label": "补池历史（温度）"
     },
@@ -109,9 +109,9 @@
      "key": "fin_metrics",
      "name": "财务 C1~C4",
      "desc": "ROE/现金流/负债/增速 + PE 快照",
-     "entry": "run_fin_metrics.py",
+     "entry": "scripts/run_fin_metrics.py",
      "est": "2~6 分钟",
-     "cli": "py run_fin_metrics.py --date {date}",
+     "cli": "py run.py run_fin_metrics --date {date}",
      "app": true,
      "label": "财务 C1~C4"
     },
@@ -119,9 +119,9 @@
      "key": "dryrun",
      "name": "计划（dry-run）",
      "desc": "只打印复盘计划，不抓数据",
-     "entry": "run_review_auto.py --dry-run",
+     "entry": "scripts/run_review_auto.py --dry-run",
      "est": "5 秒",
-     "cli": "py run_review_auto.py --dry-run",
+     "cli": "py run.py run_review_auto --dry-run",
      "app": true,
      "label": "计划（dry-run）"
     }
@@ -145,8 +145,8 @@
      "key": "walkforward",
      "name": "样本内外",
      "desc": "IS/OOS 切分 + 多重检验",
-     "entry": "run_walkforward.py",
-     "cli": "py run_walkforward.py",
+     "entry": "scripts/run_walkforward.py",
+     "cli": "py run.py run_walkforward",
      "app": false,
      "label": "样本内外"
     },
@@ -163,8 +163,8 @@
      "key": "pullback",
      "name": "回踩实测",
      "desc": "G4 缩量回踩有没有超额",
-     "entry": "run_pullback_study.py",
-     "cli": "py run_pullback_study.py 300",
+     "entry": "scripts/run_pullback_study.py",
+     "cli": "py run.py run_pullback_study 300",
      "app": false,
      "label": "回踩实测"
     },
@@ -224,8 +224,8 @@
      "key": "prefetch",
      "name": "复盘预取",
      "desc": "涨停/炸板日线 + 基准指数 + 全 A 名称",
-     "entry": "run_review_prefetch.py",
-     "cli": "py run_review_prefetch.py {date}",
+     "entry": "scripts/run_review_prefetch.py",
+     "cli": "py run.py run_review_prefetch {date}",
      "app": false,
      "label": "复盘预取"
     },
@@ -233,8 +233,8 @@
      "key": "hithink_sync",
      "name": "官方 K 校正",
      "desc": "用官方 dump 校正本地最新 K",
-     "entry": "run_hithink_sync.py",
-     "cli": "py run_hithink_sync.py {date} --reuse",
+     "entry": "scripts/run_hithink_sync.py",
+     "cli": "py run.py run_hithink_sync {date} --reuse",
      "app": false,
      "label": "官方 K 校正"
     },
@@ -242,8 +242,8 @@
      "key": "hithink_dump",
      "name": "官方全量 dump",
      "desc": "daily-k / 复权因子（10 年）",
-     "entry": "run_hithink_dump.py",
-     "cli": "py run_hithink_dump.py --kind daily-k --check",
+     "entry": "scripts/run_hithink_dump.py",
+     "cli": "py run.py run_hithink_dump --kind daily-k --check",
      "app": false,
      "label": "官方全量 dump"
     },
@@ -251,8 +251,8 @@
      "key": "sectors",
      "name": "板块映射",
      "desc": "5,584 只 × 概念/行业/地域（≈6 分钟）",
-     "entry": "run_hithink_sectors.py",
-     "cli": "py run_hithink_sectors.py",
+     "entry": "scripts/run_hithink_sectors.py",
+     "cli": "py run.py run_hithink_sectors",
      "app": false,
      "label": "板块映射"
     },
@@ -260,8 +260,8 @@
      "key": "ths_concepts",
      "name": "个股三字段反查",
      "desc": "概念/地域/三级行业（5657 只）",
-     "entry": "run_ths_concepts.py",
-     "cli": "py run_ths_concepts.py --workers 3",
+     "entry": "scripts/run_ths_concepts.py",
+     "cli": "py run.py run_ths_concepts --workers 3",
      "app": false,
      "label": "个股三字段反查"
     },
@@ -269,8 +269,8 @@
      "key": "chain",
      "name": "产业链成分",
      "desc": "chain_map 标签 → 成分股（THS 优先）",
-     "entry": "run_chain_fetch.py",
-     "cli": "py run_chain_fetch.py --source hithink",
+     "entry": "scripts/run_chain_fetch.py",
+     "cli": "py run.py run_chain_fetch --source hithink",
      "app": false,
      "label": "产业链成分"
     },
@@ -278,8 +278,8 @@
      "key": "index",
      "name": "基准指数",
      "desc": "000002/399107/399102/000688/899050",
-     "entry": "run_review_index.py",
-     "cli": "py run_review_index.py",
+     "entry": "scripts/legacy/run_review_index.py",
+     "cli": "py run.py review_index",
      "app": false,
      "label": "基准指数"
     }
@@ -348,6 +348,7 @@
   }
  ],
  "trading_days": [
+  "20261201",
   "20261130",
   "20261127",
   "20261126",
@@ -376,7 +377,6 @@
   "20261026",
   "20261023",
   "20261022",
-  "20261021",
-  "20261020"
+  "20261021"
  ]
 }

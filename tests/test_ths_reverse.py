@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-spec = importlib.util.spec_from_file_location("rtc", ROOT / "run_ths_concepts.py")
+spec = importlib.util.spec_from_file_location("rtc", ROOT / "scripts" / "run_ths_concepts.py")
 rtc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rtc)
 

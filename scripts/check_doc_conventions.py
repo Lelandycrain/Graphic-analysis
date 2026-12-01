@@ -189,6 +189,8 @@ def check_thresholds(L, problems):
             continue
         if os.path.exists(f):
             continue
+        if os.path.exists(os.path.join("scripts", f)):    # v7.24：脚本已收进 scripts/
+            continue
         if f.startswith("output/"):
             warnings.append("§0.4 登记表提到的报告尚未生成：%s（跑一次对应脚本即可）" % f)
         else:
@@ -315,9 +317,12 @@ def check_doc_refs(problems):
     pat_root = re.compile(r"`((?:run_|download_|rebuild_|main)[\w]*\.py)`")
     pat_cfg = re.compile(r"`(config/[\w./]+\.(?:yaml|yml))`")
 
-    # src 下所有模块的 basename，供裸 `xxx.py` 解析
+    # src / scripts 下所有模块的 basename，供裸 `xxx.py` 解析
     src_files = [f.replace("\\", "/") for f in glob.glob("src/**/*.py", recursive=True)]
     src_names = {os.path.basename(f) for f in src_files}
+    # v7.24：可执行脚本已收进 scripts/（含 legacy/），裸名解析要一并覆盖
+    scr_files = [f.replace("\\", "/") for f in glob.glob("scripts/**/*.py", recursive=True)]
+    src_names |= {os.path.basename(f) for f in scr_files}
 
     for f in sorted(glob.glob("docs/*.md") + ["README.md"]):
         if f.endswith("2.md") or f.endswith("A股短线交易知识问答.md"):
@@ -329,9 +334,14 @@ def check_doc_refs(problems):
             # 豁免：明确写「已删除/已归档」且给出 git 取回命令的历史条目
             if "git show" in ln or "已删" in ln:
                 continue
-            for path in pat_src.findall(ln) + pat_scr.findall(ln) + pat_root.findall(ln):
+            for path in pat_src.findall(ln) + pat_scr.findall(ln):
                 if not os.path.exists(path):
                     problems.append("%s:%d 引用的代码不存在：%s" % (f.replace("\\", "/"), i, path))
+            # 裸 `run_x.py` / `download_x.py`：根目录或 scripts/（v7.24 起脚本在 scripts/）
+            for path in pat_root.findall(ln):
+                if not (os.path.exists(path) or os.path.exists(os.path.join("scripts", path))):
+                    problems.append("%s:%d 引用的代码不存在：%s（根目录与 scripts/ 都没有）"
+                                    % (f.replace("\\", "/"), i, path))
             for path in pat_cfg.findall(ln):
                 if not os.path.exists(path):
                     problems.append("%s:%d 引用的配置不存在：%s" % (f.replace("\\", "/"), i, path))

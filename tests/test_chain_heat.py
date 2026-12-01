@@ -135,7 +135,7 @@ def test_tag_coverage_and_sina_parse():
     import importlib.util
     from pathlib import Path
 
-    p = Path(__file__).resolve().parent.parent / "run_chain_fetch.py"
+    p = Path(__file__).resolve().parent.parent / "scripts" / "run_chain_fetch.py"
     spec = importlib.util.spec_from_file_location("rcf", p)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
