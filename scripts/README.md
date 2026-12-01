@@ -39,3 +39,21 @@ py run.py download_hist_2024_2026 300
 3. 若要在手机端一键运行，去 `../src/web/features.py` 加一行 + `../src/web/tasks.py` 的 `KINDS` 加一项，
    然后 `py scripts/gen_web_features.py` 重新生成清单；
 4. 顶部写清：用法、产物路径、口径出处（文档章节）。
+
+## 提交守卫（pre-commit）
+
+仓库带一个钩子，**禁止把临时/运行态文件提交进仓库**（根目录 `_*`、`tmp_*`、
+`output/`、`data/cache/`、`dist/`、`.tools/`、`android/build/`、`__pycache__`、`*.pyc`、
+`cloudflared.exe`、`.hithink_key`）。
+
+**每个克隆启用一次**：
+
+```bash
+git config core.hooksPath .githooks
+```
+
+规则与提示文案在 `check_staged_paths.py`；CI 还会用 `--all` 再兜一遍。
+
+> 为什么需要：`.gitignore` 只阻止**提交**，不阻止**产生**。
+> 调试时的命令输出（`> _x.txt`、`2> _x.err`）请写到 `%TEMP%`（如 `$env:TEMP\ga\`），
+> 不要写进仓库——历史上根目录曾因此堆到 332 个文件。

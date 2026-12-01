@@ -1,0 +1,26 @@
+#!/bin/sh
+# pre-commit：禁止把临时/运行态文件提交进仓库
+# 规则与说明见 scripts/check_staged_paths.py
+# 启用方式（每个克隆执行一次）：git config core.hooksPath .githooks
+# 临时跳过（不推荐）：git commit --no-verify
+
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+cd "$root" || exit 0
+
+# 找可用的 Python。
+# 注意：Windows 上 `python` 常指向 Microsoft Store 的占位存根（会失败且无输出），
+#       所以优先 `py`（官方启动器），并用 `-c "import sys"` 实测过滤掉坏的解释器。
+PY=""
+for c in py python python3; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c "import sys" >/dev/null 2>&1; then
+    PY="$c"
+    break
+  fi
+done
+
+if [ -z "$PY" ]; then
+  echo "[pre-commit] 未找到可用 Python，跳过路径检查（请安装 Python 3.10+）"
+  exit 0
+fi
+
+exec "$PY" scripts/check_staged_paths.py

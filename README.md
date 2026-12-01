@@ -162,9 +162,23 @@ py -m pytest tests -q                            # 全量（部分需本地缓�
 py -m pytest tests/test_strong_score.py -q       # 单个
 py scripts/check_doc_conventions.py              # 文档约定（第 0 章口径自检）
 py scripts/gen_web_features.py --check           # 功能清单未漂移
+py scripts/check_staged_paths.py --all           # 仓库里没有临时/运行态文件
 ```
 
-CI（`.github/workflows/build.yml`）只跑**纯逻辑子集**（不依赖 `data/cache` 与外部接口）。
+CI（`.github/workflows/build.yml`）只跑**纯逻辑子集**（不依赖 `data/cache` 与外部接口），
+并额外做上面三项自检。
+
+### 提交守卫（建议每个克隆启用一次）
+
+```bash
+git config core.hooksPath .githooks
+```
+
+之后提交时会自动拦下：根目录 `_*`、`tmp_*`、`output/`、`data/cache/`、`dist/`、
+`.tools/`、`android/build/`、`__pycache__`、`*.pyc`、`cloudflared.exe`、`.hithink_key`。
+
+> 注意：`.gitignore` 只阻止**提交**，不阻止**产生**。调试输出请写到 `%TEMP%`
+> （如 `$env:TEMP\ga\x.txt`），不要写进仓库。
 
 ---
 

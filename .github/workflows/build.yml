@@ -25,6 +25,8 @@ jobs:
           pip install pandas numpy pyyaml requests pytest
       - name: 文档约定自检
         run: python scripts/check_doc_conventions.py
+      - name: 仓库里没有临时/运行态文件（兜底；本地由 .githooks/pre-commit 先拦）
+        run: python scripts/check_staged_paths.py --all
       - name: 前端功能清单未漂移（web/features.json 与 src/web/features.py 一致）
         run: python scripts/gen_web_features.py --check
       - name: 单元测试（纯逻辑子集：不依赖 data/cache 与外部接口）
