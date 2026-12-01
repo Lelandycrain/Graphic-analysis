@@ -26,6 +26,12 @@ _*.out
 _*.err
 _*.txt
 *.log
+# 根目录下以 `_` 开头的临时脚本/数据（调试重定向、一次性脚本、pytest junit 等）
+/_*.py
+/_*.json
+/_*.xml
+/_*.html
+/_*.csv
 data/_*
 data/*_out*.txt
 data/*_err*.txt
