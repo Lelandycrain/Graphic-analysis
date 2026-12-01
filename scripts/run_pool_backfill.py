@@ -179,20 +179,27 @@ def _thscode(code6: str) -> str:
     return code6 + ".SZ"
 
 
-def attach_premium(rows, days, enable=True):
+def attach_premium(rows, days, enable=True, codes_from=None):
     """昨涨停今日溢价 = 前一日涨停股在当日的平均涨跌幅（不复权收盘比）。
 
     数据：prices/historical-batch（10 只/次）。返回 (rows, 说明)。
+
+    codes_from：只取该日（含）之后的前一日涨停名单去取价——增量模式下把
+    网络量压到"新增几天"的量级，而不是每次重取全窗口。
+
+    已有 prev_zt_premium 的行（来自历史 CSV）不会被覆盖。
     """
     for r in rows:
-        r["prev_zt_premium"] = None
-        r["prev_zt_lianban_rate"] = None
+        r.setdefault("prev_zt_premium", None)
+        r.setdefault("prev_zt_lianban_rate", None)
     if not enable or len(days) < 2:
         return rows, "skipped"
 
     daily_codes = {r["date"]: [c for c in str(r["zt_codes"]).split(",") if c] for r in rows}
     union = set()
     for i in range(1, len(days)):
+        if codes_from and days[i - 1] < codes_from:
+            continue
         union.update(daily_codes.get(days[i - 1], []))
     if not union:
         return rows, "no_codes"
@@ -231,6 +238,8 @@ def attach_premium(rows, days, enable=True):
     filled = 0
     for i in range(1, len(days)):
         d0, d1 = days[i - 1], days[i]
+        if idx[d1].get("prev_zt_premium") is not None:
+            continue                      # 历史行已有，不重算
         vals, again = [], 0
         for c in daily_codes.get(d0, []):
             bars = closes.get(c) or {}
@@ -245,6 +254,37 @@ def attach_premium(rows, days, enable=True):
             idx[d1]["prev_zt_lianban_rate"] = round(again / len(vals), 6)
             filled += 1
     return rows, "batches=%d/%d codes=%d filled=%d" % (ok, tried, len(closes), filled)
+
+
+BASE_COLS = ("date", "zt_count", "dt_count", "zhaban_count", "zhaban_rate", "max_board",
+             "lianban_count", "limit_up_down_ratio", "zt_codes", "zb_open_times_sum",
+             "prev_zt_premium", "prev_zt_lianban_rate", "incomplete")
+
+
+def load_existing() -> list:
+    """读已有 CSV 的基础指标列，用于增量合并（保留 60 日窗口的历史）。"""
+    if not os.path.exists(OUT_CSV):
+        return []
+    import pandas as pd
+
+    try:
+        df = pd.read_csv(OUT_CSV, dtype={"date": str, "zt_codes": str})
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for _, r in df.iterrows():
+        rec = {}
+        for c in BASE_COLS:
+            if c not in df.columns:
+                rec[c] = None
+                continue
+            v = r.get(c)
+            if isinstance(v, float) and v != v:      # NaN
+                v = None
+            rec[c] = v
+        rec["date"] = str(rec["date"])
+        out.append(rec)
+    return out
 
 
 def add_temperature(rows):
@@ -285,6 +325,8 @@ def main():
     ap.add_argument("--force", action="store_true", help="重抓已有日期的池子")
     ap.add_argument("--include-today", action="store_true",
                     help="把当日（未收盘）也纳入温度计算，默认剔除")
+    ap.add_argument("--no-merge", action="store_true",
+                    help="忽略已有 CSV，只保留本次窗口（默认增量合并，保留 60 日历史）")
     args = ap.parse_args()
 
     days = trading_days(args.days)
@@ -322,17 +364,29 @@ def main():
     if not records:
         raise SystemExit("没有可用数据")
 
+    new_dates = {r["date"] for r in records}
     rows = [daily_row(r) for r in records]
-    rows, msg = attach_premium(rows, [r["date"] for r in records],
-                               enable=not args.no_premium)
-    print("溢价计算：%s" % msg)
+    # 增量合并：保留窗口之前的历史行，否则 60 日分位会因样本不足而变 NaN
+    base = [] if args.no_merge else [r for r in load_existing() if r["date"] not in new_dates]
+    if base:
+        print("合并历史 %d 行（%s ~ %s）" % (len(base), base[0]["date"], base[-1]["date"]))
+    merged = sorted(base + rows, key=lambda r: r["date"])
+    all_days = [r["date"] for r in merged]
+    # 只从「新增窗口的前一交易日」开始取价（历史行的溢价已在 CSV 里，不必重取）
+    first_new = min(new_dates)
+    i0 = all_days.index(first_new)
+    codes_from = all_days[max(0, i0 - 1)]
+    rows, msg = attach_premium(merged, all_days, enable=not args.no_premium,
+                               codes_from=codes_from)
+    print("溢价计算：%s（取价起点 %s）" % (msg, codes_from))
 
     out = add_temperature(rows)
     os.makedirs(os.path.dirname(OUT_CSV), exist_ok=True)
     out.to_csv(OUT_CSV, index=False, encoding="utf-8-sig")
     last = out.iloc[-1]
     prem = last.get("prev_zt_premium")
-    print("\n写入 %s（%d 行）" % (OUT_CSV, len(out)))
+    print("\n写入 %s（%d 行，本次新增/刷新 %d 日）"
+          % (OUT_CSV, len(out), len(new_dates)))
     print("最新 %s：涨停 %s｜跌停 %s｜炸板率 %.2f%%｜最高 %s 板｜连板 %s｜溢价 %s"
           % (last["date"], last["zt_count"], last["dt_count"],
              100 * float(last["zhaban_rate"] or 0), last["max_board"],

@@ -126,8 +126,13 @@ def main() -> None:
               "① 抓取池历史（严格连板/晋级率要 zt_codes）"),
              # v7.12：**必须**刷新官方池历史，否则 run_review_ths 的 T/ΔT 会静默退回抓取口径
              #        （官方一年窗口 + --only-missing 只补缺日；无 Key 时脚本自身返回非 0 → 记 FAIL 但不阻断）
+             #        v7.31：脚本内置盘中守卫，未到 15:05 不写当日（避免残缺炸板家数翻转 ΔT 符号）
              ([sys.executable, "run.py", "pool_history_official", date, "--only-missing", "--with-dt"],
-              "①' 官方池历史（T/ΔT 官方序列）")]
+              "①' 官方池历史（T/ΔT 官方序列）"),
+             # v7.30：收盘口径池回补（special-data/*-pool）——T/ΔT 的最高优先级来源。
+             #        增量合并（默认保留 60 日窗口），--days 3 只刷新最近 3 日 → 约 50 批取价。
+             ([sys.executable, "run.py", "pool_backfill", "--days", "3"],
+              "①'' 收盘口径池回补（T/ΔT 用收盘数据）")]
     if not skip_prefetch:
         steps.append(([sys.executable, "run.py", "review_prefetch", date],
                       "② 补数据：个股日线（同花顺）+ 基准指数 + 全A名称"))

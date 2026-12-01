@@ -30,6 +30,25 @@ WITH_DT = "--with-dt" in args
 WORKERS = int(args[args.index("--workers") + 1]) if "--workers" in args else 5
 DAYS = int(args[args.index("--days") + 1]) if "--days" in args else 240
 ONLY_MISSING = "--only-missing" in args      # 只补已有文件里失败的日期（v7.10）
+ALLOW_INTRADAY = "--allow-intraday" in args  # v7.31：允许把盘中快照写入最后一日
+
+def is_intraday_guard(target: str, now: "dt.datetime | None" = None,
+                      allow: bool = False, close_at: tuple = (15, 5)) -> bool:
+    """当日未收盘时是否应拒绝写入该日（盘中快照会污染 T/ΔT 的炸板率）。
+
+    v7.31：实测 2026-12-01 盘中 10:23 的 statistics 为 涨停55/炸板9（炸板率14.06%）
+    → T=68.2、ΔT=+7.3、fermentation；收盘后为 71/37（34.26%）→ T=55.6、ΔT=-8.0、divergence。
+    只对「目标日 == 今天」生效；历史日期永远放行。
+    """
+    now = now or dt.datetime.now()
+    if allow or target != now.strftime("%Y%m%d"):
+        return False
+    return (now.hour, now.minute) < close_at
+
+
+_NOW = dt.datetime.now()
+_TODAY = _NOW.strftime("%Y%m%d")
+INTRADAY = is_intraday_guard(D, _NOW, allow=ALLOW_INTRADAY)
 
 OUT = os.path.join("data", "cache", "pool_history_official.json")
 LOG = os.path.join("output", "pool_history_official.txt")
@@ -57,6 +76,12 @@ start = (end_ts - dt.timedelta(days=int(DAYS * 1.7))).strftime("%Y%m%d")
 cal = H.trading_days(start, D)
 cal = cal[-DAYS:]
 w("交易日历：%d 个（%s ~ %s）" % (len(cal), cal[0] if cal else "-", cal[-1] if cal else "-"))
+if INTRADAY:
+    before = len(cal)
+    cal = [d for d in cal if d != D]
+    w("⚠️ 盘中守卫：当前 %s（未到 15:05），**不写入当日 %s**（池子含炸板家数不完整）；"
+      "日历 %d -> %d 个。收盘后重跑即可补齐（或 --allow-intraday 强制写入）"
+      % (_NOW.strftime("%H:%M"), D, before, len(cal)))
 
 
 def one(day: str):
@@ -97,6 +122,11 @@ def one(day: str):
 rows = []
 if ONLY_MISSING and os.path.exists(OUT):
     old = json.load(io.open(OUT, encoding="utf-8"))
+    if INTRADAY:
+        n0 = len(old)
+        old = [r for r in old if r.get("date") != D]
+        if len(old) != n0:
+            w("清理历史文件里的当日脏行 %s（盘中快照，1 条）" % D)
     have = {r["date"] for r in old if r.get("zt") is not None}
     need = [d for d in cal if d not in have]
     w("--only-missing：已有 %d 天成功，待补 %d 天" % (len(have), len(need)))
@@ -121,6 +151,9 @@ else:
 
 ok = [r for r in rows if r.get("zt") is not None]
 oor = [r for r in rows if r.get("out_of_range")]
+if INTRADAY:                       # 兜底：任何路径都不把当日盘中快照落盘
+    rows = [r for r in rows if r.get("date") != D]
+    ok = [r for r in ok if r.get("date") != D]
 w("成功 %d / %d 天｜超出一年保留期 %d 天%s"
   % (len(ok), len(rows), len(oor),
      ("（%s ~ %s，官方设计限制，**不可补**）" % (oor[0]["date"], oor[-1]["date"])) if oor else ""))
