@@ -134,6 +134,39 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(_features_json())
             except Exception as e:  # noqa: BLE001
                 return self._json({"error": "features 失败：%s" % type(e).__name__}, 500)
+        if path == "/api/range":
+            # 区间统计（区间涨跌幅 / 区间成交额）
+            try:
+                from src.factors import range_service as RS
+
+                start = (qs.get("start") or [""])[0]
+                end = (qs.get("end") or [""])[0]
+                dim = (qs.get("dim") or ["industry"])[0]
+                by = (qs.get("by") or ["pct"])[0]
+                top = int((qs.get("top") or ["50"])[0])
+                if not start or not end:
+                    return self._json({"error": "需要 start 与 end（YYYYMMDD）"}, 400)
+                return self._json(RS.query(start, end, dim=dim, by=by, top=top))
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": "range 失败：%s: %s"
+                                            % (type(e).__name__, e)}, 500)
+        if path == "/api/index_daily":
+            try:
+                from src.factors import range_service as RS
+
+                return self._json(RS.index_daily((qs.get("start") or [None])[0],
+                                                 (qs.get("end") or [None])[0]))
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": "index_daily 失败：%s" % type(e).__name__}, 500)
+        if path == "/api/range_info":
+            try:
+                from src.factors import range_service as RS
+
+                return self._json(RS.panel_info())
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": str(e)}, 500)
         if path == "/api/running":
             return self._json({"running": MANAGER.list_running()})
         if path == "/api/latest":

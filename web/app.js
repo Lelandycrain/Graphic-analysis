@@ -293,6 +293,18 @@ async function boot(skipPing){
   renderFeatures();
   buildChips();
   renderTiles();
+  // v7.29：区间统计入口（独立页面：四维度 × 涨跌幅/成交额）
+  const g = document.getElementById('grid');
+  if (g && !document.getElementById('rangeTile')){
+    const wrap = document.createElement('div');
+    wrap.className = 'grid';
+    wrap.innerHTML = `<button class="tile" id="rangeTile">
+      <span class="ico">📐</span><span class="nm">区间统计</span>
+      <span class="ds">行业/概念/地域/个股 × 涨跌幅·成交额</span>
+      <span class="est">上证日K + 拖动选区</span></button>`;
+    g.appendChild(wrap);
+    document.getElementById('rangeTile').onclick = () => { location.href = 'range.html'; };
+  }
 }
 
 /* ---------------- 任务 ---------------- */
