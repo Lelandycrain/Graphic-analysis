@@ -412,19 +412,48 @@ try:
     # 缺失或当日不在其中时回退抓取序列（pool_history_ths）。
     _HIST_SRC = "抓取"
     _hist = None
+    # v7.30：优先用**收盘后回补**的官方池（special-data/*-pool，收盘口径完整），
+    # 其次才用 limit-up-statistics 序列——后者若在盘中生成，最后一日会是残缺快照
+    # （实测 2026-12-01 盘中 10:23 抓到 55 家涨停/9 家炸板，收盘实为 71/37，
+    #  ΔT 由 +7.32 变 −7.96，阶段从 fermentation 翻成 divergence）。
     try:
-        _off = json.load(open("data/cache/pool_history_official.json", encoding="utf-8"))
-        if any(str(x.get("date")) == D and x.get("zt") is not None for x in _off):
-            _hist, _HIST_SRC = _off, "官方"
+        _sh = pd.read_csv("data/cache/sentiment_history.csv", dtype={"date": str})
+        _row = _sh[_sh["date"].astype(str) == D]
+        if len(_row):
+            _r = _row.iloc[-1]
+            TEMP = {"temperature": None if pd.isna(_r.get("temperature")) else float(_r["temperature"]),
+                    "temperature_delta": (None if pd.isna(_r.get("temperature_delta"))
+                                          else float(_r["temperature_delta"])),
+                    "zhaban_rate": (None if pd.isna(_r.get("zhaban_rate"))
+                                    else float(_r["zhaban_rate"])),
+                    "window": 60, "src": "官方池（收盘回补）"}
+            _HIST_SRC = "官方池"
+            _pct = {}
+            for _k, _lab in (("p_zt_count", "涨停"), ("p_max_board", "最高板"),
+                             ("p_prev_zt_premium", "溢价"), ("p_zhaban_rate", "炸板率"),
+                             ("p_limit_up_down_ratio", "涨跌停比")):
+                if _k in _sh.columns and not pd.isna(_r.get(_k)):
+                    _pct[_lab] = round(float(_r[_k]), 0)
+            TEMP["parts"] = None
+            TEMP["pct"] = _pct
+            STAGE = str(_r.get("stage") or "") or None
+            CAP = float(((_CFG.get("position") or {}).get("cycle_cap") or {}).get(STAGE, 0) or 0)
     except Exception:  # noqa: BLE001
-        _hist = None
-    if _hist is None:
-        _hist = json.load(open("data/cache/pool_history_ths.json", encoding="utf-8"))
-    TEMP = temperature(_hist, D)
-    STAGE = classify_cycle_temperature({"temperature": TEMP.get("temperature"),
-                                        "temperature_delta": TEMP.get("temperature_delta"),
-                                        "zhaban_rate": TEMP.get("zhaban_rate")})
-    CAP = float(((_CFG.get("position") or {}).get("cycle_cap") or {}).get(STAGE, 0) or 0)
+        TEMP = None
+    if TEMP is None:
+        try:
+            _off = json.load(open("data/cache/pool_history_official.json", encoding="utf-8"))
+            if any(str(x.get("date")) == D and x.get("zt") is not None for x in _off):
+                _hist, _HIST_SRC = _off, "官方"
+        except Exception:  # noqa: BLE001
+            _hist = None
+        if _hist is None:
+            _hist = json.load(open("data/cache/pool_history_ths.json", encoding="utf-8"))
+        TEMP = temperature(_hist, D)
+        STAGE = classify_cycle_temperature({"temperature": TEMP.get("temperature"),
+                                            "temperature_delta": TEMP.get("temperature_delta"),
+                                            "zhaban_rate": TEMP.get("zhaban_rate")})
+        CAP = float(((_CFG.get("position") or {}).get("cycle_cap") or {}).get(STAGE, 0) or 0)
 except Exception as e:  # noqa: BLE001
     TEMP = {"error": type(e).__name__}
 
@@ -469,8 +498,12 @@ except Exception:  # noqa: BLE001
 _zts = [x for x in zt if isinstance(x, dict)]
 _T = None
 try:
-    from src.factors.pool_temp import temperature as _temp
-    _T = _temp(_hist, D)
+    if TEMP and TEMP.get("temperature") is not None and TEMP.get("src") == "官方池（收盘回补）":
+        # 收盘回补分支：TEMP 已含 T / ΔT / 炸板率，不再重算
+        _T = TEMP
+    else:
+        from src.factors.pool_temp import temperature as _temp
+        _T = _temp(_hist, D)
 except Exception:  # noqa: BLE001
     pass
 
@@ -874,11 +907,18 @@ log("  X1 情绪：涨停 %d｜炸板 %d（率 %.1f%%）｜跌停 %d｜最高 %d
        lianban, 100 * jinji / len(pzt_codes) if pzt_codes else 0, jinji, len(pzt_codes)))
 if TEMP and not TEMP.get("error"):
     parts = TEMP.get("parts") or {}
-    log("  X1 温度：T=%.1f（%d 日分位·%s序列）｜ΔT=%+.1f｜阶段 %s｜分项 涨停%.0f/封板%.0f/连板%.0f/最高板%.0f/跌停%.0f"
-        % (TEMP["temperature"], TEMP.get("window") or 0, _HIST_SRC,
-           TEMP.get("temperature_delta") or 0,
-           STAGE, parts.get("zt", 0), parts.get("seal_rate", 0), parts.get("lianban", 0),
-           parts.get("max_board", 0), parts.get("dt", 0)))
+    if parts:
+        log("  X1 温度：T=%.1f（%d 日分位·%s序列）｜ΔT=%+.1f｜阶段 %s｜分项 涨停%.0f/封板%.0f/连板%.0f/最高板%.0f/跌停%.0f"
+            % (TEMP["temperature"], TEMP.get("window") or 0, _HIST_SRC,
+               TEMP.get("temperature_delta") or 0,
+               STAGE, parts.get("zt", 0), parts.get("seal_rate", 0), parts.get("lianban", 0),
+               parts.get("max_board", 0), parts.get("dt", 0)))
+    else:
+        _pc = TEMP.get("pct") or {}
+        log("  X1 温度：T=%.1f（%d 日分位·%s序列）｜ΔT=%+.1f｜阶段 %s｜分项分位 %s"
+            % (TEMP["temperature"], TEMP.get("window") or 0, _HIST_SRC,
+               TEMP.get("temperature_delta") or 0, STAGE,
+               " / ".join("%s%.0f" % (k, v) for k, v in _pc.items()) or "N/A"))
     if STAGE == "divergence" and 20 <= (TEMP["temperature"] or 0) < 45 and (TEMP.get("temperature_delta") or 0) < 0:
         log("     ℹ️ T 落在 20~45「修复区」但 ΔT<0 → 按 1.6.3 表 B 第 8 行归 divergence（修复区回落）")
 else:

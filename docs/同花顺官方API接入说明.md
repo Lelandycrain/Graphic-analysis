@@ -410,6 +410,66 @@ py run_news_flash.py 20261127 --pages 6 --hours 12 --tags 21103,21105
 | 抓取 | `news/flash/list`，`seq` 游标翻页（`seq=0` 最新 → 用**本页末条 seq** 翻更早，实测 0 重复） |
 | 入库 | `data/cache/news_flash/news_flash_<date>.jsonl`（按 `id` 去重、**增量追加**） |
 | 重要性（自建） | 官方**无** `color/level` 字段 → 用 **当日涨停原因** 拆出的催化词组匹配标题/摘要，得分 = `词长 + min(该词出现次数,5)` 累加 |
+
+---
+
+## 涨跌停池回补与情绪温度收盘口径（v7.30）
+
+### 为什么需要回补
+
+`limit-up-statistics`（聚合序列）与 `special-data/*-pool`（明细池）是**两个不同端点**；
+若 `pool_history_official.json` 在**盘中**生成，最后一日会是残缺快照：
+
+| 2026-12-01 | 涨停 | 炸板 | 炸板率 | T | ΔT | 阶段 |
+|---|---|---|---|---|---|---|
+| `limit-up-statistics`（**10:23 盘中快照**） | 55 | 9 | 14.06% | 68.2 | **+7.3** | fermentation |
+| `special-data/*-pool`（**收盘后**） | 71 | 37 | 34.26% | 55.6 | **−8.0** | **divergence** |
+
+→ **ΔT 符号相反、阶段判定被翻转**。盘中数据不能当收盘用。
+
+### 命令
+
+```powershell
+py scripts/run_pool_backfill.py --days 80            # 抓池 + 算溢价 + 算 T/ΔT
+py scripts/run_pool_backfill.py --days 80 --rebuild  # 只用本地缓存重算（零网络）
+py scripts/run_pool_backfill.py --days 80 --no-premium
+py scripts/run_pool_backfill.py --days 80 --force     # 重抓已有日期
+```
+
+| 参数 | 作用 |
+|---|---|
+| `--days N` | 回补 N 个交易日（默认 80 = 窗口 60 + ΔT 缓冲） |
+| `--rebuild` | 不请求池子，只用 `data/cache/limit_pool/*.json` 重算 CSV |
+| `--include-today` | 允许把当日（未收盘）纳入；**默认剔除** |
+
+### 产物
+
+| 文件 | 内容 |
+|---|---|
+| `data/cache/limit_pool/{YYYYMMDD}.json` | 每日三个池原始明细（断点续传，已存在则跳过） |
+| `data/cache/sentiment_history.csv` | 每日聚合 + `prev_zt_premium` + `p_*` 分位 + `temperature` / `temperature_delta` / `stage` |
+
+### 口径与边界（必须知道）
+
+- **溢价**：取前一日涨停名单，用 `prices/historical-batch`（10 只/次、`adjust=none`）算当日收盘涨跌幅均值——
+  只对**有昨日涨停**的交易日成立（首日为空）。
+- **T / ΔT**：直接调用 `src.factors.sentiment.attach_temperature`，窗口 60、`min_periods=20`、ΔT 用 3 日，
+  权重取 `config: sentiment.temperature.weights`（`damian_ratio` 无数据会自动剔除并重新归一）。
+- **未收盘剔除**：当日 `炸板=0 且 跌停=0 而 涨停>0` 视为上游未就绪 → `zhaban_rate` 记 **缺失**（不是 0）。
+  这一点很关键：0 在「炸板率」上是**最优分位**，会把 T 抬高。
+- **两个端点家数不同**：`pool` 含北交所与 ST（12-01：71），`statistics` 口径更窄（55）。两者不可混用同一序列。
+- **历史深度**：`statistics` 只保留近一年（更早返回 `code=1003`）；`pool` 按交易日可取，本次实测回溯到 2026-08-05 正常。
+
+### 复盘里的取值优先级（`scripts/run_review_ths.py`）
+
+```
+① data/cache/sentiment_history.csv（收盘回补，推荐）
+② data/cache/pool_history_official.json（statistics 序列）
+③ data/cache/pool_history_ths.json（网页抓取序列）
+```
+
+报告里 `X1 温度` 行的来源标记会显示「官方池」/「官方」/「抓取」。
+
 | 去噪 | 内置停用词（国企/业绩/回购/中标/减持…），可扩充 `news_flash.STOPWORDS` |
 | 复盘集成 | `run_review_ths` 的「新闻面」段读取当日缓存并输出命中（缺缓存会提示先跑） |
 | 流水线 | `run_review_auto` 默认第 **2c** 步（约 30 秒），`--skip-news` 可关 |

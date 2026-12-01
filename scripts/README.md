@@ -26,7 +26,7 @@ py run.py download_hist_2024_2026 300
 |---|---|---|
 | `run_review_*` / `run_weekly_*` | 复盘与周报 | `review_auto`（一键）、`review_ths`（主引擎）、`weekly_review` |
 | `run_hithink_*` / `run_ths_*` | 同花顺数据（官方 API / 网页） | `hithink_sync`、`hithink_dump`、`ths_concepts` |
-| `run_pool_*` / `run_fin_metrics` / `run_review_index` | 数据运维 | `pool_history`、`pool_history_official` |
+| `run_pool_*` / `run_fin_metrics` / `run_review_index` | 数据运维 | `pool_history`、`pool_history_official`、`pool_backfill`（涨跌停池逐日回补 → 情绪温度） |
 | `run_*_study*` / `run_*_once` | 研究检验（F1~F12 等） | `pullback_study`、`walkforward`、`theme_verify` |
 | `download_*` / `warm_*` / `rebuild_*` | 批量下载与缓存重建 | `download_hist_2024_2026` |
 | `check_*` / `build_apk` / `gen_web_features` / `make_icons` / `audit_config_usage` / `sync_revision_index` | 工程工具 | `check_doc_conventions`（文档自检） |
