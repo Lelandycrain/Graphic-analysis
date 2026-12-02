@@ -69,3 +69,19 @@ def test_build_dispatch_and_bad_phase(monkeypatch):
     assert "周-情绪序列" in RB.build("weekly", "20261202") or "周-主线" in RB.build("weekly", "20261202")
     with pytest.raises(ValueError):
         RB.build("monthly", "20261202")
+
+
+def test_ensure_bars_budget_does_not_block(monkeypatch):
+    """补日线超预算 → 返回 False（不阻塞整篇），异常也返回 False。"""
+    import time
+
+    import src.data.review_bars as RBars
+
+    monkeypatch.setattr(RBars, "ensure_bars", lambda codes, date: time.sleep(3) or {})
+    monkeypatch.setattr(RBars, "clear_bars_cache", lambda: None)
+    t0 = time.time()
+    assert RB._ensure_bars_with_budget(["600001"], "20261202", budget=0.2) is False
+    assert time.time() - t0 < 2.0
+
+    monkeypatch.setattr(RBars, "ensure_bars", lambda codes, date: (_ for _ in ()).throw(RuntimeError("x")))
+    assert RB._ensure_bars_with_budget(["600001"], "20261202", budget=1) is False

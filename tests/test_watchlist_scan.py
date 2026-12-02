@@ -68,6 +68,17 @@ def test_is_fresh_guard():
     assert WS.is_fresh(df, last) is True
 
 
+def test_row_from_bars_rejects_stale_and_truncates():
+    df = _bars()
+    assert WS.row_from_bars("600001", df, as_of="20261202") is None      # 落后 >3 天 → 不出
+    last = df["date"].max().strftime("%Y%m%d")
+    r = WS.row_from_bars("600001", df, as_of=last)
+    assert r["as_of"] == "%s-%s-%s" % (last[:4], last[4:6], last[6:8])
+    mid = df["date"].iloc[-6].strftime("%Y%m%d")                        # 截断后仍 >=11 根
+    r2 = WS.row_from_bars("600001", df, as_of=mid)
+    assert r2["as_of"] == "%s-%s-%s" % (mid[:4], mid[4:6], mid[6:8])
+
+
 def test_assemble_excludes_when_not_hot():
     out = WS.assemble({"600001": _bars()}, shares={"600001": 2e7}, pools=_pools(),
                       hot_codes=["600002"], top=10)

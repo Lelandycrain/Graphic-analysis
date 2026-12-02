@@ -19,16 +19,23 @@
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 from typing import Any, Dict, Optional, Tuple
 
 import requests
 
+from src.config import PROJECT_ROOT
+
 EM_URL = ("https://emweb.securities.eastmoney.com/PC_HSF10/"
           "CapitalStockStructure/PageAjax")
 UA = {"User-Agent": "Mozilla/5.0",
       "Referer": "https://emweb.securities.eastmoney.com/"}
+CACHE_FILE = os.path.join(str(PROJECT_ROOT), "data", "cache", "free_shares.json")
+CACHE_DAYS = 30          # 自由流通股本季度才变，30 天内复用
 _CACHE: Dict[str, Tuple[Optional[float], Optional[str]]] = {}
+_LOADED = False
 
 
 def em_symbol(code: str) -> str:
@@ -61,14 +68,60 @@ def fetch_em_free_shares(code: str, timeout: int = 15,
         return None
 
 
+def _load_file() -> None:
+    """懒加载本地缓存（`data/cache/free_shares.json`）；超过 CACHE_DAYS 的条目忽略。"""
+    global _LOADED
+    if _LOADED:
+        return
+    _LOADED = True
+    try:
+        import datetime as _dt
+        with open(CACHE_FILE, encoding="utf-8") as fh:
+            raw = json.load(fh)
+        today = _dt.date.today()
+        for code, v in (raw or {}).items():
+            try:
+                d = _dt.date.fromisoformat(str(v.get("date"))[:10])
+            except Exception:  # noqa: BLE001
+                continue
+            if (today - d).days <= CACHE_DAYS and v.get("shares"):
+                _CACHE[str(code).zfill(6)] = (float(v["shares"]), v.get("basis") or "em_free")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _save_file(code: str, shares: Optional[float], basis: Optional[str]) -> None:
+    if not shares:
+        return
+    try:
+        import datetime as _dt
+        os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
+        data: Dict[str, Any] = {}
+        if os.path.exists(CACHE_FILE):
+            try:
+                with open(CACHE_FILE, encoding="utf-8") as fh:
+                    data = json.load(fh) or {}
+            except Exception:  # noqa: BLE001
+                data = {}
+        data[code] = {"shares": float(shares), "basis": basis,
+                      "date": _dt.date.today().isoformat()}
+        tmp = CACHE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(data, ensure_ascii=False, indent=1))
+        os.replace(tmp, CACHE_FILE)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def free_shares(code: str, prefer: str = "tushare") -> Tuple[Optional[float], Optional[str]]:
     """按优先级取自由流通股本 → (股数, 口径)。
 
     prefer="tushare"（默认）：有 token 用 `daily_basic.free_share`，否则退化到东财；
     prefer="em"：强制东财（调试/离线场景）。
-    结果按 code 缓存（同一进程内）。
+    结果按 code 缓存（**进程内 + `data/cache/free_shares.json`**，30 天有效）。
     """
     key = "".join(ch for ch in str(code or "") if ch.isdigit()).zfill(6)
+    _load_file()
     if key in _CACHE:
         return _CACHE[key]
     out: Tuple[Optional[float], Optional[str]] = (None, None)
@@ -81,6 +134,8 @@ def free_shares(code: str, prefer: str = "tushare") -> Tuple[Optional[float], Op
         if shares:
             out = (shares, "em_free")
     _CACHE[key] = out
+    if out[0]:
+        _save_file(key, out[0], out[1])
     return out
 
 

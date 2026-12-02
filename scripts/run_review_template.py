@@ -38,7 +38,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     ap.add_argument("--out-dir", default="output")
     ap.add_argument("--fast", action="store_true", help="资金面只取即时档（3/5/10/20 日跳过）")
     ap.add_argument("--no-float", action="store_true", help="跳过自由流通股本（观察池会为空）")
-    ap.add_argument("--max-candidates", type=int, default=60, help="观察池候选上限（热度榜前 N）")
+    ap.add_argument("--max-candidates", type=int, default=30, help="观察池候选上限（热度榜前 N）")
     ap.add_argument("--dry-run", action="store_true")
     return ap.parse_args(argv)
 

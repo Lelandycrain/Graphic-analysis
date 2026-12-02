@@ -207,9 +207,34 @@ def _hot_codes(limit: int = 200) -> List[str]:
     return out[:max(1, int(limit))]
 
 
-def sec_G(date: str = "", max_candidates: int = 60, with_float: bool = True,
+def _ensure_bars_with_budget(codes: List[str], date: str, budget: float = 60.0) -> bool:
+    """补日线到目标日，**最多等 budget 秒**；超时/异常都返回 False（不阻塞整篇）。
+
+    `ensure_bars` 内部逐只抓 THS（网络慢时会拖很久）；这里用 daemon 线程 + join(timeout)，
+    超时后照常往下走——没补到的票会被 `is_fresh` 拦掉并计入「过期跳过」。
+    """
+    import threading
+
+    from src.data import review_bars as RBars
+    box: Dict[str, Any] = {}
+
+    def _work() -> None:
+        try:
+            box["res"] = RBars.ensure_bars(codes, date)
+            RBars.clear_bars_cache()
+        except Exception as e:  # noqa: BLE001
+            box["err"] = type(e).__name__
+
+    t = threading.Thread(target=_work, daemon=True)
+    t.start()
+    t.join(max(1.0, float(budget)))
+    return not t.is_alive() and "err" not in box
+
+
+def sec_G(date: str = "", max_candidates: int = 30, with_float: bool = True,
           top: int = 40) -> Any:
-    """明日观察池：热度榜（日+小时合并 ≈1~200）→ 本地日线 + 池历史 + 自由流通股本 → 5 条件。"""
+    """明日观察池：热度榜（日+小时合并 ≈1~200）→ **补日线到目标日** → 本地日线 + 池历史 +
+    自由流通股本 → 5 条件筛选。"""
     if not H.enabled():
         return "（未取：热度榜需官方 API Key）"
     try:
@@ -219,12 +244,13 @@ def sec_G(date: str = "", max_candidates: int = 60, with_float: bool = True,
     if not codes:
         return "（无数据）"
     from src.data import name_cache as NC
+    _ensure_bars_with_budget(codes, date) if date else None
     pools = W.load_pools()
     bars = {}
     stale = 0
     for c in codes:
         df = WS.load_bars(c)
-        if df is None or not WS.is_fresh(df, date):
+        if df is None or not WS.is_fresh(df, date, max_lag_days=3):
             stale += 1
             continue
         bars[c] = df
@@ -240,10 +266,12 @@ def sec_G(date: str = "", max_candidates: int = 60, with_float: bool = True,
             shares = {}
     try:
         picked = WS.assemble(bars, names=NC.load_names(), shares=shares, pools=pools,
-                             hot_codes=codes, st_codes=NC.st_codes(), top=top)
+                             hot_codes=codes, st_codes=NC.st_codes(), top=top, as_of=date)
     except Exception as e:  # noqa: BLE001
         return _err(e)
+    as_of = sorted({r.get("as_of") for r in picked if r.get("as_of")})
     return {"候选": len(bars), "过期跳过": stale, "换手口径": basis,
+            "数据截至": ("、".join(as_of) if as_of else "—"),
             "观察池": [{"代码": r["code"], "名称": r.get("name"),
                         "10日涨幅%": round(float(r.get("pct10") or 0) * 100, 2)} for r in picked]
             or "（空：无同时满足条件）"}

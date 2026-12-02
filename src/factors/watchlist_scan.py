@@ -52,17 +52,30 @@ def is_fresh(df, as_of: Optional[str] = None, max_lag_days: int = 10) -> bool:
         return True
 
 
-def row_from_bars(code: str, df, name: str = "", window: int = W.POOL_WINDOW) -> Optional[Dict[str, Any]]:
-    """日线 → 单只候选行（pct10 / ma_bullish / listed_days / amounts / closes）。
+def row_from_bars(code: str, df, name: str = "", window: int = W.POOL_WINDOW,
+                  as_of: Optional[str] = None, max_lag_days: int = 3) -> Optional[Dict[str, Any]]:
+    """日线 → 单只候选行（pct10 / ma_bullish / listed_days / amounts / closes / as_of）。
 
-    · `pct10` 用**前复权收盘**环比（与项目其他模块一致），不足 11 根返回 None；
-    · `ma_bullish` 复用 `technical.add_indicators` 的严格口径（含 MA250，样本不足即 False）；
+    · `as_of`：分析日（YYYYMMDD）。给了就**截断到该日**再算，且若最后交易日落后
+      超过 `max_lag_days` 个自然日 → 返回 None（**不用旧数据冒充当日**）；
+    · `pct10` 用**前复权收盘**环比（close[-1]/close[-11]-1），不足 11 根返回 None；
+    · `ma_bullish` 复用 `technical.add_indicators` 的严格口径（含 MA250）；
     · `listed_days` 用**本地可见 K 线根数**近似（缓存起点 2019，老股恒 >120）。
     """
     try:
         if df is None or len(df) < 11:
             return None
-        out = add_indicators(df)
+        import pandas as pd
+        d = df.copy()
+        d["date"] = pd.to_datetime(d["date"])
+        d = d.sort_values("date")
+        if as_of is not None:
+            d = d[d["date"] <= pd.Timestamp(str(as_of))]
+            if len(d) < 11:
+                return None
+            if (pd.Timestamp(str(as_of)) - d["date"].max()).days > int(max_lag_days):
+                return None                      # 数据过期：宁可不出
+        out = add_indicators(d)
         close = out["close"].astype(float)
         last = float(close.iloc[-1])
         pct10 = last / float(close.iloc[-11]) - 1.0 if float(close.iloc[-11]) else None
@@ -70,6 +83,7 @@ def row_from_bars(code: str, df, name: str = "", window: int = W.POOL_WINDOW) ->
         tail = out.tail(max(1, int(window)))
         return {"code": str(code).zfill(6), "name": name or "",
                 "pct10": pct10, "ma_bullish": ma_ok, "listed_days": int(len(out)),
+                "as_of": str(out["date"].iloc[-1].date()),
                 "amounts": [float(x) if x == x else None for x in tail.get("amount", [])],
                 "closes": [float(x) if x == x else None for x in tail["close"]]}
     except Exception:  # noqa: BLE001
@@ -83,6 +97,7 @@ def assemble(bars: Mapping[str, Any], *,
              hot_codes: Iterable[str] = (),
              st_codes: Iterable[str] = (),
              window: int = W.POOL_WINDOW,
+             as_of: Optional[str] = None,
              **kw: Any) -> List[Dict[str, Any]]:
     """装配 → 直接调用 `watchlist.watchlist()` 输出观察池（按 10 日涨幅取前 N）。"""
     names = names or {}
@@ -93,7 +108,7 @@ def assemble(bars: Mapping[str, Any], *,
     turn: Dict[str, int] = {}
     for code, df in bars.items():
         c = str(code).zfill(6)
-        r = row_from_bars(c, df, names.get(c, ""), window=window)
+        r = row_from_bars(c, df, names.get(c, ""), window=window, as_of=as_of)
         if r is None:
             continue
         active[c] = W.active_days(c, pools)

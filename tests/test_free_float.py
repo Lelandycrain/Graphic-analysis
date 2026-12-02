@@ -5,9 +5,20 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.data import free_float as FF  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _isolate_cache(tmp_path, monkeypatch):
+    """每个用例都用临时缓存文件，**不污染 data/cache/free_shares.json**。"""
+    monkeypatch.setattr(FF, "CACHE_FILE", str(tmp_path / "free_shares.json"))
+    monkeypatch.setattr(FF, "_CACHE", {})
+    monkeypatch.setattr(FF, "_LOADED", False)
+    yield
 
 
 def test_em_symbol_mapping():
@@ -57,3 +68,10 @@ def test_free_shares_none_when_unavailable(monkeypatch):
     FF._CACHE.clear()
     assert FF.free_shares("600002", prefer="em") == (None, None)
     FF._CACHE.clear()
+
+
+def test_file_cache_roundtrip():
+    """自由流通股本落盘缓存（30 天有效）。"""
+    FF._save_file("600001", 5e7, "em_free")
+    FF._load_file()
+    assert FF._CACHE["600001"] == (5e7, "em_free")
