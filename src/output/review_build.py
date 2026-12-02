@@ -16,6 +16,7 @@ from src.data.sina_quotes import hq_quote, index_amount, index_snapshot
 from src.factors import sector_rank, ths_fund
 from src.factors import watchlist as W
 from src.factors import watchlist_scan as WS
+from src.output import commentary as CM
 from src.paper import holdings as HD
 
 
@@ -231,6 +232,26 @@ def _ensure_bars_with_budget(codes: List[str], date: str, budget: float = 60.0) 
     return not t.is_alive() and "err" not in box
 
 
+def _free_shares_with_budget(codes: List[str], budget: float = 45.0) -> Dict[str, Optional[float]]:
+    """批量取自由流通股本，**总预算 budget 秒**；超时用已拿到的部分（其余 None）。"""
+    import threading
+
+    from src.data import free_float as FF
+    out: Dict[str, Optional[float]] = {}
+
+    def _work() -> None:
+        for c in codes:
+            try:
+                out[c] = FF.free_shares(c)[0]
+            except Exception:  # noqa: BLE001
+                out[c] = None
+
+    t = threading.Thread(target=_work, daemon=True)
+    t.start()
+    t.join(max(1.0, float(budget)))
+    return dict(out)
+
+
 def sec_G(date: str = "", max_candidates: int = 30, with_float: bool = True,
           top: int = 40) -> Any:
     """明日观察池：热度榜（日+小时合并 ≈1~200）→ **补日线到目标日** → 本地日线 + 池历史 +
@@ -257,13 +278,8 @@ def sec_G(date: str = "", max_candidates: int = 30, with_float: bool = True,
     shares: Dict[str, Optional[float]] = {}
     basis = "未取"
     if with_float and bars:
-        try:
-            from src.data import free_float as FF
-            for c in bars:
-                shares[c] = FF.free_shares(c)[0]
-            basis = "em_free" if any(shares.values()) else "未取"
-        except Exception:  # noqa: BLE001
-            shares = {}
+        shares = _free_shares_with_budget(list(bars), budget=45.0)
+        basis = "em_free" if any(shares.values()) else "未取"
     try:
         picked = WS.assemble(bars, names=NC.load_names(), shares=shares, pools=pools,
                              hot_codes=codes, st_codes=NC.st_codes(), top=top, as_of=date)
@@ -284,9 +300,18 @@ def build_post(date: str = "", fast: bool = False, with_float: bool = True,
     data: Dict[str, Any] = {"date": date}
     data["A"] = sec_A(date)
     data["B"] = sec_B(date)
-    data["C"] = sec_C()
-    data["D"] = sec_D(fast=fast)
-    data["E"] = sec_E(date)
+    c_sec = sec_C()
+    if isinstance(c_sec, dict):
+        c_sec["读法"] = CM.comment_mainline(c_sec)
+    data["C"] = c_sec
+    d_sec = sec_D(fast=fast)
+    if isinstance(d_sec, dict):
+        d_sec["读法"] = CM.comment_funds(d_sec)
+    data["D"] = d_sec
+    e_sec = sec_E(date)
+    if isinstance(e_sec, dict):
+        e_sec["读法"] = CM.comment_loss(e_sec)
+    data["E"] = e_sec
     data["F"] = sec_F()
     data["G"] = sec_G(date, max_candidates=max_candidates, with_float=with_float)
     data["H"] = "（未取：消息面分级待接入）"

@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.30 | 涨跌停池回补 + 情绪温度改用收盘口径（修掉「盘中快照当收盘」的判定翻转）。① 新增 scripts/run_pool_backfill.py：用官方 special-data… |
 | v7.31 | 挂进自动链路 + 盘中守卫 + 双端点对照入档。① run_review_auto 新增 ①'' 步 pool_backfill --days 3（官方序列之后、主复盘之前），… |
 | v7.32 | 按官方原文统一「无涨跌幅限制」免限天数（沪深主板 1 → 5）+ 新增项目级口径 skill：① 原文依据：上交所 3.3.13 / 深交所 3.3.13「首次公开发行上市后前… |
 | v7.33 | 能力矩阵入档 + 补 3 个官方端点 + ST 名单零请求化。① A1：新增 skill 参考 references/capability-matrix.md（问财 28 项 … |
 | v7.34 | 中短线复盘模板固化（P0~P5）：口径确认 + 6 个新模块 + 编排/CLI/渲染。① P0 实测确认：/funds/ggzjl/ 即时 11 列（含换手率/成交额/大单流入… |
+| v7.35 | 复盘模板 HTML 工程化 + 「读法」规则化（选项 b：可复算，无大模型）。① 新增 src/output/report_html.py（render_html(data)）… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1390,9 +1390,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **G 观察池规则** | **`src/factors/watchlist.py`** | `active_days()`（近 N 日涨停或炸板天数）/ `turnover_series()` / `turnover_days()` / `watchlist()`（5 条件 + 10 日涨幅前 40）/ `load_pools()`（`limit_pool/*.json` 的 `{total,item}` 结构） |
 | **G 数据装配** | **`src/factors/watchlist_scan.py`** | `load_bars()`（**优先 `review_bars` 的 `_THS`**）/ `is_fresh()`（过期拦截）/ `row_from_bars()`（pct10/ma_bullish/listed_days）/ `assemble()` |
 | **F 持仓来源** | **`src/paper/holdings.py`** | `load_holdings()`（纸面账户）/ `load_manual()`+`save_manual()`（`data/cache/paper/holdings_manual.json`）/ `view_holdings()`（合并视图，只影响展示不写回账本） |
-| **复盘模板渲染** | **`src/output/report_template.py`** | `render(data, "txt"\|"md")` / `save()`：固定顺序「关键信息→一句话结论→A~H」，支持 str/list/dict/list[dict] 表格 |
-| **复盘模板编排** | **`src/output/review_build.py`** | `sec_A~sec_G` + `summarise()`（规则结论）+ `build_post/pre/intra/weekly` / `build()`；每段独立降级（失败写「未取」不中断） |
-| **复盘模板 CLI** | **`scripts/run_review_template.py`** | `--phase post\|pre\|intra\|weekly`、`--fast`、`--no-float`、`--max-candidates`、`--dry-run`；产物 `output/review_template_<date>.txt/.md` |
+| **复盘模板渲染** | **`src/output/report_template.py`** | `render(data, "txt"\|"md")` / `save()`：固定顺序「关键信息→一句话结论→A~H」，支持 str/list/dict/list[dict] 表格；`save()` 同时写 `.txt/.md/.html` |
+| **复盘模板 HTML** | **`src/output/report_html.py`** | `render_html(data)`：与 txt/md 共用同一 `data`，单文件内联 CSS（hero/TOC/指标卡/链路/芯片/双列表格/阶段卡/风险框），零外部依赖；`**粗体**` → `<b>` |
+| **复盘「读法」规则** | **`src/output/commentary.py`** | `comment_mainline()`（同族前缀 ≥3 → 主线级别）/ `comment_funds()`（3 日与 20 日同向、5 日回吐）/ `comment_loss()`（跌停/炸板分档）——纯规则，无大模型，可复算 |
+| **复盘模板编排** | **`src/output/review_build.py`** | `sec_A~sec_G` + `summarise()`（规则结论）+ `build_post/pre/intra/weekly` / `build()`；每段独立降级（失败写「未取」不中断）；G 段股本 45 秒预算 |
+| **复盘模板 CLI** | **`scripts/run_review_template.py`** | `--phase post\|pre\|intra\|weekly`、`--fast`、`--no-float`、`--max-candidates`、`--dry-run`；产物 `output/review_template_<date>.txt/.md/.html` |
 
 | 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |

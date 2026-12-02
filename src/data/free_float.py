@@ -57,7 +57,7 @@ def parse_em_free_shares(text: str) -> Optional[float]:
         return None
 
 
-def fetch_em_free_shares(code: str, timeout: int = 15,
+def fetch_em_free_shares(code: str, timeout: int = 8,
                          session: Optional[Any] = None) -> Optional[float]:
     """东财 F10 自由流通股本（**非限售口径**）；失败返回 None，不抛。"""
     try:

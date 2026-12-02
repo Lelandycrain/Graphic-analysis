@@ -1,0 +1,73 @@
+# -*- coding: utf-8 -*-
+"""HTML 渲染：结构、自包含、组件与降级。"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from src.output import report_html as RH  # noqa: E402
+
+DATA = {
+    "date": "20261202",
+    "key_info": ["涨停 83 / 炸板 29"],
+    "conclusion": "缩量普涨，只做主线低吸。",
+    "A": {"指数": "上证 +0.40% ｜ 深成 +0.55%",
+          "成交额": "沪深京 18350 亿（沪深 18183 亿）",
+          "涨停/封板率/连板": "涨停 83 ｜ 炸板 29 ｜ 封板率 74.1% ｜ 连板 12 ｜ 最高 6 板"},
+    "B": {"梯队形态": "连续", "明细(2板以上)": [
+        {"板数": 6, "代码": "002197", "名称": "证通电子", "题材": "算力", "首封": "13:15", "封单(亿)": 0.06}]},
+    "C": {"读法": "华为系 4 个概念同时进入前 10——按**主线级别**对待。",
+          "概念": {"涨幅Top": [{"名称": "华为昇腾", "涨跌幅%": 6.56}],
+                   "跌幅Top": [{"名称": "金属钴", "涨跌幅%": -0.92}]},
+          "行业": {"涨幅Top": [{"名称": "彩电", "涨跌幅%": 5.99}], "跌幅Top": []},
+          "特色指数": "（未取：无权限）"},
+    "D": {"读法": "3 日与 20 日同向。",
+          "行业-即时": {"净流入Top": [{"名称": "IT服务", "净额(亿)": 26.46}],
+                        "净流出Top": [{"名称": "电池", "净额(亿)": -27.26}]},
+          "行业-3日": {"净流入Top": [{"名称": "半导体", "净额(亿)": 239.59}],
+                       "净流出Top": []}},
+    "E": {"跌停": "1 只", "炸板": "29 只", "读法": "亏钱效应不重。",
+          "炸板明细(前10)": [{"代码": "300369", "名称": "绿盟科技", "开板次数": 9}]},
+    "F": {"来源": "paper", "持仓": [{"代码": "001326", "股数": 1800, "成本": 56.56,
+                                    "现价": 64.3, "涨跌幅%": 2.08, "覆盖": "纸面"}]},
+    "G": {"候选": 30, "过期跳过": 0, "换手口径": "em_free", "数据截至": "2026-12-02",
+          "观察池": [{"代码": "002579", "名称": "中京电子", "10日涨幅%": 102.26}]},
+    "H": "（未取：消息面分级待接入）",
+}
+
+
+def test_html_is_self_contained_and_structured():
+    h = RH.render_html(DATA)
+    assert h.startswith("<!DOCTYPE html>")
+    assert 'class="hero"' in h and 'class="toc"' in h
+    for anchor in ("a", "b", "c", "d", "e", "f", "g", "h"):
+        assert 'id="%s"' % anchor in h
+    assert "<table" in h and "证通电子" in h
+    assert "<link" not in h and "src=" not in h          # 无外部资源
+
+
+def test_html_components():
+    h = RH.render_html(DATA)
+    assert "上证" in h and "+0.40%" in h                   # 指数卡
+    assert "18,350" in h or "18350" in h                  # 成交额卡
+    assert "华为昇腾" in h and "cat" in h                  # 概念芯片
+    assert "降杠杆" not in h                              # 读法来自数据
+    assert "半导体 +239.59亿" in h or "半导体 +239.59" in h  # D 段
+    assert "绿盟科技" in h and "开板次数" in h              # E 表
+    assert "+13.68%" in h                                  # F 浮动盈亏
+    assert "em_free" in h and "中京电子" in h              # G
+    assert "未取" in h                                     # H
+    assert "<b>主线级别</b>" in h and "**主线级别**" not in h  # 读法粗体转 HTML
+
+
+def test_html_skips_missing_sections():
+    h = RH.render_html({"date": "20261202", "conclusion": "只有结论"})
+    assert 'id="a"' not in h and 'id="h"' not in h
+    assert "只有结论" in h
+
+
+def test_html_escapes_text():
+    h = RH.render_html({"date": "20261202", "conclusion": "<script>x</script>"})
+    assert "<script>" not in h and "&lt;script&gt;" in h

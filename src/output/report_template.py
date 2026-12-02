@@ -94,12 +94,13 @@ def render(data: Mapping[str, Any], fmt: str = "txt") -> str:
         lines.append("## " + title if fmt == "md" else "【%s】" % title)
         lines += _value_lines(data[key], fmt)
         lines.append("")
-    return "\n".join(lines).rstrip() + "\n"
+    text = "\n".join(lines).rstrip() + "\n"
+    return text.replace("**", "") if fmt == "txt" else text
 
 
 def save(data: Mapping[str, Any], date: str = "", out_dir: str = "output",
          prefix: str = "review_template") -> Dict[str, str]:
-    """同时写 `.txt` 与 `.md`，返回 {"txt": ..., "md": ...}。"""
+    """同时写 `.txt` / `.md` / `.html`，返回 {"txt":..., "md":..., "html":...}。"""
     d = str(date or data.get("date") or "")
     if not d:
         raise ValueError("缺少 date")
@@ -110,4 +111,12 @@ def save(data: Mapping[str, Any], date: str = "", out_dir: str = "output",
         with io.open(p, "w", encoding="utf-8", newline="") as fh:
             fh.write(render(dict(data, date=d), fmt=fmt))
         paths[fmt] = p
+    try:
+        from src.output.report_html import render_html
+        p_html = os.path.join(out_dir, "%s_%s.html" % (prefix, d))
+        with io.open(p_html, "w", encoding="utf-8", newline="") as fh:
+            fh.write(render_html(dict(data, date=d)))
+        paths["html"] = p_html
+    except Exception:  # noqa: BLE001  HTML 失败不影响 txt/md
+        pass
     return paths

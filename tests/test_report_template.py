@@ -59,3 +59,10 @@ def test_save_writes_txt_and_md(tmp_path):
     assert paths["md"].endswith("review_template_20261202.md")
     assert "关键信息" in Path(paths["txt"]).read_text(encoding="utf-8")
     assert "## 关键信息" in Path(paths["md"]).read_text(encoding="utf-8")
+    assert paths["html"].endswith("review_template_20261202.html")
+    assert "<!DOCTYPE html>" in Path(paths["html"]).read_text(encoding="utf-8")
+
+
+def test_txt_strips_markdown_bold():
+    txt = RT.render({"date": "20261202", "C": {"读法": "按**主线级别**对待"}}, fmt="txt")
+    assert "**" not in txt and "主线级别" in txt
