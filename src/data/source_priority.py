@@ -34,7 +34,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Tuple
 
-SOURCE_ORDER = ("ths", "em", "sina", "tencent", "baostock", "other")
+SOURCE_ORDER = ("ths", "em", "sina", "tencent", "baostock", "akshare", "tushare", "other")
 
 LABEL = {
     "ths": "同花顺",
@@ -42,6 +42,8 @@ LABEL = {
     "sina": "新浪",
     "tencent": "腾讯",
     "baostock": "baostock",
+    "akshare": "AKShare",
+    "tushare": "Tushare",
     "other": "其他",
 }
 
@@ -55,6 +57,10 @@ FIELDS: Dict[str, Dict] = {
     "当日成交额": {"prefer": ("ths",), "allow": ("ths", "sina"), "need_reason": True},  # THS today.js
     "行业概念地域": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "板块资金流": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    # v7.34：同花顺网页 ggzjl/gnzjl/hyzjl，均支持 即时/3/5/10/20 日（ths_fund.fetch_fund_flow）
+    "个股资金流": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    # 自由流通股本：Tushare `daily_basic.free_share`（真自由流通）→ 东财 F10 FREE_SHARES（非限售，近似）
+    "自由流通股本": {"prefer": ("tushare",), "allow": ("tushare", "em"), "need_reason": True},
     "龙虎榜": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "个股日线": {"prefer": ("ths",), "allow": ("ths", "baostock", "tencent"), "need_reason": True},
     # —— THS 不可用（允许降级，须写理由）——

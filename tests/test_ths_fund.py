@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """同花顺资金面解析（无需登录的服务端表格）。"""
-from src.factors.ths_fund import parse_fund_table, parse_longhu
+from src.factors.ths_fund import (fetch_fund_flow, fund_url, parse_fund_table,
+                                  parse_longhu, parse_period_fund, parse_stock_fund)
 
 FUND_HTML = """
 <table class="m-table"><thead><tr><th>序号</th><th>行业</th><th>行业指数</th><th>涨跌幅</th>
@@ -52,3 +53,73 @@ def test_parse_fund_ignores_other_tables():
 
 def test_parse_longhu_empty():
     assert parse_longhu("") == []
+
+
+STOCK_HTML = """
+<table class="m-table"><thead><tr><th>序号</th><th>股票代码</th><th>股票简称</th>
+<th>最新价</th><th>涨跌幅</th><th>换手率</th><th>流入资金(元)</th><th>流出资金(元)</th>
+<th>净额(元)</th><th>成交额(元)</th><th>大单流入(元)</th></tr></thead><tbody>
+<tr><td>1</td><td>688845</td><td>傲拓科技</td><td>75.66</td><td>316.17%</td><td>75.44%</td>
+<td>8.38亿</td><td>7.67亿</td><td>7037.64万</td><td>16.05亿</td><td>3.32亿</td></tr>
+<tr><td>2</td><td>300366</td><td>创意信息</td><td>7.19</td><td>20.03%</td><td>20.86%</td>
+<td>2.14亿</td><td>5.24亿</td><td>-3.10亿</td><td>7.39亿</td><td>1.44亿</td></tr>
+</tbody></table>
+"""
+
+PERIOD_HTML = """
+<table class="m-table"><thead><tr><th>序号</th><th>股票代码</th><th>股票简称</th>
+<th>最新价</th><th>阶段涨跌幅</th><th>连续换手率</th><th>资金流入净额(元)</th></tr></thead><tbody>
+<tr><td>1</td><td>688845</td><td>傲拓科技</td><td>75.66</td><td>316.17%</td><td>75.44%</td><td>7037.64万</td></tr>
+<tr><td>2</td><td>688489</td><td>三未信安</td><td>34.59</td><td>53.94%</td><td>29.46%</td><td>-1.57亿</td></tr>
+</tbody></table>
+"""
+
+
+def test_parse_stock_fund_columns_and_units():
+    rows = parse_stock_fund(STOCK_HTML)
+    assert len(rows) == 2
+    a = rows[0]
+    assert a["code"] == "688845" and a["name"] == "傲拓科技"
+    assert a["pct"] == 316.17 and a["turnover"] == 75.44
+    assert a["inflow"] == 8.38 and a["outflow"] == 7.67
+    assert abs(a["net"] - 0.703764) < 1e-9          # 万 → 亿
+    assert a["amount"] == 16.05
+    assert rows[1]["net"] == -3.10
+
+
+def test_parse_period_fund_has_no_in_out_split():
+    rows = parse_period_fund(PERIOD_HTML)
+    assert len(rows) == 2
+    assert rows[0]["code"] == "688845"
+    assert rows[0]["pct"] == 316.17 and rows[0]["cum_turnover"] == 75.44
+    assert abs(rows[0]["net"] - 0.703764) < 1e-9
+    assert "inflow" not in rows[0]
+
+
+def test_fund_url_instant_vs_period():
+    assert fund_url("stock", 0) == \
+        "https://data.10jqka.com.cn/funds/ggzjl/field/je/order/desc/page/1/"
+    assert fund_url("stock", 5, order="asc", page=2) == \
+        "https://data.10jqka.com.cn/funds/ggzjl/board/5/field/je/order/asc/page/2/"
+    assert fund_url("concept", 3).endswith("/funds/gnzjl/board/3/field/je/order/desc/page/1/")
+
+
+def test_fetch_fund_flow_dispatch(monkeypatch):
+    """kind/period 决定 URL 与解析器（不联网）。"""
+    seen = []
+
+    class R:
+        def __init__(self, text):
+            self.text, self.encoding = text, "gbk"
+
+    def fake_get(url, **kw):
+        seen.append(url)
+        return R(STOCK_HTML if "ggzjl" in url and "board" not in url else PERIOD_HTML)
+
+    monkeypatch.setattr("src.factors.ths_fund.requests.get", fake_get)
+    rows = fetch_fund_flow("stock", pages=1)
+    assert rows[0]["code"] == "688845" and "board" not in seen[0]
+    seen.clear()
+    rows2 = fetch_fund_flow("stock", pages=1, period=3)
+    assert "board/3" in seen[0] and "cum_turnover" in rows2[0]
+

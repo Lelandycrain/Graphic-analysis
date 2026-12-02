@@ -1,0 +1,354 @@
+# -*- coding: utf-8 -*-
+"""复盘模板「数据编排」：把已有取数模块拼成 `report_template.render()` 需要的 dict。
+
+原则：
+    · 每段独立 try/except：失败只影响该段（写「（未取：原因）」），不中断整篇；
+    · 不编造：取不到写 None/「—」，**不补 0**；
+    · 不落盘（落盘在 `scripts/run_review_template.py`）；
+    · 官方 Key 缺失时，依赖官方的段自动降级为「未取」，其余段照常出。
+"""
+from __future__ import annotations
+
+from typing import Any, Dict, List, Optional
+
+from src.data import hithink as H
+from src.data.sina_quotes import hq_quote, index_amount, index_snapshot
+from src.factors import sector_rank, ths_fund
+from src.factors import watchlist as W
+from src.factors import watchlist_scan as WS
+from src.paper import holdings as HD
+
+
+def _err(e: Exception) -> str:
+    return "（未取：%s）" % type(e).__name__
+
+
+def _code(it: Dict[str, Any]) -> str:
+    for k in ("ticker", "code", "stock_code", "thscode"):
+        v = it.get(k)
+        if v:
+            return "".join(ch for ch in str(v) if ch.isdigit()).zfill(6)
+    return ""
+
+
+def _pct(x: Any) -> Optional[float]:
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def sec_A(date: str = "") -> Dict[str, Any]:
+    """大盘与情绪：指数 / 成交额 / 涨停-封板率-连板（官方 statistics）。"""
+    out: Dict[str, Any] = {}
+    try:
+        idx = index_snapshot() or {}
+        if idx:
+            out["指数"] = " ｜ ".join("%s %+.2f%%" % (k, float(v.get("pct") or 0))
+                                     for k, v in idx.items())
+    except Exception as e:  # noqa: BLE001
+        out["指数"] = _err(e)
+    try:
+        amt = index_amount() or {}
+        if amt.get("total"):
+            out["成交额"] = "沪深京 %.0f 亿（沪深 %.0f 亿）" % (amt["total"], amt.get("hs") or 0)
+    except Exception as e:  # noqa: BLE001
+        out["成交额"] = _err(e)
+    try:
+        if not H.enabled():
+            out["涨停/封板率/连板"] = "（未取：未配置官方 API Key）"
+        else:
+            st = H.limit_up_statistics(date) or {}
+            zt = st.get("limit_up_stock_count")
+            sr = _pct(st.get("seal_rate"))
+            cnt = {x.get("board_level"): int(x.get("stock_count") or 0)
+                   for x in (st.get("page_boards") or [])}
+            lb = sum(cnt.get(k, 0) for k in ("two", "three", "four", "five_plus"))
+            ex = [int(x.get("board_num") or 0) for x in (st.get("exact_boards") or [])]
+            out["涨停/封板率/连板"] = "涨停 %s ｜ 炸板 %s ｜ 封板率 %s ｜ 连板 %s ｜ 最高 %s 板" % (
+                zt if zt is not None else "—",
+                st.get("open_stock_count") if st.get("open_stock_count") is not None else "—",
+                ("%.1f%%" % (sr * 100)) if sr is not None else "—", lb or "—",
+                max(ex) if ex else "—")
+    except Exception as e:  # noqa: BLE001
+        out["涨停/封板率/连板"] = _err(e)
+    return out
+
+
+def sec_B(date: str = "", cap: int = 30) -> Any:
+    """连板梯队：按板数降序、同板按首封时间升序；并给梯队形态。"""
+    if not H.enabled():
+        return "（未取：未配置官方 API Key）"
+    try:
+        rows = H.limit_up_pool(date) or []
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+    if not rows:
+        return "（无数据）"
+    rows.sort(key=lambda r: (-int(r.get("continue_day_cnt") or 0),
+                             str(r.get("limit_up_time") or "99:99")))
+    dist: Dict[int, int] = {}
+    for r in rows:
+        n = int(r.get("continue_day_cnt") or 1)
+        dist[n] = dist.get(n, 0) + 1
+    hs = [n for n in sorted(dist) if n >= 2]
+    broken = bool(hs) and max(hs) >= 4 and any(n not in hs for n in range(2, max(hs)))
+    ladder = [r for r in rows if int(r.get("continue_day_cnt") or 1) >= 2]
+    table = [{"板数": int(r.get("continue_day_cnt") or 1), "代码": r.get("ticker"),
+              "名称": r.get("name"), "题材": (r.get("limit_up_reason") or "")[:18],
+              "首封": r.get("limit_up_time"),
+              "封单(亿)": round(float(r.get("seal_money") or 0) / 1e8, 2)}
+             for r in ladder[:cap]]
+    return {"梯队形态": "%s（%s）｜首板 %d 家" % (
+                "断层" if broken else "连续",
+                "、".join("%d板%d家" % (n, dist[n]) for n in hs) or "无2板以上",
+                dist.get(1, 0)),
+            "明细(2板以上)": table or "（无）"}
+
+
+def sec_C(top: int = 10, bottom: int = 5) -> Dict[str, Any]:
+    """主线题材：行业 / 概念 / 特色指数 的涨幅 Top 与跌幅 Top（官方指数快照）。"""
+    out: Dict[str, Any] = {}
+    try:
+        ranked = sector_rank.rank_multi(("industry", "cn_concept", "tszs"),
+                                        top=top, bottom=bottom)
+    except Exception as e:  # noqa: BLE001
+        return {"板块排名": _err(e)}
+    for tag, title in (("industry", "行业"), ("cn_concept", "概念"), ("tszs", "特色指数")):
+        d = ranked.get(tag) or {}
+        if not d.get("total"):
+            out[title] = "（未取：无数据或无权限）"
+            continue
+        out[title] = {"涨幅Top": [{"名称": x["name"], "涨跌幅%": round(x["pct"], 2)}
+                                  for x in d.get("top") or []],
+                      "跌幅Top": [{"名称": x["name"], "涨跌幅%": round(x["pct"], 2)}
+                                  for x in d.get("bottom") or []]}
+    return out
+
+
+def sec_D(fast: bool = False, top: int = 5) -> Dict[str, Any]:
+    """资金面：行业/概念 × 即时/3/5/10/20 日 —— 净流入 Top 与净流出 Top。"""
+    out: Dict[str, Any] = {}
+    periods = (0,) if fast else (0, 3, 5, 10, 20)
+    for kind, title in (("industry", "行业"), ("concept", "概念")):
+        for p in periods:
+            label = "即时" if p == 0 else "%d日" % p
+            try:
+                up = ths_fund.fetch_fund_flow(kind, 1, "desc", "je", p)[:top]
+                dn = ths_fund.fetch_fund_flow(kind, 1, "asc", "je", p)[:top]
+            except Exception as e:  # noqa: BLE001
+                out["%s-%s" % (title, label)] = _err(e)
+                continue
+            out["%s-%s" % (title, label)] = {
+                "净流入Top": [{"名称": x.get("name"), "净额(亿)": x.get("net")} for x in up],
+                "净流出Top": [{"名称": x.get("name"), "净额(亿)": x.get("net")} for x in dn]}
+    return out
+
+
+def sec_E(date: str = "", cap: int = 10) -> Any:
+    """亏钱效应：跌停/炸板家数 + 炸板集中题材 + 明细（官方池）。"""
+    if not H.enabled():
+        return "（未取：未配置官方 API Key）"
+    try:
+        dn = H.limit_down_pool(date) or []
+        zb = H.limit_break_pool(date) or []
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+    out: Dict[str, Any] = {"跌停": "%d 只" % len(dn), "炸板": "%d 只" % len(zb)}
+    reasons: Dict[str, int] = {}
+    for r in zb:
+        k = str(r.get("limit_up_reason") or r.get("reason") or "未标注").split("+")[0]
+        reasons[k] = reasons.get(k, 0) + 1
+    if reasons and set(reasons) != {"未标注"}:
+        out["炸板集中题材"] = "、".join("%s %d" % (k, v) for k, v in
+                                     sorted(reasons.items(), key=lambda x: -x[1])[:5])
+    if zb:
+        out["炸板明细(前%d)" % cap] = [{"代码": r.get("ticker"), "名称": r.get("name"),
+                                       "开板次数": r.get("open_times")} for r in zb[:cap]]
+    return out
+
+
+def sec_F() -> Any:
+    """持仓诊断：纸面账户 + 手动覆盖，补现价/涨跌幅/来源。"""
+    try:
+        rows, src = HD.view_holdings()
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+    if not rows:
+        return "（空仓）"
+    try:
+        q = hq_quote([r["code"] for r in rows]) or {}
+    except Exception:  # noqa: BLE001
+        q = {}
+    table = []
+    for r in rows:
+        it = q.get(r["code"]) or {}
+        table.append({"代码": r["code"], "股数": r.get("shares"),
+                      "成本": r.get("avg_cost"), "现价": it.get("price"),
+                      "涨跌幅%": _pct(it.get("pct")),
+                      "覆盖": "手动" if r.get("override") else "纸面"})
+    return {"来源": src, "持仓": table}
+
+
+def _hot_codes(limit: int = 200) -> List[str]:
+    """热度榜代码：单次上限 100 → 用「日榜 100 + 小时榜 100」合并近似 1~200（去重保序）。"""
+    out: List[str] = []
+    for period in ("day", "hour"):
+        try:
+            rows = H.hot_stock_list(period, 100) or []
+        except Exception:  # noqa: BLE001
+            continue
+        for it in rows:
+            c = _code(it)
+            if c and c not in out:
+                out.append(c)
+        if len(out) >= limit:
+            break
+    return out[:max(1, int(limit))]
+
+
+def sec_G(date: str = "", max_candidates: int = 60, with_float: bool = True,
+          top: int = 40) -> Any:
+    """明日观察池：热度榜（日+小时合并 ≈1~200）→ 本地日线 + 池历史 + 自由流通股本 → 5 条件。"""
+    if not H.enabled():
+        return "（未取：热度榜需官方 API Key）"
+    try:
+        codes = _hot_codes(200)[:max(1, int(max_candidates))]
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+    if not codes:
+        return "（无数据）"
+    from src.data import name_cache as NC
+    pools = W.load_pools()
+    bars = {}
+    stale = 0
+    for c in codes:
+        df = WS.load_bars(c)
+        if df is None or not WS.is_fresh(df, date):
+            stale += 1
+            continue
+        bars[c] = df
+    shares: Dict[str, Optional[float]] = {}
+    basis = "未取"
+    if with_float and bars:
+        try:
+            from src.data import free_float as FF
+            for c in bars:
+                shares[c] = FF.free_shares(c)[0]
+            basis = "em_free" if any(shares.values()) else "未取"
+        except Exception:  # noqa: BLE001
+            shares = {}
+    try:
+        picked = WS.assemble(bars, names=NC.load_names(), shares=shares, pools=pools,
+                             hot_codes=codes, st_codes=NC.st_codes(), top=top)
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+    return {"候选": len(bars), "过期跳过": stale, "换手口径": basis,
+            "观察池": [{"代码": r["code"], "名称": r.get("name"),
+                        "10日涨幅%": round(float(r.get("pct10") or 0) * 100, 2)} for r in picked]
+            or "（空：无同时满足条件）"}
+
+
+# ---------------------------------------------------------------- 时段编排
+def build_post(date: str = "", fast: bool = False, with_float: bool = True,
+               max_candidates: int = 60) -> Dict[str, Any]:
+    """盘后：A → H 全量（关键信息/结论由 `summarise` 规则生成）。"""
+    data: Dict[str, Any] = {"date": date}
+    data["A"] = sec_A(date)
+    data["B"] = sec_B(date)
+    data["C"] = sec_C()
+    data["D"] = sec_D(fast=fast)
+    data["E"] = sec_E(date)
+    data["F"] = sec_F()
+    data["G"] = sec_G(date, max_candidates=max_candidates, with_float=with_float)
+    data["H"] = "（未取：消息面分级待接入）"
+    data["key_info"], data["conclusion"] = summarise(data)
+    return data
+
+
+def _digits(s: Any) -> Optional[int]:
+    d = "".join(ch for ch in str(s or "") if ch.isdigit())
+    return int(d) if d else None
+
+
+def summarise(data: Dict[str, Any]) -> tuple:
+    """由 A/E/F 的关键读数生成「关键信息」与「一句话结论」（规则模板，无大模型）。"""
+    a = data.get("A") if isinstance(data.get("A"), dict) else {}
+    bits: List[str] = []
+    for k in ("指数", "成交额", "涨停/封板率/连板"):
+        if a.get(k):
+            bits.append("%s：%s" % (k, a[k]))
+    e = data.get("E") if isinstance(data.get("E"), dict) else {}
+    if e.get("跌停"):
+        bits.append("跌停 %s ｜ 炸板 %s" % (e.get("跌停"), e.get("炸板")))
+    f = data.get("F")
+    if isinstance(f, dict) and isinstance(f.get("持仓"), list):
+        bits.append("持仓 %d 只（来源 %s）" % (len(f["持仓"]), f.get("来源")))
+    concl = "（结论待补：A 段数据不足）"
+    try:
+        zt = _digits(str(a.get("涨停/封板率/连板") or "").split("涨停")[-1].split("｜")[0])
+        dt_n = _digits(e.get("跌停")) or 0
+        if dt_n >= 30:
+            concl = "跌停 %d 家，退潮加速——降仓/空仓，不接力。" % dt_n
+        elif zt is not None and zt >= 100:
+            concl = "涨停 %d 家，情绪偏热——只做主线，不追高位。" % zt
+        elif zt is not None:
+            concl = "涨停 %d 家，结构性行情——按主线低吸、控仓位。" % zt
+    except Exception:  # noqa: BLE001
+        pass
+    return bits, concl
+
+
+def build_pre(date: str = "") -> Dict[str, Any]:
+    """盘前：隔夜外围 + 竞价（竞价需 9:15–9:25 且官方 Key，否则标未取）。"""
+    data: Dict[str, Any] = {"date": date}
+    try:
+        from src.data.market_flow import fetch_overseas
+        data["盘前-隔夜外围"] = fetch_overseas()
+    except Exception as e:  # noqa: BLE001
+        data["盘前-隔夜外围"] = _err(e)
+    data["盘前-竞价"] = "（未取：需 9:15–9:25 且官方 Key，本次未调用）"
+    data["key_info"] = ["盘前只做校准：确认今日走哪个剧本（延续/反转）"]
+    data["conclusion"] = "（盘前结论：以 9:25 竞价与开盘 5 分钟为准）"
+    return data
+
+
+def build_intra(date: str = "") -> Dict[str, Any]:
+    """盘中：涨停池 + 板块涨幅 + 持仓实时（轻量）。"""
+    data: Dict[str, Any] = {"date": date}
+    data["盘中-涨停池"] = sec_B(date, cap=20)
+    data["盘中-板块"] = sec_C(top=5, bottom=3)
+    data["盘中-持仓"] = sec_F()
+    data["key_info"] = ["盘中只看：主线是否延续、持仓是否破位"]
+    data["conclusion"] = "（盘中结论：以实时主线与持仓强弱为准）"
+    return data
+
+
+def build_weekly(date: str = "") -> Dict[str, Any]:
+    """周复盘：读 sentiment_history.csv 最近 5 个交易日（T/ΔT/阶段）。"""
+    data: Dict[str, Any] = {"date": date}
+    rows: List[Dict[str, Any]] = []
+    try:
+        import pandas as pd
+        df = pd.read_csv("data/cache/sentiment_history.csv")
+        cols = [c for c in ("date", "zt", "zb", "seal_rate", "lianban", "max_board",
+                            "temperature", "delta", "stage") if c in df.columns]
+        rows = df[cols].tail(5).to_dict("records") if cols else []
+    except Exception as e:  # noqa: BLE001
+        data["周-情绪序列"] = _err(e)
+    if rows:
+        data["周-情绪序列"] = rows
+    data["周-主线"] = sec_C(top=5, bottom=3)
+    data["key_info"] = ["周复盘看：情绪 T/ΔT 的趋势方向，而非单日读数"]
+    data["conclusion"] = "（周结论：见情绪序列表）"
+    return data
+
+
+BUILDERS = {"post": build_post, "pre": build_pre,
+            "intra": build_intra, "weekly": build_weekly}
+
+
+def build(phase: str = "post", date: str = "", **kw: Any) -> Dict[str, Any]:
+    if phase not in BUILDERS:
+        raise ValueError("phase ∈ %s" % (tuple(BUILDERS),))
+    return BUILDERS[phase](date, **kw)

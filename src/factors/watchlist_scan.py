@@ -1,0 +1,104 @@
+# -*- coding: utf-8 -*-
+"""G 观察池「数据装配」：把本地日线 / 池历史 / 热度 / 自由流通股本拼成 `watchlist` 的输入。
+
+分工：
+    · 纯规则在 `src/factors/watchlist.py`（无 I/O，可单测）；
+    · 本模块只做**取数与字段拼装**（读 `data/cache`，不联网）。
+调用方（后续 `run_review_template`）传热度榜与池历史，离线即可跑。
+"""
+from __future__ import annotations
+
+import os
+import pickle
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence
+
+from src.factors import watchlist as W
+from src.factors.technical import add_indicators
+
+HIST_DIR = os.path.join("data", "cache", "bulk_hist")
+
+
+def load_bars(code: str, hist_dir: str = HIST_DIR):
+    """读本地日线：**优先 `review_bars.load_bars`（只取 `_THS` 前复权）**，再退化到 plain pkl。
+
+    背景：`bulk_hist` 里有两代文件 —— `{code}.pkl`（2019-2023 旧）与
+    `{code}_THS{YYYYMMDD}.pkl`（同花顺前复权，较新）。直接读 plain 会把「当前」算成 2023 年。
+    """
+    try:
+        from src.data.review_bars import load_bars as _rb
+        df = _rb(code)
+        if df is not None and len(df):
+            return df
+    except Exception:  # noqa: BLE001
+        pass
+    p = os.path.join(hist_dir, "%s.pkl" % str(code).zfill(6))
+    try:
+        with open(p, "rb") as fh:
+            return pickle.load(fh)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def is_fresh(df, as_of: Optional[str] = None, max_lag_days: int = 10) -> bool:
+    """日线是否覆盖到 `as_of`（允许 max_lag_days 自然日滞后）；as_of 为空则不校验。"""
+    if df is None or not len(df) or not as_of:
+        return True
+    try:
+        import pandas as pd
+        last = pd.Timestamp(df["date"].max())
+        want = pd.Timestamp(str(as_of))
+        return (want - last).days <= int(max_lag_days)
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def row_from_bars(code: str, df, name: str = "", window: int = W.POOL_WINDOW) -> Optional[Dict[str, Any]]:
+    """日线 → 单只候选行（pct10 / ma_bullish / listed_days / amounts / closes）。
+
+    · `pct10` 用**前复权收盘**环比（与项目其他模块一致），不足 11 根返回 None；
+    · `ma_bullish` 复用 `technical.add_indicators` 的严格口径（含 MA250，样本不足即 False）；
+    · `listed_days` 用**本地可见 K 线根数**近似（缓存起点 2019，老股恒 >120）。
+    """
+    try:
+        if df is None or len(df) < 11:
+            return None
+        out = add_indicators(df)
+        close = out["close"].astype(float)
+        last = float(close.iloc[-1])
+        pct10 = last / float(close.iloc[-11]) - 1.0 if float(close.iloc[-11]) else None
+        ma_ok = bool(out["ma_bullish"].iloc[-1]) if "ma_bullish" in out.columns else False
+        tail = out.tail(max(1, int(window)))
+        return {"code": str(code).zfill(6), "name": name or "",
+                "pct10": pct10, "ma_bullish": ma_ok, "listed_days": int(len(out)),
+                "amounts": [float(x) if x == x else None for x in tail.get("amount", [])],
+                "closes": [float(x) if x == x else None for x in tail["close"]]}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def assemble(bars: Mapping[str, Any], *,
+             names: Optional[Mapping[str, str]] = None,
+             shares: Optional[Mapping[str, Optional[float]]] = None,
+             pools: Optional[Mapping[str, Mapping[str, Iterable[str]]]] = None,
+             hot_codes: Iterable[str] = (),
+             st_codes: Iterable[str] = (),
+             window: int = W.POOL_WINDOW,
+             **kw: Any) -> List[Dict[str, Any]]:
+    """装配 → 直接调用 `watchlist.watchlist()` 输出观察池（按 10 日涨幅取前 N）。"""
+    names = names or {}
+    shares = shares or {}
+    pools = pools or {}
+    rows: List[Dict[str, Any]] = []
+    active: Dict[str, int] = {}
+    turn: Dict[str, int] = {}
+    for code, df in bars.items():
+        c = str(code).zfill(6)
+        r = row_from_bars(c, df, names.get(c, ""), window=window)
+        if r is None:
+            continue
+        active[c] = W.active_days(c, pools)
+        turn[c] = W.turnover_days(
+            W.turnover_series(r.pop("amounts"), r.pop("closes"), shares.get(c)))
+        rows.append(r)
+    return W.watchlist(rows, hot_codes=hot_codes, active_count=active,
+                       turnover_count=turn, st_codes=st_codes, **kw)

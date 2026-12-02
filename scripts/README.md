@@ -5,7 +5,7 @@
 ## 怎么跑
 
 ```bash
-py run.py --list                  # 列出全部命令（108 个）
+py run.py --list                  # 列出全部命令（109 个）
 py run.py review_auto 20261127    # 等价于原来的 py run_review_auto.py 20261127
 py run.py pullback_study 300
 py run.py download_hist_2024_2026 300
@@ -24,7 +24,7 @@ py run.py download_hist_2024_2026 300
 
 | 前缀 / 名称 | 类别 | 例子 |
 |---|---|---|
-| `run_review_*` / `run_weekly_*` | 复盘与周报 | `review_auto`（一键）、`review_ths`（主引擎）、`weekly_review` |
+| `run_review_*` / `run_weekly_*` | 复盘与周报 | `review_auto`（一键）、`review_ths`（主引擎）、**`review_template`（模板复盘 A~H）**、`weekly_review` |
 | `run_hithink_*` / `run_ths_*` | 同花顺数据（官方 API / 网页） | `hithink_sync`、`hithink_dump`、`ths_concepts` |
 | `run_pool_*` / `run_fin_metrics` / `run_review_index` | 数据运维 | `pool_history`、`pool_history_official`、`pool_backfill`（涨跌停池逐日回补 → 情绪温度） |
 | `run_*_study*` / `run_*_once` | 研究检验（F1~F12 等） | `pullback_study`、`walkforward`、`theme_verify` |
