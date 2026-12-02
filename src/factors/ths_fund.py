@@ -209,21 +209,30 @@ def parse_stock_fund(html: str) -> List[Dict[str, Any]]:
 def parse_period_fund(html: str) -> List[Dict[str, Any]]:
     """N 日档（/board/N/）资金流表 → [{code,name,price,pct,cum_turnover,net}]。
 
-    表头实测：序号｜股票代码｜股票简称｜最新价｜阶段涨跌幅｜连续换手率｜资金流入净额(元)
-    注意：N 日档**没有**流入/流出分项，只有净额（亿元）。
+    两种表头（实测 2026-12-02）：
+      · 个股：序号｜股票代码｜股票简称｜最新价｜阶段涨跌幅｜连续换手率｜资金流入净额(元)
+      · 板块：序号｜行业(概念)｜公司家数｜行业指数｜阶段涨跌幅｜流入资金(亿)｜流出资金(亿)｜净额(亿)
+        —— **没有代码列、没有连续换手率**，按「名称」识别行。
     """
     header, rows = _first_table(html)
     if not header:
         return []
-    i_code, i_name = _col(header, "股票代码", "代码"), _col(header, "股票简称", "名称")
-    i_price, i_pct = _col(header, "最新价"), _col(header, "阶段涨跌幅", "涨跌幅")
-    i_turn, i_net = _col(header, "连续换手率", "换手率"), _col(header, "资金流入净额", "净额")
+    i_code = _col(header, "股票代码", "代码")
+    i_name = _col(header, "股票简称", "行业", "概念", "板块", "名称")
+    i_price = _col(header, "最新价", "行业指数")
+    i_pct = _col(header, "阶段涨跌幅", "涨跌幅")
+    i_turn = _col(header, "连续换手率", "换手率")
+    i_net = _col(header, "资金流入净额", "净额")
     out: List[Dict[str, Any]] = []
     for r in rows:
         code = _cell(r, i_code)
-        if not re.fullmatch(r"\d{6}", code or ""):
+        name = _cell(r, i_name)
+        if i_code is not None:
+            if not re.fullmatch(r"\d{6}", code or ""):
+                continue
+        elif not name:
             continue
-        out.append({"code": code, "name": _cell(r, i_name),
+        out.append({"code": code, "name": name,
                     "price": _num(_cell(r, i_price)), "pct": _num(_cell(r, i_pct)),
                     "cum_turnover": _num(_cell(r, i_turn)),
                     "net": _yi(_cell(r, i_net))})

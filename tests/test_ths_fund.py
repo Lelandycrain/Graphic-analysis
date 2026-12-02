@@ -96,6 +96,26 @@ def test_parse_period_fund_has_no_in_out_split():
     assert "inflow" not in rows[0]
 
 
+SECTOR_PERIOD_HTML = """
+<table class="m-table"><thead><tr><th>序号</th><th>行业</th><th>公司家数</th><th>行业指数</th>
+<th>阶段涨跌幅</th><th>流入资金(亿)</th><th>流出资金(亿)</th><th>净额(亿)</th></tr></thead><tbody>
+<tr><td>1</td><td>IT服务</td><td>84</td><td>1447.85</td><td>-1.04%</td><td>168.97</td>
+<td>145.03</td><td>23.61</td></tr>
+<tr><td>2</td><td>白酒</td><td>20</td><td>22120.10</td><td>0.84%</td><td>220.15</td>
+<td>239.30</td><td>-19.15</td></tr>
+</tbody></table>
+"""
+
+
+def test_parse_period_fund_sector_table_uses_name():
+    """行业/概念 N 日档是 8 列表（无代码、无连续换手率）→ 按名称识别。"""
+    rows = parse_period_fund(SECTOR_PERIOD_HTML)
+    assert len(rows) == 2
+    assert rows[0]["name"] == "IT服务" and rows[0]["code"] == ""
+    assert rows[0]["pct"] == -1.04 and rows[0]["net"] == 23.61
+    assert rows[1]["net"] == -19.15
+
+
 def test_fund_url_instant_vs_period():
     assert fund_url("stock", 0) == \
         "https://data.10jqka.com.cn/funds/ggzjl/field/je/order/desc/page/1/"
