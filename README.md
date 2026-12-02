@@ -184,6 +184,25 @@ git config core.hooksPath .githooks
 > 注意：`.gitignore` 只阻止**提交**，不阻止**产生**。调试输出请写到 `%TEMP%`
 > （如 `$env:TEMP\ga\x.txt`），不要写进仓库。
 
+### 推送失败（GitHub 直连超时）
+
+本机直连 `github.com` 可能超时（`curl -m 6 -o NUL -w '%{http_code}' https://github.com`
+返回 `000`，`git push` 报 `Connection was reset`）。若本机有代理（如 `127.0.0.1:7897`）：
+
+```powershell
+git config --global http.proxy http://127.0.0.1:7897        # 全局（一劳永逸）
+git -c http.proxy=http://127.0.0.1:7897 push origin main     # 或只给本次命令
+```
+
+换网络 / 关闭代理后记得撤销，否则直连也会被指向已关闭的代理：
+
+```powershell
+git config --global --unset http.proxy
+```
+
+验证同步：`git ls-remote origin refs/heads/main` 应与 `git rev-parse HEAD` 相同；
+`git status -sb` 不再出现 `[ahead N]`。
+
 ---
 
 ## 七、密钥与不入库项
