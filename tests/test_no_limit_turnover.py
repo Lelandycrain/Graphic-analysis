@@ -51,9 +51,12 @@ def test_data_completeness_guard():
 
 
 def test_price_limited_by_listing_days():
-    # 主板：首日无限制，第 2 个交易日起有限制
+    # 沪深主板：IPO 前 5 个交易日无涨跌幅限制（上交所/深交所 3.3.13；v7.32 按原文修正 1 → 5）
     assert is_price_limited("600000", bars_since_list=0) is False
-    assert is_price_limited("600000", bars_since_list=1) is True
+    assert is_price_limited("600000", bars_since_list=4) is False
+    assert is_price_limited("600000", bars_since_list=5) is True
+    assert is_price_limited("000001", bars_since_list=4) is False
+    assert is_price_limited("000001", bars_since_list=5) is True
     # 创业板/科创板：前 5 个交易日无限制
     assert is_price_limited("300750", bars_since_list=4) is False
     assert is_price_limited("300750", bars_since_list=5) is True

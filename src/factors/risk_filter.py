@@ -253,7 +253,7 @@ def abnormal_3d_threshold(stock_code: str, stock_name: str = "") -> float:
 #      「无价格涨跌幅限制的股票不纳入异常波动指标和严重异常波动指标的计算」）
 NO_LIMIT_FIRST_DAYS: Dict[str, int] = dict(
     (CONFIG["risk"].get("no_price_limit") or {}).get("first_days")
-    or {"sh_main": 1, "sz_main": 1, "chinext": 5, "star": 5, "bse": 1}
+    or {"sh_main": 5, "sz_main": 5, "chinext": 5, "star": 5, "bse": 1}
 )
 NO_LIMIT_TOL = float((CONFIG["risk"].get("no_price_limit") or {}).get("excess_tolerance", 0.005))
 

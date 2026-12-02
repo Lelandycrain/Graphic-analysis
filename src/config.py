@@ -85,9 +85,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         },
         "st_abnormal_3d": 0.15,   # 已废弃（2026 修订取消 ST 5%）；保留仅为兼容旧配置
         # 无价格涨跌幅限制（原文：三所 5.4.5「无价格涨跌幅限制的股票不纳入…计算」）
-        #   first_days：免涨跌幅限制的交易日数（主板/北交所仅首日；创业板/科创板前 5 个交易日）
+        #   first_days：免涨跌幅限制的交易日数（沪深主板/创业板/科创板前 5 个交易日；北交所仅首日）
+        #     —— 原文：上交所 3.3.13 / 深交所 3.3.13 / 北交所 3.3.12（v7.32 沪深主板 1 → 5）
         #   excess_tolerance：数据旁证容差（当日涨跌幅超板块限制 + 该容差 → 判为无限制）
-        "no_price_limit": {"first_days": {"sh_main": 1, "sz_main": 1, "chinext": 5,
+        "no_price_limit": {"first_days": {"sh_main": 5, "sz_main": 5, "chinext": 5,
                                           "star": 5, "bse": 1},
                            "excess_tolerance": 0.005},
         # 换手率异常（原文：上交所 5.4.2(二)/深交所 5.4.3(二)：3 日均换手/前 5 日均换手 ≥30 倍
