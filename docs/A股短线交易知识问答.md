@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.28 | output/ 盘点与定性（新增 docs/产物说明.md）：核查结果——output/ 现有 183 个文件 / 2.9 MB、无子目录（.csv 41 / .txt 131… |
 | v7.29 | 新增「区间统计」模块（P1~P3：涨跌幅 + 成交额）：① 后端 src/data/range_data.py——把 bulk_hist 的 10,214 只 × 1,919 … |
 | v7.30 | 涨跌停池回补 + 情绪温度改用收盘口径（修掉「盘中快照当收盘」的判定翻转）。① 新增 scripts/run_pool_backfill.py：用官方 special-data… |
 | v7.31 | 挂进自动链路 + 盘中守卫 + 双端点对照入档。① run_review_auto 新增 ①'' 步 pool_backfill --days 3（官方序列之后、主复盘之前），… |
 | v7.32 | 按官方原文统一「无涨跌幅限制」免限天数（沪深主板 1 → 5）+ 新增项目级口径 skill：① 原文依据：上交所 3.3.13 / 深交所 3.3.13「首次公开发行上市后前… |
+| v7.33 | 能力矩阵入档 + 补 3 个官方端点 + ST 名单零请求化。① A1：新增 skill 参考 references/capability-matrix.md（问财 28 项 … |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1383,6 +1383,9 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | 0.5 ⑦ 数据源优先级 | `src/data/source_priority.py` | **`FIELDS`（字段级首选/允许降级/是否须理由）** / `record()`（取数登记，未登记字段 KeyError）/ `violations()`（无理由降级=违规）/ `format_ledger()`（报告台账）/ `pick()` / `describe()`；`SOURCE_ORDER` = ths>em>sina/tencent/baostock |
 | 16.6 复盘-预取 | `run_review_prefetch.py` | 涨停+炸板+跌停代码 → THS 补日线 → 基准指数追加 `index_dev/*.csv` → 全 A 名称缓存 |
 | 16.6 复盘-字辈检验 | `run_name_meme_check.py` | `all_a_names()`（新浪，缓存）/ `stat_char()` / `scan()`：涨停命中率 vs 全 A 基准率的二项检验 |
+| **ST 名单（排雷）** | **`src/data/name_cache.py`** | `load_names()`（兼容 `[[code,name],…]` / `{code:name}` / `{code:[code,name]}` 三种缓存，按 mtime 缓存）/ `st_codes()` / `is_st_code()`：由 `data/cache/all_a_names.json`（新浪，5,580 只）过滤 ST/*ST → **零请求**（绕开东财 push2 限流）；判据与 `utils.is_st` 一致，**不把「退」当 ST**。**已接入** `risk_filter.evaluate_risk(st_codes=…)`：名称或名单任一命中即否决，返回 `st_by`；单测 `test_name_cache.py` + `test_evaluate_risk_st.py` |
+| **区间统计（`docs/区间统计.md`）** | **`src/data/range_data.py`** | `load_panel()`（构建/读 `data/cache/range_panel.pkl`，10,214×1,919）/ `_build_panel()` / `names()`（名称缓存）/ `memberships()` / `panel_info()` / `index_daily()`（上证日K）；供 `src/factors/range_stats.py` 与 `/api/range` 使用 |
+
 | 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |
 | 第 6 章（龙头） | `src/factors/leader.py`、`src/strategy/leader_gate.py` | |

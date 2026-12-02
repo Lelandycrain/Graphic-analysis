@@ -20,13 +20,15 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 import pandas as pd
 
 from src.config import CONFIG, DEVIATION_BENCHMARK
 from src.data.cleaner import standardize_daily, standardize_index_daily
-from src.utils import get_benchmark_index, get_board, get_board_name, get_limit_pct, is_st
+from src.data.name_cache import st_codes as _load_st_codes
+from src.utils import (get_benchmark_index, get_board, get_board_name,
+                       get_limit_pct, is_st, normalize_code)
 
 logger = logging.getLogger(__name__)
 
@@ -680,14 +682,31 @@ def evaluate_risk(
     stock_name: str = "",
     restricted_release: Optional[pd.DataFrame] = None,
     hold_management: Optional[pd.DataFrame] = None,
+    st_codes: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
-    """综合排雷：ST + 严重异动 + 解禁 + 减持。"""
+    """综合排雷：ST + 严重异动 + 解禁 + 减持。
+
+    `st_codes`：风险警示股代码集合（6 位或带后缀均可）。
+        · 不传（None）→ 自动读 `data/cache/all_a_names.json`（`name_cache.st_codes()`，
+          **零请求**、按 mtime 缓存）；
+        · 传 `set()` → 显式关闭名单兜底，只用名称判断（便于单测/离线场景）；
+        · 传集合 → 用调用方给的名单（可来自盘中池的 `is_st` 字段）。
+    ST 判据：**名称命中 或 名单命中** → 否决开仓；返回值 `st_by` 说明命中来源
+    （`name` / `list` / `None`），便于报告区分「数据源自己标的 ST」与「本地名单兜底」。
+    """
     reasons: List[str] = []
     passed = True
 
-    if is_st(stock_name):
+    st_list = set(_load_st_codes()) if st_codes is None else {
+        normalize_code(c) for c in st_codes if c}
+    code6 = normalize_code(stock_code)
+    st_by_name = is_st(stock_name)
+    st_by_list = bool(code6) and code6 in st_list
+    st_by = "name" if st_by_name else ("list" if st_by_list else None)
+    if st_by:
         passed = False
-        reasons.append(f"{stock_name}: ST/退市风险")
+        reasons.append("%s: ST/退市风险（%s命中）"
+                       % (stock_name or code6, "名称" if st_by_name else "ST名单"))
 
     dev = check_severe_deviation(stock_code, stock_daily, index_daily, stock_name=stock_name)
     reasons.extend(dev["reasons"])  # severe/warning/watch/info 的说明都保留
@@ -722,6 +741,7 @@ def evaluate_risk(
     return {
         "passed": passed,
         "reasons": reasons,
+        "st_by": st_by,
         "deviation": dev,
         "board": dev["board"],
         "benchmark": dev["benchmark"],

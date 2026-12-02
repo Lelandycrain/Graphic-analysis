@@ -42,6 +42,7 @@ docs/A股短线交易知识问答.md     ← 编号/规则/口径表述（§0.4 
 | 偏离值 / 异常波动 / 严重异动 / 预警区 / 红线 | `references/deviation.md` |
 | 涨跌停、T+1、申报数量、价格笼子、费用、止损持有仓位、禁用清单 | `references/trading-rules.md` |
 | 34 项功能各自的口径、命令、产物 | `references/features-calibers.md` |
+| 问财 28 项数据能力的覆盖矩阵（含数据源可用性） | `references/capability-matrix.md` |
 | 以上都先过一遍的总表 | `references/caliber-index.md` |
 
 ## 五条铁律（写报告/改代码前必读）

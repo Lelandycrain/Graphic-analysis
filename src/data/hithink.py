@@ -360,6 +360,58 @@ def dragon_tiger_institution(code: str, date: str) -> Dict[str, Any]:
                {"thscode": to_thscode(code), "date": _ymd(date)})
 
 
+_MIN_NET_BUY = (5_000_000, 30_000_000, 50_000_000, 100_000_000)
+
+
+def dragon_tiger_department(department_id: str) -> Dict[str, Any]:
+    """营业部身份 + 一条代表战绩（`classic_record` 可能为 null）。
+
+    `department_id` 来自龙虎榜席位的业务标识（如 Q1218139C1），**不是营业部名称**。
+    """
+    if not department_id:
+        raise ValueError("department_id 不能为空")
+    return get("/api/a-share/special-data/dragon-tiger-department-classic-record",
+               {"department_id": str(department_id)})
+
+
+def dragon_tiger_department_history(
+    department_id: str,
+    page: int = 1,
+    size: int = 30,
+    min_net_buy_amount: int = 0,
+    sort_field: str = "trade_date",
+    sort_dir: str = "desc",
+    max_pages: int = 1,
+) -> List[Dict[str, Any]]:
+    """营业部历史上榜记录（分页；**size ≤ 30**，超出按 30 截断）。
+
+    `min_net_buy_amount` 是**档位**，只接受 500万/3000万/5000万/1亿（0 = 不筛）；
+    `sort_field` ∈ trade_date / change_ratio / net_buy_amount。
+    同股不同上榜记录分别保留（不要去重）。
+    """
+    if not department_id:
+        raise ValueError("department_id 不能为空")
+    if int(min_net_buy_amount) not in (0,) + _MIN_NET_BUY:
+        raise ValueError("min_net_buy_amount ∈ %s（0=不筛）" % (_MIN_NET_BUY,))
+    size = max(1, min(int(size), 30))
+    rows: List[Dict[str, Any]] = []
+    cur = max(1, int(page))
+    for _ in range(max(1, int(max_pages))):
+        p: Dict[str, Any] = {"department_id": str(department_id), "page": cur,
+                             "size": size, "sort_field": sort_field,
+                             "sort_dir": sort_dir}
+        if int(min_net_buy_amount):
+            p["min_net_buy_amount"] = int(min_net_buy_amount)
+        d = get("/api/a-share/special-data/dragon-tiger-department-history", p)
+        item = d.get("item") or []
+        rows += item
+        pg = d.get("pagination") or {}
+        if not item or not pg.get("has_next"):
+            break
+        cur += 1
+    return rows
+
+
 def hot_stock_list(period: str = "day", limit: int = 30) -> List[Dict[str, Any]]:
     """A股热股榜（period: day=24小时级 / hour=小时级；1~100 条；**无日期、无分页**）。"""
     return get("/api/a-share/special-data/hot-stock-list",
@@ -549,6 +601,28 @@ def valuations(codes: Iterable[str]) -> Dict[str, Dict[str, Any]]:
         for it in d.get("item") or []:
             out[to_ticker(it.get("thscode"))] = it
     return out
+
+
+# ============ 新股发行日历 ============
+_IPO_MARKETS = ("sh_sz", "bj")
+_IPO_STATUS = ("upcoming", "subscribable", "awaiting_listing")
+
+
+def ipo_calendar(market: str = "sh_sz", status: str = "subscribable") -> List[Dict[str, Any]]:
+    """新股/可转债申购日历（**market 与 status 都是必填**）。
+
+    market : sh_sz（沪深）/ bj（北交所）
+    status : upcoming（待申购）/ subscribable（可申购）/ awaiting_listing（待上市）
+
+    返回 item[]：thscode / ticker / name / subscription_code /
+    subscription_date / listing_date / issue_price（未确定时为 null，**不补零**）。
+    """
+    if market not in _IPO_MARKETS:
+        raise ValueError("market ∈ %s" % (_IPO_MARKETS,))
+    if status not in _IPO_STATUS:
+        raise ValueError("status ∈ %s" % (_IPO_STATUS,))
+    return get("/api/a-share/ipo/calendar-list",
+               {"market": market, "status": status}).get("item") or []
 
 
 # ============ 资讯（消息面） ============

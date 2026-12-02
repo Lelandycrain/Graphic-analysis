@@ -68,6 +68,10 @@ FIELDS: Dict[str, Dict] = {
     "集合竞价": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "热榜": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "异动原因": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    # 新股日历 / 营业部（v7.33 新接，均为官方能力，不做抓取降级）
+    "新股日历": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    "营业部战绩": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
+    "营业部历史": {"prefer": ("ths",), "allow": ("ths",), "need_reason": False},
     "北证成交额": {"prefer": ("ths",), "allow": ("ths", "em", "sina"), "need_reason": True},
     "指数快照": {"prefer": ("ths",), "allow": ("ths", "sina", "tencent"), "need_reason": True},
     "基准指数日线": {"prefer": ("tencent",), "allow": ("tencent", "baostock"), "need_reason": True},
@@ -76,6 +80,8 @@ FIELDS: Dict[str, Dict] = {
     "外围指数": {"prefer": ("tencent",), "allow": ("tencent",), "need_reason": False},
     "ETF行情": {"prefer": ("tencent",), "allow": ("tencent",), "need_reason": False},
     "全A名称": {"prefer": ("sina",), "allow": ("sina", "ths"), "need_reason": True},
+    # 本地派生：由 all_a_names.json（新浪）名称过滤 ST/*ST，零请求
+    "ST名单": {"prefer": ("sina",), "allow": ("sina",), "need_reason": False},
 }
 
 # 兼容旧接口（文档/脚本里仍在引用）

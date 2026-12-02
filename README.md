@@ -58,6 +58,7 @@
 ├─ web/                    前端静态（PWA / 安卓壳共用）→ web/README.md
 ├─ android/                安卓薄壳（WebView）→ android/README.md
 ├─ docs/                   全部文档 → docs/README.md（索引）
+├─ .agents/skills/         项目级 Agent Skills（口径手册）→ graphic-analysis-calibers/SKILL.md
 ├─ tests/                  单元测试 → tests/README.md
 ├─ data/macro/             静态参考数据（政策/事件/渗透率历史）
 └─ .github/workflows/      CI（测试 + Pages 部署 + 打 tag 出 APK）
@@ -152,6 +153,9 @@ py run.py walkforward                              # 样本内外
 | [docs/任务模块映射表.md](docs/任务模块映射表.md) | 65 项任务 ↔ 模块 ↔ 实现状态（含缺口） |
 
 完整文档索引见 **[docs/README.md](docs/README.md)**（知识底座 / 26 因素专项 / 研究结果 / 工程文档 / 官方依据）。
+
+口径手册（项目级 Agent Skill，Cline/Codex/Cursor 通用）：
+**[.agents/skills/graphic-analysis-calibers/SKILL.md](.agents/skills/graphic-analysis-calibers/SKILL.md)**
 
 ---
 

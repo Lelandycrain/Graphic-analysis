@@ -5,7 +5,7 @@
 ## 怎么跑
 
 ```bash
-py run.py --list                  # 列出全部命令（105 个）
+py run.py --list                  # 列出全部命令（108 个）
 py run.py review_auto 20261127    # 等价于原来的 py run_review_auto.py 20261127
 py run.py pullback_study 300
 py run.py download_hist_2024_2026 300

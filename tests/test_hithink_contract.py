@@ -272,3 +272,58 @@ def test_dump_meta_masks_url(cap):
     box["data"] = {"presigned_url": "https://example/" + "x" * 100}
     m = H.dump_meta("daily-k-10d")
     assert m["presigned_url"].startswith("<url len=")          # 不泄露签名
+
+
+def test_ipo_calendar_contract(cap):
+    calls, box = cap
+    box["data"] = {"market": "bj", "status": "subscribable",
+                   "item": [{"ticker": "920285", "issue_price": 20.3,
+                             "listing_date": None}]}
+    rows = H.ipo_calendar("bj", "subscribable")
+    path, p = calls[0]
+    assert path == "/api/a-share/ipo/calendar-list"
+    assert p == {"market": "bj", "status": "subscribable"}      # 必填、无分页参数
+    assert rows[0]["issue_price"] == 20.3
+    assert rows[0]["listing_date"] is None                      # null 原样保留
+
+
+def test_ipo_calendar_validates_enums():
+    for bad in (("sz", "subscribable"), ("bj", "done"), ("", "upcoming")):
+        with pytest.raises(ValueError):
+            H.ipo_calendar(*bad)
+
+
+def test_department_classic_record_contract(cap):
+    calls, box = cap
+    box["data"] = {"department_id": "Q1", "classic_record": None}
+    H.dragon_tiger_department("Q1")
+    assert calls[0] == (
+        "/api/a-share/special-data/dragon-tiger-department-classic-record",
+        {"department_id": "Q1"})
+    with pytest.raises(ValueError):
+        H.dragon_tiger_department("")
+
+
+def test_department_history_size_cap_and_paging(monkeypatch):
+    calls = []
+    seq = [{"item": [{"thscode": "600408.SH"}], "pagination": {"has_next": True}},
+           {"item": [{"thscode": "600409.SH"}], "pagination": {"has_next": False}}]
+
+    def fake_get(path, params=None, **kw):
+        calls.append((path, dict(params or {})))
+        return seq[len(calls) - 1]
+
+    monkeypatch.setattr(H, "get", fake_get)
+    rows = H.dragon_tiger_department_history(
+        "Q1", size=99, max_pages=5, min_net_buy_amount=5_000_000)
+    assert [r["thscode"] for r in rows] == ["600408.SH", "600409.SH"]
+    assert [c[1]["page"] for c in calls] == [1, 2]
+    assert all(c[1]["size"] == 30 for c in calls)                # 上限 30
+    assert calls[0][1]["min_net_buy_amount"] == 5_000_000        # 档位透传
+    assert calls[0][0] == "/api/a-share/special-data/dragon-tiger-department-history"
+
+
+def test_department_history_rejects_bad_amount():
+    with pytest.raises(ValueError):
+        H.dragon_tiger_department_history("Q1", min_net_buy_amount=12345)
+

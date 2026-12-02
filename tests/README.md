@@ -1,6 +1,6 @@
 # tests/ —— 单元测试（pytest 兼容，也可单独 `py tests/test_x.py`）
 
-93 个测试文件，覆盖「口径 / 因子 / 风控 / 数据合约 / 前端功能清单」。
+99 个测试文件，覆盖「口径 / 因子 / 风控 / 数据合约 / 前端功能清单」。
 
 ## 怎么跑
 
@@ -20,11 +20,11 @@ py tests/test_portfolio.py                         # 单文件直跑（自带 __
 | 核心口径 | `test_core.py`（板块映射/偏离值/仓位）、`test_risk_deviation.py`、`test_severe_abnormal.py` |
 | 因子与强度 | `test_strong_score.py`、`test_sector_scores.py`、`test_concept_heat.py`、`test_chain_heat.py` |
 | 交易规则 | `test_trading_rules.py`、`test_entry_rules.py`、`test_exit_rules.py` |
-| 风控 / 归因 | `test_in_trade.py`、`test_post_attribution.py`、`test_risk_events.py`、`test_risk_monitor.py` |
+| 风控 / 归因 | `test_in_trade.py`、`test_post_attribution.py`、`test_risk_events.py`、`test_risk_monitor.py`、`test_evaluate_risk_st.py`（ST 名单接入） |
 | 纸面账户 | `test_position_book.py`、`test_paper_broker.py`、`test_paper_store.py` |
 | 回测 / 指标 | `test_portfolio.py`、`test_metrics_extra.py`、`test_liquidity.py`、`test_cost_model.py` |
 | 信号 | `test_signal_combiner.py`、`test_joint_rank.py` |
-| 数据合约（离线锁参数名） | `test_hithink_contract.py`、`test_ths_pool_official.py`、`test_source_priority.py` |
+| 数据合约（离线锁参数名） | `test_hithink_contract.py`（含 ipo/营业部）、`test_ths_pool_official.py`、`test_source_priority.py`、`test_name_cache.py` |
 | 前端 / 功能清单 | `test_web_features.py` |
 
 ## 约定

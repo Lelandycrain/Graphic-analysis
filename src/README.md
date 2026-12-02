@@ -5,7 +5,7 @@
 
 | 目录 | 职责 | 入口示例 |
 |---|---|---|
-| `data/` | 数据源与清洗（同花顺/东财/新浪/腾讯/baostock，按 `source_priority` 降级） | `fetcher.py`、`review_bars.py`、`ths_pool*.py`、`hithink*.py`、`cleaner.py` |
+| `data/` | 数据源与清洗（同花顺/东财/新浪/腾讯/baostock，按 `source_priority` 降级） | `fetcher.py`、`review_bars.py`、`ths_pool*.py`、`hithink*.py`、`name_cache.py`、`cleaner.py` |
 | `factors/` | 因子与规则（M/I/C/X 四层）：情绪温度、板块强度、龙头、排雷、偏离值、首板分档、产业链、概念热度、强势分 | `sentiment.py`、`risk_filter.py`、`status.py`、`chain_heat.py`、`strong_score.py` |
 | `strategy/` | 交易规则与策略：出入场、仓位、账户隔离、交易制度校验（涨跌停/整手/价格笼子） | `trading_rules.py`、`exit_plan.py`、`portfolio.py`、`accounts.py` |
 | `backtest/` | 回测引擎与指标（T+1、涨跌停、费用、滑点、开板回封） | `engine.py`、`metrics.py`、`walkforward.py` |
