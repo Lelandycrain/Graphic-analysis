@@ -356,6 +356,7 @@ async function boot(skipPing){
   buildChips();
   renderTiles();
   renderLastReport();            // 返回主界面后可直接秒开上次报告
+  loadHoldings();                // 手动持仓（网页/手机可编辑）
 }
 
 /* ---------------- 任务 ---------------- */
@@ -602,7 +603,77 @@ function toast(s){
   if (log) log.textContent = s;
 }
 
-/* ---------------- 图文复盘报告（服务端渲染 HTML，手机/浏览器直接看） ---------------- */
+/* ---------------- 手动持仓（写在网页/手机上） ---------------- */
+let holdItems = [], holdPaper = [];
+
+function renderHoldings(){
+  const w = $('#holdRows');
+  if (!w) return;
+  if (!holdItems.length){
+    w.innerHTML = '<div class="muted" style="font-size:12px">（还没有手动持仓）</div>';
+    return;
+  }
+  w.innerHTML = holdItems.map((h, i) =>
+    `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
+       <span style="font-weight:700;font-variant-numeric:tabular-nums">${esc(h.code)}</span>
+       <span class="muted">${esc(h.shares)} 股 @ ${esc(h.price)}</span>
+       <button class="ghost" data-del="${i}"
+         style="margin-left:auto;padding:4px 10px;font-size:12px">删除</button>
+     </div>`).join('');
+  w.querySelectorAll('[data-del]').forEach(b => {
+    b.onclick = () => { holdItems.splice(+b.dataset.del, 1); renderHoldings(); };
+  });
+}
+
+function holdHint(extra){
+  const el = $('#hHint');
+  if (!el) return;
+  el.textContent = `纸面 ${holdPaper.length} 只 ｜ 手动 ${holdItems.length} 只` + (extra ? ' ｜ ' + extra : '');
+}
+
+async function loadHoldings(){
+  if (!ONLINE) return;
+  try{
+    const r = await api('/api/holdings', null, 8000);
+    holdPaper = r.paper || [];
+    holdItems = (r.manual || []).map(x => ({code: x.code, shares: x.shares,
+                                             price: x.price, date: x.date || ''}));
+    renderHoldings();
+    holdHint('来源 ' + (r.source || '-'));
+  }catch(e){ /* 离线时静默 */ }
+}
+
+function addHolding(){
+  const code = ($('#hCode').value || '').replace(/\D/g, '');
+  const shares = parseInt($('#hShares').value || '0', 10);
+  const price = parseFloat($('#hCost').value || '0');
+  if (code.length !== 6){ toast('代码需要 6 位数字'); return; }
+  if (!(shares > 0)){ toast('股数要大于 0'); return; }
+  if (!(price > 0)){ toast('成本价要大于 0'); return; }
+  const i = holdItems.findIndex(x => x.code === code);
+  const item = {code, shares, price, date: dateState.value.replace(/-/g, '')};
+  if (i >= 0) holdItems[i] = item; else holdItems.push(item);
+  $('#hCode').value = ''; $('#hShares').value = ''; $('#hCost').value = '';
+  renderHoldings(); holdHint('未保存');
+}
+
+async function saveHoldings(){
+  if (!ONLINE){ toast('未连接服务器'); return; }
+  try{
+    const r = await api('/api/holdings', {method: 'POST',
+      body: JSON.stringify({items: holdItems})}, 12000);
+    if (r && r.ok){
+      toast(`已保存 ${r.saved} 只（报告 F 段下次打开即生效）`);
+      holdItems = (r.manual || []).map(x => ({code: x.code, shares: x.shares,
+                                              price: x.price, date: x.date || ''}));
+      renderHoldings(); holdHint('已保存 · 来源 ' + (r.source || '-'));
+    } else {
+      toast('保存失败：' + ((r && r.error) || '未知错误'));
+    }
+  }catch(e){ toast('保存失败：' + e.message); }
+}
+
+
 const LS_LAST = 'lastReport';
 
 function reportUrl(phase){
@@ -653,6 +724,19 @@ const pfb = $('#prefetchBtn');
 if (pfb){
   pfb.onclick = () => submit('prefetch_days');    // 后台生成近 5 日，切日即可秒开
 }
+
+const hAddBtn = $('#hAdd');
+if (hAddBtn) hAddBtn.onclick = addHolding;
+const hSaveBtn = $('#hSave');
+if (hSaveBtn) hSaveBtn.onclick = saveHoldings;
+const hClearBtn = $('#hClear');
+if (hClearBtn) hClearBtn.onclick = () => { holdItems = []; renderHoldings(); holdHint('未保存'); };
+const hImportBtn = $('#hImport');
+if (hImportBtn) hImportBtn.onclick = () => {
+  holdItems = holdPaper.map(x => ({code: x.code, shares: x.shares,
+                                   price: x.avg_cost, date: x.last_date || ''}));
+  renderHoldings(); holdHint('未保存（来自纸面持仓）');
+};
 
 /* ---------------- PWA ---------------- */
 if ('serviceWorker' in navigator){

@@ -257,6 +257,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 500)
         if path == "/api/running":
             return self._json({"running": MANAGER.list_running()})
+        if path == "/api/holdings":
+            # 手动持仓读写（网页/手机改自己的持仓；纸面账户仍由 paper_step 维护）
+            try:
+                from src.paper import holdings as HD
+
+                paper = HD.load_holdings()
+                manual = HD.load_manual()
+                merged, src = HD.view_holdings()
+                return self._json({"paper": paper, "manual": manual,
+                                   "merged": merged, "source": src,
+                                   "manual_file": HD.MANUAL_FILE})
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": "holdings 失败：%s" % type(e).__name__}, 500)
         if path == "/report":
             return self._report(qs)
         if path == "/api/recent":
@@ -292,6 +305,35 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(MANAGER.submit(kind, date))
             except ValueError as e:
                 return self._json({"error": str(e)}, 400)
+        if path == "/api/holdings":
+            # 保存手动持仓（网页/手机）：{"items":[{"code","shares","price","date"}]}
+            try:
+                from src.paper import holdings as HD
+
+                items = data.get("items")
+                if not isinstance(items, list):
+                    return self._json({"error": "items 必须是数组"}, 400)
+                cleaned = []
+                for it in items:
+                    if not isinstance(it, dict):
+                        continue
+                    code = "".join(ch for ch in str(it.get("code") or "") if ch.isdigit())
+                    if len(code) != 6:
+                        return self._json({"error": "代码需要 6 位数字：%s" % it.get("code")}, 400)
+                    cleaned.append({"code": code,
+                                    "shares": int(it.get("shares") or 0),
+                                    "price": float(it.get("price") or 0),
+                                    "date": str(it.get("date") or "")})
+                p = HD.save_manual(cleaned)
+                merged, src = HD.view_holdings()
+                return self._json({"ok": True, "saved": len(cleaned), "file": p,
+                                   "manual": HD.load_manual(), "merged": merged,
+                                   "source": src})
+            except (TypeError, ValueError) as e:
+                return self._json({"error": "参数有误：%s" % e}, 400)
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": "保存失败：%s: %s"
+                                            % (type(e).__name__, e)}, 500)
         return self._json({"error": "not found", "path": path}, 404)
 
     def _static(self, name: str):

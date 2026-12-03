@@ -86,7 +86,8 @@ _RESEARCH: List[Dict[str, Any]] = [
 _DATA: List[Dict[str, Any]] = [
     {"key": "hist_dl", "name": "下载历史 K 线", "desc": "2019-2023 / 2024-2026 前复权",
      "entry": "download_hist_*.py", "cli": "py download_hist_2024_2026.py 300"},
-    {"key": "prefetch", "name": "复盘预取", "desc": "涨停/炸板日线 + 基准指数 + 全 A 名称",
+    {"key": "prefetch", "name": "数据预取（补日线/指数/名称）",
+     "desc": "补日线 + 基准指数 + 全A名称（不产报告）",
      "entry": "scripts/run_review_prefetch.py", "cli": "py run.py run_review_prefetch {date}"},
     {"key": "hithink_sync", "name": "官方 K 校正", "desc": "用官方 dump 校正本地最新 K",
      "entry": "scripts/run_hithink_sync.py", "cli": "py run.py run_hithink_sync {date} --reuse"},

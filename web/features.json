@@ -222,12 +222,12 @@
     },
     {
      "key": "prefetch",
-     "name": "复盘预取",
-     "desc": "涨停/炸板日线 + 基准指数 + 全 A 名称",
+     "name": "数据预取（补日线/指数/名称）",
+     "desc": "补日线 + 基准指数 + 全A名称（不产报告）",
      "entry": "scripts/run_review_prefetch.py",
      "cli": "py run.py run_review_prefetch {date}",
      "app": false,
-     "label": "复盘预取"
+     "label": "数据预取（补日线/指数/名称）"
     },
     {
      "key": "hithink_sync",

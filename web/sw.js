@@ -6,8 +6,9 @@
    v9（v7.45）：顶栏迷你条（日期/口令）+ 隐藏电脑端功能 + 上次报告
    v10（v7.46）：设置卡可折叠 + 「上次结果」置顶（/api/recent）+ 报告切日加载遮罩
    v11（v7.47）：区间统计入口归位并美化 + 预生成近5日 + 端口占用可一键结束
+   v12（v7.51）：新增「持仓（手动）」编辑卡 + 「数据预取」改名
    注意：SHELL 用相对路径，Pages 部署在 /<repo>/ 下时 scope 自动落在该子路径 */
-const CACHE = 'reviewapp-v11';
+const CACHE = 'reviewapp-v12';
 const SHELL = [
   './', './index.html', './app.js', './features.json',
   './manifest.json', './icon-192.png', './icon-512.png'

@@ -47,7 +47,7 @@
 | 功能 | 入口 / 命令 | 数据源与口径要点 | 产物 | 出处 |
 |---|---|---|---|---|
 | 下载历史 K 线 | `download_hist_2024_2026.py 300` | THS 逐股按年抓**前复权**日线，断点续传 | `{code}_THS{date}.pkl` | 复盘脚本说明 一 |
-| 复盘预取 | `scripts/run_review_prefetch.py {date}` | 涨停+炸板+跌停代码 → 补日线；刷新 5 个基准指数（腾讯）；刷全 A 名称 | `prefetch_<date>.log` | 复盘脚本说明 一 |
+| 数据预取（补日线/指数/名称） | `scripts/run_review_prefetch.py {date}` | 涨停+炸板+跌停代码 → 补日线；刷新 5 个基准指数（腾讯）；刷全 A 名称 | `prefetch_<date>.log` | 复盘脚本说明 一 |
 | 官方 K 校正 | `scripts/run_hithink_sync.py {date} --reuse` | 用官方 `daily-k-10d` 找不一致 → 官方前复权替换最近 10 日；无 Key 跳过 | `output/hithink_sync*` | 复盘脚本说明 2'（v7.05） |
 | 官方全量 dump | `scripts/run_hithink_dump.py --kind daily-k --check` | `daily-k`（10 年）/ `daily-k-10d` / `adjustment-factors`（复权事件）；预签名 5 分钟有效 | `hithink_dumps/*.parquet` | 同花顺官方API说明 |
 | 板块映射 | `scripts/run_hithink_sectors.py` | 5,584 只 × 概念/行业/地域；**概念可替代（交集 99.2%），行业不可替代** | `hithink_sectors.json` | §16.6、官方API说明 |

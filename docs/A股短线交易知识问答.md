@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.46 | 设置可折叠 + 「上次结果」置顶 + 修「近 5 日点了没反应」（用户 3 条反馈）。① 设置卡可收起：#settingsCard 由 <section> 改为 <detail… |
 | v7.47 | 区间统计入口归位并美化 + 端口占用可收场 + 预生成近 5 日（用户 4 条反馈）。① 区间统计找不到（真 bug）：v7.29 是把 #rangeTile append 到… |
 | v7.48 | 「连不上服务器」弹窗改版（APK 1.5）+ 盘后自动预生成近 5 日（用户 2 条）。① 弹窗美化：安卓 showOffline() 从系统 AlertDialog（黑底直角… |
 | v7.49 | 修 v7.48 引入的 features.json 漂移（任务 key 重名）→ CI 失败、APK 未出。① 现象：v7.48 push 后 build 的 test job… |
 | v7.50 | 回答"预取/纸面账户/5天到底生成了什么"+ 把预生成接进另两条链路（A+B）。① 概念澄清入档：docs/复盘脚本说明.md 新增开头「我该用哪一条？」决策表（日常看图文 /… |
+| v7.51 | 「复盘预取」改名 + 手动持仓可在网页/手机编辑。① 改名：功能清单条目 prefetch 的 name 由「复盘预取」改为 「数据预取（补日线/指数/名称）」、desc 改为… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1398,6 +1398,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **一键复盘 CLI** | **`scripts/run_review.py`** | **`py run.py review`**：按时段自动路由（09:30 前 pre / 09:30~15:05 intra / 15:05 后 post / 周末 weekly），一次出 `.txt/.md/.html`；`--phase`、`--fast`、`--no-float`、`--open`、`--dry-run`、`--quiet`；**`--prefetch-days N`（默认 5，盘后完成时顺带预生成近 N 日，`--skip-days` 关）** |
 | **任务管理器** | **`src/web/tasks.py`** | `KINDS`（脚本/参数/产物/超时/显示名）+ `TaskManager.submit/latest/**recent**`：`recent(with_text)` 返回**最近一次已完成任务**（跨 kind/date），供手机端「上次结果」置顶卡；结果来自产物文件，**仅存内存，服务重启清空** |
 | **图文报告接口** | **`app_server.py: /report`** | `GET /report?phase=…&date=&fresh=1&cached=1&full=1&prefetch=0` → 单文件 HTML；默认 TTL 600s 复用，`fresh=1` 重建，`cached=1` 不限 TTL（实测 77ms）；命中缓存核对 `report-version`，**版本不符自动重建**；注入 `recent_days`/`recent_ready`；**盘后生成后自动后台提交 `prefetch_days` 任务**（`&prefetch=0` 关）；另有 `GET /api/recent?meta=1` |
+| **持仓读写接口** | **`app_server.py: /api/holdings`** | `GET` → `{paper, manual, merged, source, manual_file}`；`POST {"items":[{code,shares,price,date}]}` → 校验 6 位代码后写 `data/cache/paper/holdings_manual.json`，返回 `{ok,saved,merged,source}`；**只覆盖手动项、不动纸面账本**；网页/手机「持仓（手动）」卡使用 |
 | **启动器（内网/外网）** | **`scripts/run_server.py`** | `py scripts/run_server.py [lan\|wan\|check\|open\|kill]`：`lan`=起 `app_server.py`；`wan`=**先建隧道并等到真实 URL**（解析 `https://*.trycloudflare.com`，最多 45 秒，`429/tunnelstore` 判失败、默认重试 1 次；`--no-retry`/`--wait N`）；`check`=自检（**端口被占时直接报占用 PID**）；**`kill`=结束占用 8000 的进程**（重启隧道卡住时用）；`open`=打开本机页面。**所有中文与逻辑都在这里**，bat 只是纯 ASCII 壳 |
 | **预生成近 N 日** | **`scripts/run_review_days.py`** | `py run.py review_days [--days 5] [--date YYYYMMDD] [--phase auto\|post\|…] [--force]`：锚点日（默认今天）往前 N 个交易日的报告全部生成（锚点日按当前时段、历史走 `post --fast --no-float`），使报告页切日**秒开**；已是最新版面的会 `[skip]`；写入 `recent_days`/`recent_ready`。**已挂进 `review_auto` 第 ⑦ 步**（盘后自动） |
 

@@ -291,6 +291,27 @@
   </div>
 </details>
 
+<section class="card" id="holdingsCard">
+  <h2>持仓（手动）</h2>
+  <div class="muted" style="font-size:12px;margin-bottom:8px">
+    没有纸面成交记录时，在这里录入 <b>你自己的持仓</b>：复盘报告 F 段会用它，同代码以手动为准
+    （只影响展示，不动纸面账本）。
+  </div>
+  <div id="holdRows"></div>
+  <div class="row" style="margin-top:9px">
+    <input id="hCode" placeholder="代码 6 位" inputmode="numeric" style="flex:1;min-width:90px">
+    <input id="hShares" placeholder="股数" inputmode="numeric" style="flex:1;min-width:76px">
+    <input id="hCost" placeholder="成本价" inputmode="decimal" style="flex:1;min-width:76px">
+    <button class="ghost" id="hAdd">＋ 添加</button>
+  </div>
+  <div class="row" style="margin-top:8px">
+    <button class="primary" id="hSave" style="flex:1.2">保存</button>
+    <button class="ghost" id="hImport" style="flex:1">导入纸面持仓</button>
+    <button class="ghost" id="hClear" style="flex:1">清空手动</button>
+  </div>
+  <div class="muted" id="hHint" style="margin-top:8px"></div>
+</section>
+
 <details class="card" id="featCard">
   <summary style="cursor:pointer;font-size:13.5px;font-weight:700;color:var(--fg)">
     功能介绍 · 本项目能做什么
