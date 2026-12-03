@@ -93,6 +93,16 @@ margin:2px 4px 2px 0;background:var(--tag);color:#44546b}
 .risk{font-size:12.5px;color:#8a6a1a;background:var(--gold-soft);border-radius:10px;padding:11px 14px;margin:12px 0}
 .note{font-size:12px;color:var(--sub);margin-top:10px}
 .foot{margin-top:30px;font-size:11.5px;color:#8894a4;line-height:1.8;border-top:1px solid var(--line);padding-top:14px}
+.timebar{display:flex;align-items:center;gap:0;flex-wrap:wrap;background:var(--card);
+border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:12px;
+padding:12px 16px;margin-top:14px;box-shadow:0 2px 10px rgba(20,40,70,.05)}
+.timebar .cell{display:flex;flex-direction:column;gap:1px;padding:0 18px}
+.timebar .cell:first-child{padding-left:2px}
+.timebar .k{font-size:11px;color:var(--sub);letter-spacing:.5px}
+.timebar .v{font-size:15.5px;font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+.timebar .v.gold{color:#a9791a}
+.timebar .sep{width:1px;height:26px;background:var(--line);flex:none}
+@media(max-width:640px){.timebar .cell{padding:0 10px}.timebar .v{font-size:14px}}
 """
 
 
@@ -138,13 +148,30 @@ def _hero(data: Mapping[str, Any], toc: str) -> str:
     meta = _pills_from_a(data.get("A") if isinstance(data.get("A"), dict) else {})
     gen = str(data.get("generated_at") or "")
     if gen:
-        meta += "<span>生成 %s</span>" % _e(gen[11:] if len(gen) > 11 else gen)
+        meta += "<span>生成 %s</span>" % _e(gen)
     lead = _md(data.get("conclusion") or "")
     return ('<div class="hero"><h1>%s 中短线复盘</h1>'
             '<div class="sub">以当日数据为准 · 规则渲染（无大模型）</div>'
             '<div class="meta">%s</div>'
             '<div class="lead"><b>%s</b></div>%s</div>'
             % (date, meta, lead, toc))
+
+
+def _timebar(data: Mapping[str, Any]) -> str:
+    """顶部时间条：数据日 / 生成于 / 当前（每秒刷新）——放显眼处，避免"找半天"。"""
+    date = _e(data.get("date") or "—")
+    gen = _e(data.get("generated_at") or "—")
+    d = date if len(date) == 8 and date.isdigit() else date
+    if len(d) == 8 and d.isdigit():
+        d = "%s-%s-%s" % (d[:4], d[4:6], d[6:])
+    return ('<div class="timebar">'
+            '<div class="cell"><span class="k">数据日</span>'
+            '<span class="v">%s</span></div><div class="sep"></div>'
+            '<div class="cell"><span class="k">生成于</span>'
+            '<span class="v gold">%s</span></div><div class="sep"></div>'
+            '<div class="cell"><span class="k">当前</span>'
+            '<span class="v rnow">—</span></div>'
+            '</div>' % (d, gen))
 
 
 def _toc(keys: Sequence[str]) -> str:
@@ -439,7 +466,7 @@ def _foot(data: Mapping[str, Any]) -> str:
             '<b>结构：</b>关键信息 → 一句话结论 → A 大盘与情绪 → B 连板梯队 → C 主线 → D 资金 → '
             'E 亏钱效应 → F 持仓 → G 观察池 → H 消息面；全部由规则渲染（无大模型），'
             '数据日 <code>%s</code>。<br>'
-            '<b>时间：</b>生成于 <code>%s</code> ｜ 当前 <code id="rnow">—</code>'
+            '<b>时间：</b>生成于 <code>%s</code> ｜ 当前 <code class="rnow">—</code>'
             '（页面会每秒自动刷新；静态文件则停在生成时刻）<br>'
             '<b>免责声明：</b>本报告仅用于研究复盘，不构成任何投资建议。'
             '</div>' % (date, gen))
@@ -447,9 +474,9 @@ def _foot(data: Mapping[str, Any]) -> str:
 
 _LIVE_CLOCK = """<script>
 (function(){function p(n){return String(n).padStart(2,'0')}
-function t(){var d=new Date(),el=document.getElementById('rnow');
-if(el){el.textContent=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+
-p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());}}
+function t(){var d=new Date(),s=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+
+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());
+document.querySelectorAll('.rnow').forEach(function(el){el.textContent=s});}
 t();setInterval(t,1000);})();
 </script>"""
 
@@ -464,9 +491,9 @@ def render_html(data: Mapping[str, Any]) -> str:
     return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
             '<title>%s 中短线复盘</title><style>%s</style></head><body>'
-            '<div class="wrap">%s%s%s</div>%s</body></html>'
-            % (_e(data.get("date") or ""), _CSS, _hero(data, toc), sections, _foot(data),
-               _LIVE_CLOCK))
+            '<div class="wrap">%s%s%s%s</div>%s</body></html>'
+            % (_e(data.get("date") or ""), _CSS, _hero(data, toc), _timebar(data),
+               sections, _foot(data), _LIVE_CLOCK))
 
 
 

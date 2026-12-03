@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.38 | run_server.bat 改成「双击弹菜单」（解决"双击只能开内网、外网必须带 wan 参数"的问题）。① 无参数双击 → 菜单：1 内网 / 2 外网 / 3 自检 / … |
 | v7.39 | 修掉「bat 菜单中文乱码 / 半行被当命令执行」——启动逻辑搬到 Python。① 根因（实测复现）：cmd 读 .bat 是按固定字节块切分的，UTF-8 汉字一旦跨块（5… |
 | v7.40 | 删除两个兼容壳 bat，引用一次性改干净；入口收敛为 run_server.bat 一个。① 删除 run_app_server.bat（168B）与 run_cloudfla… |
 | v7.41 | 修 CI gen_web_features --check 在干净 checkout 上必失败（挡住宿主 APK 出包）。① 现象：push 到 main 的 build wo… |
 | v7.42 | 外网启动不再"假装成功"：等到真实隧道地址才提示，失败给可执行方案。① 问题（用户实测截图）：run_server.py wan 用 Popen 起 cloudflared 后… |
+| v7.43 | 「生成时间」提到最显眼处 + 主界面与图文报告视觉统一。① 时间（用户反馈"找了好一会")：报告顶部新增 时间条（hero 与 A 段之间、border-left 金色强调）：… |
 
 ## 附录E 与代码的对应关系（速查）
 
