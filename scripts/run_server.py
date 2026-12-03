@@ -48,6 +48,7 @@ MENU = """
    2. 外网   - Cloudflare 隧道 + 后端（必须设 APP_TOKEN）
    3. 自检   - 只检查 Python / cloudflared / 8000 端口，不启动
    4. 打开   - 用本机浏览器打开已运行的服务
+   5. 结束   - 结束占用 8000 的后端（重启前卡住时用）
    0. 退出
 
    提示：外网模式同时也能被内网访问，只需跑这一个。
@@ -100,6 +101,62 @@ def _cloudflared() -> Optional[str]:
         return p
     local = os.path.join(ROOT, "cloudflared.exe")
     return local if os.path.isfile(local) else None
+
+
+def _pids_on_port(port: int = PORT) -> List[int]:
+    """谁在占 port（Windows：netstat -ano 解析 LISTENING 的 PID）。"""
+    pids = set()
+    try:
+        out = subprocess.run(["netstat", "-ano"], capture_output=True, text=True,
+                             errors="replace").stdout
+        for line in out.splitlines():
+            if (":%d" % port) in line and "LISTENING" in line.upper():
+                tail = line.split()[-1]
+                if tail.isdigit():
+                    pids.add(int(tail))
+    except Exception:  # noqa: BLE001
+        pass
+    return sorted(pids)
+
+
+def _proc_name(pid: int) -> str:
+    try:
+        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
+                             capture_output=True, text=True, errors="replace").stdout
+        return out.split(",")[0].strip('"') if out else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _explain_busy() -> None:
+    """端口被占时：说清是谁、怎么收（用户反馈"找不到结束的地方"）。"""
+    pids = _pids_on_port(PORT)
+    print("[x] %d 端口已被占用，占用的进程是：" % PORT)
+    for p in pids:
+        print("      PID=%-7d %s" % (p, _proc_name(p) or "?"))
+    print("    处理（任选其一）：")
+    print("      ① 回到之前那个命令行窗口，按 Ctrl+C（或直接关窗口）")
+    print("      ② 菜单选「5. 结束占用端口的后端」，或运行：run_server.bat kill")
+    print("      ③ 换端口：run_server.bat lan --port 8100")
+
+
+def cmd_kill(extra: List[str]) -> int:
+    """结束占用 8000 的进程（重启隧道前最常见的卡点）。"""
+    pids = _pids_on_port(PORT)
+    if not pids:
+        print("端口 %d 空闲，无需处理。" % PORT)
+        return 0
+    print("将要结束：")
+    for p in pids:
+        print("   PID=%-7d %s" % (p, _proc_name(p) or "?"))
+    if not _ask_yes_no("确认结束这些进程？[y/N] ", default=False):
+        print("已取消。")
+        return 1
+    for p in pids:
+        subprocess.run(["taskkill", "/PID", str(p), "/F"], capture_output=True)
+    time.sleep(1)
+    print("端口 %d 现在：%s" % (PORT, "仍被占用" if _port_busy() else "空闲"))
+    return 0
 
 
 def _pause() -> None:
@@ -196,8 +253,10 @@ def cmd_check(extra: List[str]) -> int:
         except Exception:  # noqa: BLE001
             rows.append((mod, "缺失（pip install -r requirements.txt）"))
     rows.append(("cloudflared", _cloudflared() or "未找到（仅外网模式需要）"))
+    busy = _port_busy()
+    pids = _pids_on_port() if busy else []
     rows.append(("port %d" % PORT,
-                 "已被占用（可能已在运行）" if _port_busy() else "空闲"))
+                 ("已被占用 · PID " + ",".join(str(p) for p in pids)) if busy else "空闲"))
     rows.append(("APP_TOKEN", "已设置" if os.environ.get("APP_TOKEN")
                  else "未设置（外网模式会强制要求）"))
     rows.append(("git", shutil.which("git") or "未找到"))
@@ -220,6 +279,10 @@ def cmd_open(extra: List[str]) -> int:
 
 def cmd_lan(extra: List[str]) -> int:
     print("\n[内网模式] 启动 app_server.py（手机需与电脑同一个 Wi-Fi）")
+    if _port_busy():
+        print()
+        _explain_busy()
+        return 1
     print("             本机 http://127.0.0.1:%d/   手机 http://%s:%d/"
           % (PORT, _lan_ip(), PORT))
     sys.stdout.flush()
@@ -261,8 +324,8 @@ def cmd_wan(extra: List[str], retries: int = 1, wait: float = 45.0) -> int:
               "请重新下载 windows-amd64 版本。")
         return 1
     if _port_busy():
-        print("[x] %d 端口已被占用（多半已有一个后端在跑）。" % PORT)
-        print("    处理：先关掉旧的命令行窗口/进程，或用 --port 8100 换端口。")
+        print()
+        _explain_busy()
         return 1
 
     token = os.environ.get("APP_TOKEN", "").strip()
@@ -318,7 +381,7 @@ def menu() -> str:
     except (EOFError, KeyboardInterrupt):
         return "quit"
     return {"1": "lan", "2": "wan", "3": "check", "4": "open",
-            "0": "quit"}.get(sel or "1", "lan")
+            "5": "kill", "0": "quit"}.get(sel or "1", "lan")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -340,7 +403,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     mode, extra = "", []
     for a in args:
-        if a.lower() in ("lan", "wan", "check", "open"):
+        if a.lower() in ("lan", "wan", "check", "open", "kill"):
             mode = a.lower()
         else:
             extra.append(a)
@@ -350,9 +413,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if mode == "quit":
         return 0
 
-    fn = {"lan": cmd_lan, "wan": cmd_wan, "check": cmd_check, "open": cmd_open}.get(mode)
+    fn = {"lan": cmd_lan, "wan": cmd_wan, "check": cmd_check, "open": cmd_open,
+          "kill": cmd_kill}.get(mode)
     if fn is None:
-        print("[x] 未知模式：%s（可选 lan / wan / check / open）" % mode)
+        print("[x] 未知模式：%s（可选 lan / wan / check / open / kill）" % mode)
         return 2
     if mode == "wan":
         code = cmd_wan(extra, retries=retries, wait=wait)

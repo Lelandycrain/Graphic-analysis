@@ -14,6 +14,7 @@ const META = {
   hist:        {ico:'🗓', nm:'历史复盘',  ds:'指定日期重跑',               est:'约 2~5 分钟'},
   weekly:      {ico:'📅', nm:'本周复盘',  ds:'周涨幅榜 + 情绪演进',        est:'约 2~4 分钟'},
   intraday:    {ico:'⏱', nm:'盘中快照',  ds:'盘中情绪 / 结构',            est:'约 30 秒'},
+  prefetch:    {ico:'🗓', nm:'预生成近5日', ds:'把最近 5 个交易日报告都生成好', est:'约 5~10 分钟'},
   dryrun:      {ico:'🧪', nm:'连通测试',  ds:'不抓数据，只验证链路',       est:'约 5 秒'}
 };
 const ORDER = ['review','review_fast','hist','weekly','intraday','dryrun'];
@@ -258,6 +259,15 @@ function renderTiles(){
         <span class="ds" id="recentMeta">读取中…</span><span class="est">秒开</span>
       </button>
     </div>`;
+  // 工具（独立页面，不受"隐藏电脑端功能"影响）
+  html += `<div class="gtitle"><b>工具</b><span>独立页面 · 手机可用</span></div>
+    <div class="grid" style="margin-bottom:2px">
+      <button class="tile" id="rangeTile" data-k="__range" data-app="1">
+        <span class="ico">📐</span><span class="nm">区间统计</span>
+        <span class="ds">行业/概念/地域/个股 × 涨跌幅·成交额</span>
+        <span class="est">上证日K + 拖动选区</span>
+      </button>
+    </div>`;
   groups.forEach(g => {
     html += `<div class="gtitle"><b>${esc(g.name)}</b><span>${esc(g.hint || '')}</span></div>`;
     html += '<div class="grid" style="margin-bottom:2px">' +
@@ -280,6 +290,7 @@ function renderTiles(){
   document.querySelectorAll('#grid .tile').forEach(b => {
     const k = b.dataset.k;
     if (k === '__recent') return;                       // 已单独绑定
+    if (k === '__range') { b.onclick = () => { location.href = 'range.html'; }; return; }
     if (k === '__latest') b.onclick = loadLatest;
     else if (b.dataset.app === '1') b.onclick = () => submit(k);
     else b.onclick = () => showCli(k);
@@ -345,18 +356,6 @@ async function boot(skipPing){
   buildChips();
   renderTiles();
   renderLastReport();            // 返回主界面后可直接秒开上次报告
-  // v7.29：区间统计入口（独立页面：四维度 × 涨跌幅/成交额）
-  const g = document.getElementById('grid');
-  if (g && !document.getElementById('rangeTile')){
-    const wrap = document.createElement('div');
-    wrap.className = 'grid';
-    wrap.innerHTML = `<button class="tile" id="rangeTile">
-      <span class="ico">📐</span><span class="nm">区间统计</span>
-      <span class="ds">行业/概念/地域/个股 × 涨跌幅·成交额</span>
-      <span class="est">上证日K + 拖动选区</span></button>`;
-    g.appendChild(wrap);
-    document.getElementById('rangeTile').onclick = () => { location.href = 'range.html'; };
-  }
 }
 
 /* ---------------- 任务 ---------------- */
@@ -650,6 +649,10 @@ function openReport(phase, cached){
 document.querySelectorAll('[data-report]').forEach(b => {
   b.addEventListener('click', () => openReport(b.dataset.report));
 });
+const pfb = $('#prefetchBtn');
+if (pfb){
+  pfb.onclick = () => submit('prefetch');       // 后台生成近 5 日，切日即可秒开
+}
 
 /* ---------------- PWA ---------------- */
 if ('serviceWorker' in navigator){

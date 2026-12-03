@@ -71,6 +71,27 @@ def test_build_dispatch_and_bad_phase(monkeypatch):
         RB.build("monthly", "20261202")
 
 
+def test_recent_days_merges_pool_files(monkeypatch, tmp_path):
+    """交易日 = limit_pool 文件名 ∪ features.trading_days ∪ 当天，倒序取前 N。"""
+    import os
+
+    monkeypatch.chdir(tmp_path)
+    os.makedirs(os.path.join("data", "cache", "limit_pool"))
+    for d in ("20261201", "20261202", "bad-name"):
+        with open(os.path.join("data", "cache", "limit_pool", d + ".json"), "w") as fh:
+            fh.write("{}")
+
+    import src.web.features as F
+    monkeypatch.setattr(F, "trading_days", lambda n=60: ["20261127"])
+
+    assert RB.recent_days("20261203", 5)[:4] == ["20261203", "20261202", "20261201", "20261127"]
+    # 历史日期：不包含"未来"的数据，且含自身
+    assert RB.recent_days("20261201", 5)[0] == "20261201"
+    assert "20261202" not in RB.recent_days("20261201", 5)
+    # 参数保护
+    assert len(RB.recent_days("20261203", 0)) == 1
+
+
 def test_ensure_bars_budget_does_not_block(monkeypatch):
     """补日线超预算 → 返回 False（不阻塞整篇），异常也返回 False。"""
     import time

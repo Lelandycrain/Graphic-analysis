@@ -3,45 +3,62 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0d0f14">
+<meta name="theme-color" content="#1f4e79">
 <title>区间统计 · A股短线复盘</title>
 <style>
-  :root{--bg:#0d0f14;--bg2:#12151c;--card:#171b23;--card2:#1c212b;--line:#262c39;
-        --fg:#e8eaf0;--dim:#8b93a7;--dim2:#6b7387;--acc:#4a7cff;--acc2:#6b93ff;
-        --ok:#16c784;--warn:#f0a93b;--bad:#ff5b5b;--up:#ff5b5b;--down:#16c784;--r:14px}
+  /* 与主界面/报告同一套「深蓝 + 白金」令牌 */
+  :root{--bg:#eef1f6;--bg2:#f7f9fc;--card:#ffffff;--card2:#ffffff;--line:#e2e8f2;
+        --fg:#152034;--dim:#5b6675;--dim2:#8792a6;--acc:#1f4e79;--acc2:#2f6fb0;
+        --gold:#b8860b;--ok:#128a5b;--warn:#b8860b;--bad:#d92b2b;
+        --up:#d92b2b;--down:#128a5b;--r:16px;
+        --sh:0 1px 2px rgba(19,38,64,.05), 0 12px 28px -16px rgba(19,38,64,.35)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  body{margin:0;background:radial-gradient(1200px 600px at 50% -200px,#182033 0%,var(--bg) 60%);
-       color:var(--fg);font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
+  body{margin:0;background:
+         radial-gradient(900px 420px at 50% -160px,rgba(47,111,176,.16),transparent 70%),
+         linear-gradient(180deg,#eef2f8 0%,#e9eef6 45%,#eef1f6 100%);
+       background-attachment:fixed;color:var(--fg);
+       font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
        padding:calc(10px + env(safe-area-inset-top)) 12px 30px;min-height:100vh}
-  .topbar{display:flex;align-items:center;gap:10px;margin:2px 2px 12px}
-  .topbar a{color:var(--dim);text-decoration:none;font-size:13px;border:1px solid var(--line);
-            border-radius:9px;padding:5px 10px;background:var(--card)}
-  .topbar h1{font-size:16px;margin:0;flex:1}
-  .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);
-        border-radius:var(--r);padding:12px;margin-bottom:10px;box-shadow:0 8px 24px -14px #000}
+  .topbar{display:flex;align-items:center;gap:10px;margin:2px 2px 14px;padding:14px 16px;
+          border-radius:18px;background:linear-gradient(135deg,#12283f 0%,#1f4e79 55%,#2f6fb0 100%);
+          box-shadow:0 14px 32px -16px rgba(20,50,80,.6)}
+  .topbar a{color:rgba(255,255,255,.9);text-decoration:none;font-size:12.5px;
+            border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:5px 11px;
+            background:rgba(255,255,255,.12)}
+  .topbar h1{font-size:16px;margin:0;flex:1;color:#fff;letter-spacing:.3px}
+  .topbar .pill{color:rgba(255,255,255,.88);border-color:rgba(255,255,255,.26);
+                background:rgba(255,255,255,.12)}
+  .card{background:var(--card);border:1px solid var(--line);
+        border-radius:var(--r);padding:13px;margin-bottom:11px;box-shadow:var(--sh)}
   .chartwrap{position:relative}
-  #kline{width:100%;height:240px;display:block;border-radius:10px;background:#0a0c11}
+  #kline{width:100%;height:240px;display:block;border-radius:10px;background:#fff;
+         border:1px solid var(--line)}
   /* 双把手区间滑块 */
   .slider{position:relative;height:34px;margin-top:10px;touch-action:none;user-select:none}
-  .track{position:absolute;left:0;right:0;top:13px;height:8px;border-radius:4px;background:#222836}
-  .sel{position:absolute;top:13px;height:8px;border-radius:4px;background:rgba(74,124,255,.45);
-       border:1px solid rgba(74,124,255,.7)}
-  .h{position:absolute;top:2px;width:18px;height:30px;border-radius:6px;background:var(--acc);
-     border:1px solid #6b93ff;cursor:grab;box-shadow:0 2px 8px -2px #000}
-  .h::after{content:"";position:absolute;left:8px;top:6px;width:2px;height:18px;background:rgba(255,255,255,.65);border-radius:1px}
-  .rangeInfo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px;font-size:12.5px;color:var(--dim)}
+  .track{position:absolute;left:0;right:0;top:13px;height:8px;border-radius:4px;background:#e8eef7}
+  .sel{position:absolute;top:13px;height:8px;border-radius:4px;background:rgba(31,78,121,.28);
+       border:1px solid rgba(31,78,121,.45)}
+  .h{position:absolute;top:2px;width:18px;height:30px;border-radius:6px;
+     background:linear-gradient(180deg,#2f6fb0,#1f4e79);border:1px solid #1f4e79;cursor:grab;
+     box-shadow:0 6px 14px -6px rgba(19,38,64,.8)}
+  .h::after{content:"";position:absolute;left:8px;top:6px;width:2px;height:18px;
+            background:rgba(255,255,255,.7);border-radius:1px}
+  .rangeInfo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px;
+             font-size:12.5px;color:var(--dim)}
   .rangeInfo b{color:var(--fg)}
-  .pill{display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid var(--line);font-size:11.5px}
+  .pill{display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid var(--line);
+        font-size:11.5px;color:var(--dim);background:var(--bg2)}
   .pct-up{color:var(--up);font-weight:600}.pct-down{color:var(--down);font-weight:600}
   .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
-  .tab{padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:var(--card2);
+  .tab{padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:var(--card);
        color:var(--dim);font-size:13px;font-weight:600;cursor:pointer}
-  .tab.on{color:#fff;background:linear-gradient(180deg,var(--acc2),var(--acc));border-color:transparent}
-  .sub{display:flex;gap:6px;align-items:center;margin:6px 0 8px;font-size:12.5px;color:var(--dim)}
+  .tab.on{color:#fff;background:linear-gradient(135deg,#1f4e79,#2f6fb0);border-color:transparent}
+  .sub{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0 8px;
+       font-size:12.5px;color:var(--dim)}
   table{width:100%;border-collapse:collapse;font-size:12.5px}
   th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
-  th{color:var(--dim2);font-weight:600;position:sticky;top:0;background:var(--card)}
-  tbody tr:hover{background:rgba(255,255,255,.03)}
+  th{color:#33445c;font-weight:600;position:sticky;top:0;background:#eef2f7}
+  tbody tr:hover{background:rgba(31,78,121,.04)}
   td.num{text-align:right;font-variant-numeric:tabular-nums}
   .muted{color:var(--dim2);font-size:12px}
   .bar{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--acc),transparent)}

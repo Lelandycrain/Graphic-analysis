@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, List, Optional
 
 from src.data import hithink as H
@@ -529,6 +530,35 @@ def build(phase: str = "post", date: str = "", **kw: Any) -> Dict[str, Any]:
     data = BUILDERS[phase](date, **kw)
     data.setdefault("generated_at", _stamp())
     return data
+
+
+def recent_days(date: str, n: int = 5) -> List[str]:
+    """近 n 个交易日（含 date，倒序）。离线合并三个来源：
+
+        ① `data/cache/limit_pool/*.json` 的文件名（每个交易日一个，最可靠）
+        ② `src.web.features.trading_days()`（池历史/情绪序列里的日期）
+        ③ date 本身（今天可能还没落盘）
+
+    只用 ② 会滞后（实测 `pool_history_ths.json` 最新只到 12-01，缺 12-02）。
+    """
+    d0 = str(date or "")
+    days = set()
+    try:
+        pool_dir = os.path.join("data", "cache", "limit_pool")
+        for f in os.listdir(pool_dir):
+            stem = os.path.splitext(f)[0]
+            if len(stem) == 8 and stem.isdigit():
+                days.add(stem)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from src.web.features import trading_days
+        days.update(str(d) for d in trading_days(60))
+    except Exception:  # noqa: BLE001
+        pass
+    if d0:
+        days.add(d0)
+    return sorted((d for d in days if d0 and d <= d0), reverse=True)[:max(1, n)]
 
 
 # ---------------- 时段判定与产物前缀（一键入口用，**不猜数据、只按本地时钟**） ----------------

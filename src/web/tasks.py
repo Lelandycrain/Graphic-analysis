@@ -61,6 +61,11 @@ KINDS: Dict[str, Dict[str, Any]] = {
                          "args": ["--phase", "intra", "{date}", "--quiet"],
                          "out": "output/review_intra_{date}.txt", "timeout": 600,
                          "label": "盘中分析（图文模板）"},
+    # ---- v7.47：预生成近 N 个交易日报告（切日秒开） ----
+    "prefetch": {"script": "run_review_days.py",
+                 "args": ["--days", "5"],
+                 "out": "", "timeout": 3600,
+                 "label": "预生成近 5 日报告"},
 }
 
 

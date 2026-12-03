@@ -98,30 +98,9 @@ class Handler(BaseHTTPRequestHandler):
 
     @staticmethod
     def _recent_days(date: str, n: int = 5):
-        """近 n 个交易日（含当前 date，倒序）。
-
-        数据源（离线优先，避免每次请求打网络）：
-            ① `data/cache/limit_pool/*.json` 的文件名（每个交易日一个文件，最可靠）
-            ② `src.web.features.trading_days()`（池历史/情绪序列里的日期）
-            ③ 当前 date 本身（今天可能还没落盘）
-        """
-        d0 = str(date)
-        days = set()
-        try:
-            pool_dir = os.path.join(ROOT, "data", "cache", "limit_pool")
-            for f in os.listdir(pool_dir):
-                stem = os.path.splitext(f)[0]
-                if len(stem) == 8 and stem.isdigit():
-                    days.add(stem)
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            from src.web.features import trading_days
-            days.update(str(d) for d in trading_days(60))
-        except Exception:  # noqa: BLE001
-            pass
-        days.add(d0)
-        return sorted((d for d in days if d <= d0), reverse=True)[:max(1, n)]
+        """近 n 个交易日（含当前 date，倒序）——逻辑在 `review_build.recent_days()`。"""
+        from src.output import review_build as RB
+        return RB.recent_days(date, n)
 
     def _report(self, qs: dict):
         """`GET /report?phase=auto&date=&fresh=1&cached=1&full=1`
