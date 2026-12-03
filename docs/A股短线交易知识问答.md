@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.39 | 修掉「bat 菜单中文乱码 / 半行被当命令执行」——启动逻辑搬到 Python。① 根因（实测复现）：cmd 读 .bat 是按固定字节块切分的，UTF-8 汉字一旦跨块（5… |
 | v7.40 | 删除两个兼容壳 bat，引用一次性改干净；入口收敛为 run_server.bat 一个。① 删除 run_app_server.bat（168B）与 run_cloudfla… |
 | v7.41 | 修 CI gen_web_features --check 在干净 checkout 上必失败（挡住宿主 APK 出包）。① 现象：push 到 main 的 build wo… |
 | v7.42 | 外网启动不再"假装成功"：等到真实隧道地址才提示，失败给可执行方案。① 问题（用户实测截图）：run_server.py wan 用 Popen 起 cloudflared 后… |
 | v7.43 | 「生成时间」提到最显眼处 + 主界面与图文报告视觉统一。① 时间（用户反馈"找了好一会")：报告顶部新增 时间条（hero 与 A 段之间、border-left 金色强调）：… |
+| v7.44 | 修「手机上生成时间还是旧的」+ 连接界面美化 + 隐藏不可用功能 + 秒开上次报告（用户 4 条反馈）。① 旧样式根因（真问题）：/report 命中磁盘缓存只按 600 秒 … |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1391,12 +1391,12 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **G 数据装配** | **`src/factors/watchlist_scan.py`** | `load_bars()`（**优先 `review_bars` 的 `_THS`**）/ `is_fresh()`（过期拦截）/ `row_from_bars()`（pct10/ma_bullish/listed_days）/ `assemble()` |
 | **F 持仓来源** | **`src/paper/holdings.py`** | `load_holdings()`（纸面账户）/ `load_manual()`+`save_manual()`（`data/cache/paper/holdings_manual.json`）/ `view_holdings()`（合并视图，只影响展示不写回账本） |
 | **复盘模板渲染** | **`src/output/report_template.py`** | `render(data, "txt"\|"md")` / `save()`：固定顺序「关键信息→一句话结论→A~H」，支持 str/list/dict/list[dict] 表格；`save()` 同时写 `.txt/.md/.html` |
-| **复盘模板 HTML** | **`src/output/report_html.py`** | `render_html(data)`：与 txt/md 共用同一 `data`，单文件内联 CSS（hero/TOC/指标卡/链路/芯片/双列表格/阶段卡/风险框），零外部依赖；`**粗体**` → `<b>` |
+| **复盘模板 HTML** | **`src/output/report_html.py`** | `render_html(data)`：与 txt/md 共用同一 `data`，单文件内联 CSS（hero/TOC/指标卡/链路/芯片/双列表格/阶段卡/风险框/**顶部时间条**/返回主界面），零外部依赖；`**粗体**` → `<b>`；**`REPORT_VERSION`**（改动版面必须 bump）写进 `<meta name="report-version">`，供 `/report` 缓存自愈 |
 | **复盘「读法」规则** | **`src/output/commentary.py`** | `comment_mainline()`（同族前缀 ≥3 → 主线级别）/ `comment_funds()`（3 日与 20 日同向、5 日回吐）/ `comment_loss()`（跌停/炸板分档）——纯规则，无大模型，可复算 |
 | **复盘模板编排** | **`src/output/review_build.py`** | `sec_A~sec_G` + `summarise()`（规则结论）+ `build_post/pre/intra/weekly` / `build()`；每段独立降级（失败写「未取」不中断）；G 段股本 45 秒预算；**`sec_A_intra()`（盘中家数取池子）+ `detect_phase()/resolve_phase()/PREFIX`（时段路由）**；`build_intra` 与盘后同一套 A~H 结构 |
 | **复盘模板 CLI** | **`scripts/run_review_template.py`** | 单时段底层入口：`--phase post\|pre\|intra\|weekly`、`--fast`、`--no-float`、`--max-candidates`、`--dry-run` |
 | **一键复盘 CLI** | **`scripts/run_review.py`** | **`py run.py review`**：按时段自动路由（09:30 前 pre / 09:30~15:05 intra / 15:05 后 post / 周末 weekly），一次出 `.txt/.md/.html`；`--phase`、`--fast`、`--no-float`、`--open`、`--dry-run`、`--quiet` |
-| **图文报告接口** | **`app_server.py: /report`** | `GET /report?phase=auto\|pre\|intra\|post\|weekly&date=&fresh=1&full=1` → 单文件 HTML（同源同一份数据）；落 `output/<prefix>_<date>.html`，TTL 600 秒复用；非法 phase 返回 400；App 首页「复盘报告 · 图文版」按钮组调用 |
+| **图文报告接口** | **`app_server.py: /report`** | `GET /report?phase=auto\|pre\|intra\|post\|weekly&date=&fresh=1&cached=1&full=1` → 单文件 HTML（同源同一份数据）；落 `output/<prefix>_<date>.html`；默认 **TTL 600 秒**复用，`fresh=1` 强制重建，**`cached=1` 不限 TTL（返回上次报告，实测 77ms）**；命中缓存时核对 `report-version`，**版面版本不符自动重建**（修掉"手机上看到旧样式"）；非法 phase → 400；App 首页按钮组/「上次报告」调用 |
 | **启动器（内网/外网）** | **`scripts/run_server.py`** | `py scripts/run_server.py [lan\|wan\|check\|open] [其它参数…]`：`lan`=起 `app_server.py`；`wan`=**先建隧道并等到真实 URL**（`start_tunnel`：解析 cloudflared 输出里的 `https://*.trycloudflare.com`，最多等 45 秒，失败按 `429/tunnelstore` 识别并可重试 1 次；`--no-retry` 关重试、`--wait N` 改等待）→ 打印「填这个地址」的方框 → 再起 `app_server.py --public`（强制 `APP_TOKEN`，`getpass` 不回显，**非 tty 退回 readline 不挂起**）；隧道未建成时**不打印占位地址**，给出「等 3~5 分钟 / 换网络 / 用内网地址 / 改用命名隧道或 Tailscale」并询问是否只起内网后端；启动前预检 8000 占用；`check`=自检；`open`=打开 `http://127.0.0.1:8000/`。**所有中文与逻辑都在这里**，`run_server.bat` 只是纯 ASCII 壳（cmd 按字节块读 bat，UTF-8 汉字跨块会被切断执行） |
 
 | 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |

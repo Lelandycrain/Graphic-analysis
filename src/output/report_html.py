@@ -12,6 +12,10 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 UP, DOWN = "up", "down"
 
+# 版面版本：改动 CSS/结构时**必须**改这里
+# 作用：/report 命中磁盘缓存时会核对 meta，版本不符则强制重建（避免手机上看到旧版式）
+REPORT_VERSION = "7.44"
+
 _CSS = """
 :root{--bg:#f4f6f9;--card:#fff;--ink:#1a2233;--sub:#5b6675;--line:#e5e9ef;
 --up:#d92b2b;--up-soft:#fdecec;--down:#128a5b;--down-soft:#e8f6ef;
@@ -30,6 +34,11 @@ border-radius:50%;background:rgba(255,255,255,.06)}
 .hero .meta span{background:rgba(255,255,255,.12);padding:4px 12px;border-radius:20px}
 .hero .lead{margin-top:16px;font-size:14px;max-width:900px;opacity:.97}
 .hero .lead b{color:#ffd98a}
+.hero .back{position:absolute;right:18px;top:14px;z-index:2;font-size:12px;color:#fff;
+background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28);border-radius:999px;
+padding:5px 12px;text-decoration:none;backdrop-filter:blur(2px)}
+.hero .back:hover{background:rgba(255,255,255,.3)}
+@media(max-width:560px){.hero .back{position:static;display:inline-block;margin-bottom:10px}}
 .toc{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
 .toc a{font-size:12px;color:#fff;text-decoration:none;background:rgba(255,255,255,.14);
 padding:5px 12px;border-radius:16px}
@@ -150,7 +159,9 @@ def _hero(data: Mapping[str, Any], toc: str) -> str:
     if gen:
         meta += "<span>生成 %s</span>" % _e(gen)
     lead = _md(data.get("conclusion") or "")
-    return ('<div class="hero"><h1>%s 中短线复盘</h1>'
+    return ('<div class="hero">'
+            '<a class="back" href="/">← 主界面</a>'
+            '<h1>%s 中短线复盘</h1>'
             '<div class="sub">以当日数据为准 · 规则渲染（无大模型）</div>'
             '<div class="meta">%s</div>'
             '<div class="lead"><b>%s</b></div>%s</div>'
@@ -490,10 +501,11 @@ def render_html(data: Mapping[str, Any]) -> str:
     toc = _toc(keys)
     return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+            '<meta name="report-version" content="%s">'
             '<title>%s 中短线复盘</title><style>%s</style></head><body>'
             '<div class="wrap">%s%s%s%s</div>%s</body></html>'
-            % (_e(data.get("date") or ""), _CSS, _hero(data, toc), _timebar(data),
-               sections, _foot(data), _LIVE_CLOCK))
+            % (REPORT_VERSION, _e(data.get("date") or ""), _CSS, _hero(data, toc),
+               _timebar(data), sections, _foot(data), _LIVE_CLOCK))
 
 
 

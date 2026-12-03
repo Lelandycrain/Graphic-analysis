@@ -4,20 +4,29 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowManager;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.TextView;
 import android.widget.Toast;
 
 /**
@@ -145,33 +154,123 @@ public class MainActivity extends Activity {
 
     /** 修改 / 首次填写服务器地址（长按网页或菜单键可再次修改） */
     private void editUrl() {
+        // ---- v1.4：自绘卡片式对话框（原来的系统 AlertDialog 是黑底直角，太糙） ----
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(18), dp(20), dp(16));
+        box.setBackground(rounded(Color.WHITE, 18));
+
+        box.addView(tv("服务器地址", 18f, 0xFF152034, true));
+
+        TextView sub = tv("电脑上先运行 run_server.bat 选「内网」；\n"
+                + "外网请填隧道打印的 https://xxx.trycloudflare.com", 12.5f, 0xFF5B6675, false);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(6);
+        box.addView(sub, slp);
+
         final EditText et = new EditText(this);
         et.setInputType(InputType.TYPE_TEXT_VARIATION_URI);
+        et.setSingleLine(true);
+        et.setTextSize(16f);
+        et.setTextColor(0xFF152034);
         et.setHint("http://192.168.1.11:8000/");
+        et.setHintTextColor(0xFF9AA6B8);
+        et.setPadding(dp(12), dp(10), dp(12), dp(10));
+        GradientDrawable eb = rounded(0xFFF7F9FC, 12);
+        eb.setStroke(dp(1), 0xFFE2E8F2);
+        et.setBackground(eb);
         et.setText(sp.getString("url", "http://192.168.1.11:8000/"));
-        new AlertDialog.Builder(this)
-                .setTitle("服务器地址")
-                .setMessage("电脑上先运行：py app_server.py（启动时会打印「手机访问」地址）")
-                .setView(et)
-                .setPositiveButton("打开", (d, w) -> {
-                    String u = et.getText().toString().trim();
-                    if (u.isEmpty()) {
-                        return;
-                    }
-                    if (!u.startsWith("http")) {
-                        u = "http://" + u;
-                    }
-                    if (!u.endsWith("/")) {
-                        u = u + "/";
-                    }
-                    sp.edit().putString("url", u).apply();
-                    if (web != null) {
-                        web.loadUrl(u);
-                    }
-                    Toast.makeText(this, "已保存：" + u, Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("取消", null)
-                .show();
+        et.setSelection(et.getText().length());
+        LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.topMargin = dp(12);
+        box.addView(et, elp);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(16);
+
+        Button cancel = new Button(this);
+        cancel.setText("取消");
+        cancel.setAllCaps(false);
+        cancel.setTextSize(14f);
+        cancel.setTextColor(0xFF5B6675);
+        GradientDrawable cb = rounded(0xFFF2F5FA, 12);
+        cb.setStroke(dp(1), 0xFFE2E8F2);
+        cancel.setBackground(cb);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        clp.rightMargin = dp(8);
+        row.addView(cancel, clp);
+
+        Button ok = new Button(this);
+        ok.setText("打开");
+        ok.setAllCaps(false);
+        ok.setTextSize(14f);
+        ok.setTextColor(Color.WHITE);
+        ok.setTypeface(ok.getTypeface(), Typeface.BOLD);
+        ok.setBackground(rounded(0xFF1F4E79, 12));
+        row.addView(ok, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f));
+
+        box.addView(row, rlp);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
+        dlg.show();
+        Window win = dlg.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams wp = win.getAttributes();
+            wp.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.92f);
+            win.setAttributes(wp);
+        }
+
+        cancel.setOnClickListener(v -> dlg.dismiss());
+        ok.setOnClickListener(v -> {
+            String u = et.getText().toString().trim();
+            if (u.isEmpty()) {
+                return;
+            }
+            if (!u.startsWith("http")) {
+                u = "http://" + u;
+            }
+            if (!u.endsWith("/")) {
+                u = u + "/";
+            }
+            sp.edit().putString("url", u).apply();
+            if (web != null) {
+                web.loadUrl(u);
+            }
+            Toast.makeText(this, "已保存：" + u, Toast.LENGTH_SHORT).show();
+            dlg.dismiss();
+        });
+    }
+
+    // ---------------- 小工具（自绘控件用） ----------------
+    private int dp(float v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    private GradientDrawable rounded(int color, float radiusDp) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(dp(radiusDp));
+        return g;
+    }
+
+    private TextView tv(String text, float sp, int color, boolean bold) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(sp);
+        t.setTextColor(color);
+        if (bold) {
+            t.setTypeface(t.getTypeface(), Typeface.BOLD);
+        }
+        return t;
     }
 
     @Override

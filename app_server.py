@@ -84,21 +84,39 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---------------- 图文复盘报告（HTML，手机/网页直接看） ----------------
     REPORT_TTL = 600          # 秒：同一份 10 分钟内不重复生成（?fresh=1 强制重建）
+    REPORT_HEAD = 4096        # 只读文件头判断版面版本，避免整文件读取
+
+    @staticmethod
+    def _report_is_current(path: str, version: str) -> bool:
+        """磁盘上的报告是否是**当前版面版本**（旧版式会让手机看到过期样式）。"""
+        try:
+            with open(path, "rb") as fh:
+                head = fh.read(Handler.REPORT_HEAD).decode("utf-8", "ignore")
+        except Exception:  # noqa: BLE001
+            return False
+        return ('<meta name="report-version" content="%s">' % version) in head
 
     def _report(self, qs: dict):
-        """`GET /report?phase=auto|pre|intra|post|weekly&date=&fresh=1&full=1`
+        """`GET /report?phase=auto&date=&fresh=1&cached=1&full=1`
 
         返回**单文件 HTML**（内联 CSS，零外部依赖），安卓 WebView / 手机浏览器可直接看。
-        生成物同时落 `output/<prefix>_<date>.html`，10 分钟内复用（盘中数据变化快，可加 `&fresh=1`）。
+
+        - 默认：命中磁盘且 10 分钟内 → 直接返回（快）
+        - `fresh=1`：强制重建（盘中想拿最新数据时用）
+        - `cached=1`：**只要能拿到就返回**（不限 TTL），用于「返回上次报告」秒开；
+          若磁盘版本比当前版面旧，仍会重建（避免旧样式）
+        - 无论哪种命中，都会核对 `report-version`：版本不符 → 重建
         """
         import datetime as dt
         import time
 
         from src.output import report_template as RT
         from src.output import review_build as RB
+        from src.output.report_html import REPORT_VERSION
 
         date = (qs.get("date") or [""])[0].strip() or dt.datetime.now().strftime("%Y%m%d")
         fresh = (qs.get("fresh") or ["0"])[0] not in ("0", "", "false", "False")
+        cached = (qs.get("cached") or ["0"])[0] not in ("0", "", "false", "False")
         try:
             phase = RB.resolve_phase((qs.get("phase") or ["auto"])[0])
         except ValueError as e:
@@ -106,9 +124,11 @@ class Handler(BaseHTTPRequestHandler):
                               .encode("utf-8"), "text/html; charset=utf-8")
         out_dir = os.path.join(ROOT, "output")
         out = os.path.join(out_dir, "%s_%s.html" % (RB.PREFIX[phase], date))
-        if not fresh and os.path.exists(out) and (time.time() - os.path.getmtime(out)) < self.REPORT_TTL:
-            with open(out, "rb") as fh:
-                return self._send(200, fh.read(), "text/html; charset=utf-8")
+        if not fresh and os.path.exists(out) and self._report_is_current(out, REPORT_VERSION):
+            age = time.time() - os.path.getmtime(out)
+            if cached or age < self.REPORT_TTL:
+                with open(out, "rb") as fh:
+                    return self._send(200, fh.read(), "text/html; charset=utf-8")
         kw = {}
         if phase == "post":
             kw = dict(fast=(qs.get("full") or ["0"])[0] in ("0", "", "false", "False"),
@@ -126,6 +146,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(500, body, "text/html; charset=utf-8")
         with open(out, "rb") as fh:
             return self._send(200, fh.read(), "text/html; charset=utf-8")
+
 
     def do_OPTIONS(self):
         self.send_response(204)

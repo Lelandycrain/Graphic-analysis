@@ -210,11 +210,18 @@ function tileHtml(it){
 }
 
 function renderTiles(){
-  const groups = FEATURES.length ? FEATURES : [{
+  const showDesk = localStorage.getItem('showDesktop') === '1';
+  let groups = FEATURES.length ? FEATURES : [{
     name: '复盘', hint: '手机可一键跑',
     items: ORDER.map(k => ({key: k, name: (META[k] || {}).nm || k,
                             desc: (META[k] || {}).ds, est: (META[k] || {}).est, app: true}))
   }];
+  // 手机/网页跑不了的功能（app=false）默认隐藏——避免点了只弹"去电脑执行"
+  const hidden = groups.reduce((n, g) => n + (g.items || []).filter(i => i.app === false).length, 0);
+  if (!showDesk) {
+    groups = groups.map(g => ({...g, items: (g.items || []).filter(i => i.app !== false)}))
+                   .filter(g => (g.items || []).length);
+  }
   let html = '';
   groups.forEach(g => {
     html += `<div class="gtitle"><b>${esc(g.name)}</b><span>${esc(g.hint || '')}</span></div>`;
@@ -226,7 +233,17 @@ function renderTiles(){
       <span class="ico">🗂</span><span class="nm">最近结果</span>
       <span class="ds">读缓存，立即显示</span><span class="est">即时</span>
     </button></div>`;
+  if (hidden) {
+    html += `<div style="margin:8px 0 4px"><button class="ghost" id="deskToggle"
+      style="font-size:12px;padding:8px 12px">${showDesk ? '隐藏电脑端功能' : '显示电脑端功能（' + hidden + '）'}</button></div>`;
+  }
   $('#grid').innerHTML = html;
+  if ($('#deskToggle')) {
+    $('#deskToggle').onclick = () => {
+      localStorage.setItem('showDesktop', showDesk ? '0' : '1');
+      renderTiles();
+    };
+  }
   document.querySelectorAll('#grid .tile').forEach(b => {
     const k = b.dataset.k;
     if (k === '__latest') b.onclick = loadLatest;
@@ -293,6 +310,7 @@ async function boot(skipPing){
   renderFeatures();
   buildChips();
   renderTiles();
+  renderLastReport();            // 返回主界面后可直接秒开上次报告
   // v7.29：区间统计入口（独立页面：四维度 × 涨跌幅/成交额）
   const g = document.getElementById('grid');
   if (g && !document.getElementById('rangeTile')){
@@ -523,6 +541,8 @@ function toast(s){
 }
 
 /* ---------------- 图文复盘报告（服务端渲染 HTML，手机/浏览器直接看） ---------------- */
+const LS_LAST = 'lastReport';
+
 function reportUrl(phase){
   const q = new URLSearchParams({phase: phase || 'auto', date: dateArg() || ymd(new Date())});
   const t = ($('#token') && $('#token').value || '').trim();
@@ -530,11 +550,36 @@ function reportUrl(phase){
   return (API_BASE || '') + '/report?' + q.toString();
 }
 
-function openReport(phase){
+/** 记住"上次打开的报告"，用于返回主界面后秒开（不重新生成） */
+function saveLastReport(url){
+  try { localStorage.setItem(LS_LAST, JSON.stringify({u: url, ts: Date.now()})); } catch (e) {}
+}
+
+function renderLastReport(){
+  const w = $('#lastReportWrap');
+  if (!w) return;
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem(LS_LAST) || 'null'); } catch (e) {}
+  if (!o || !o.u) { w.innerHTML = ''; return; }
+  const d = new Date(o.ts);
+  const hh = pad(d.getHours()) + ':' + pad(d.getMinutes());
+  const ph = (new URLSearchParams((o.u.split('?')[1] || ''))).get('phase') || 'auto';
+  w.innerHTML = '<button class="ghost" id="lastRep" style="width:100%;text-align:left">' +
+    '📄 上次报告（' + esc(ph) + ' · ' + hh + '）<span class="muted" style="float:right">秒开</span></button>';
+  $('#lastRep').onclick = () => {
+    location.href = o.u + (o.u.indexOf('cached=1') < 0 ? '&cached=1' : '');
+  };
+}
+
+function openReport(phase, cached){
   const hint = $('#reportHint');
-  const url = reportUrl(phase);
+  const base = reportUrl(phase);
+  const url = cached ? base + '&cached=1' : base;
   if (!ONLINE){ toast('未连接后端，先点右上角「连接」'); }
-  if (hint) hint.textContent = '正在生成…（首次 30~120 秒；10 分钟内重复打开会秒开。盘中建议加 fresh=1）';
+  if (hint) hint.textContent = cached
+    ? '正在打开上次报告…'
+    : '正在生成…（首次 30~120 秒；10 分钟内重复打开会秒开。要最新数据可加 fresh=1）';
+  if (!cached) saveLastReport(base);
   // WebView 里 window.open 常被拦 → 同标签页跳转（安卓返回键可回）
   location.href = url;
 }

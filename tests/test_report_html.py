@@ -75,6 +75,15 @@ def test_timebar_is_prominent():
     assert h.index('class="timebar"') < h.index('id="a"')
 
 
+def test_report_version_meta_and_back_link():
+    """版面版本戳（供 /report 缓存自愈）+ 返回主界面入口。"""
+    h = RH.render_html(DATA)
+    assert ('<meta name="report-version" content="%s">' % RH.REPORT_VERSION) in h
+    assert 'class="back" href="/"' in h and "主界面" in h
+    # 版本戳必须在 <head> 里（服务端只读文件头 4KB 判断）
+    assert h.index('name="report-version"') < 4096
+
+
 def test_html_skips_missing_sections():
     h = RH.render_html({"date": "20261202", "conclusion": "只有结论"})
     assert 'id="a"' not in h and 'id="h"' not in h
