@@ -150,6 +150,13 @@ class Handler(BaseHTTPRequestHandler):
                     os.path.join(out_dir, "%s_%s.html" % (RB.PREFIX[phase], d)),
                     REPORT_VERSION)]
             RT.save(data, date=date, out_dir=out_dir, prefix=RB.PREFIX[phase])
+            # v7.50：盘后且未禁用时，**后台**把近 5 日都生成好（不阻塞本次响应）
+            if phase == "post" and (qs.get("prefetch") or ["1"])[0] not in ("0", "false", "False"):
+                try:
+                    import src.web.tasks as _T
+                    _T.MANAGER.submit("prefetch_days", date)
+                except Exception:  # noqa: BLE001  后台任务失败不影响本次报告
+                    pass
         except Exception as e:  # noqa: BLE001
             import traceback
             msg = "%s: %s" % (type(e).__name__, e)

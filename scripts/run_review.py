@@ -36,6 +36,9 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     ap.add_argument("--no-float", action="store_true", help="盘后：跳过自由流通股本（G 更快）")
     ap.add_argument("--max-candidates", type=int, default=30, help="G 观察池候选数（默认 30）")
     ap.add_argument("--out-dir", default="output")
+    ap.add_argument("--prefetch-days", type=int, default=5,
+                    help="盘后顺带预生成近 N 日报告（默认 5；0=关闭）")
+    ap.add_argument("--skip-days", action="store_true", help="等价 --prefetch-days 0")
     ap.add_argument("--open", action="store_true", help="生成后打开 HTML")
     ap.add_argument("--dry-run", action="store_true", help="只打印计划")
     ap.add_argument("--quiet", action="store_true", help="只打印产物路径")
@@ -80,6 +83,21 @@ def run(a: argparse.Namespace) -> int:
             os.startfile(paths["html"])  # type: ignore[attr-defined]
         except Exception:  # noqa: BLE001  非 Windows 或没有关联程序
             print("  （未能自动打开，请手动打开：%s）" % paths["html"])
+
+    # v7.50：盘后顺手把近 N 日都生成好（报告页切日秒开）；失败不影响本次复盘
+    n_days = 0 if a.skip_days else int(a.prefetch_days or 0)
+    if phase == "post" and n_days > 0:
+        print("\n[prefetch] 预生成近 %d 日报告（切日秒开）…" % n_days)
+        try:
+            from run_review_days import main as days_main
+            days_main(["--days", str(n_days), "--date", date])
+        except SystemExit:
+            pass
+        except Exception as e:  # noqa: BLE001
+            print("  （预生成跳过：%s: %s）" % (type(e).__name__, e))
+    elif phase == "post" and n_days == 0:
+        print("\n[prefetch] 已跳过预生成（--skip-days / --prefetch-days 0）")
+
     return 0
 
 
