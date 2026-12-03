@@ -42,6 +42,9 @@ function setDate(v){
   const md = $('#miniDate'), mw = $('#miniWd');
   if (md) md.textContent = dateState.value;
   if (mw) mw.textContent = WD[d.getDay()];
+  const ss = $('#setSummary');
+  if (ss) ss.textContent = dateState.value + ' · ' +
+    (($('#token') && $('#token').value.trim()) ? '口令已填' : '口令未填');
   document.querySelectorAll('#dateChips .chip').forEach(c =>
     c.classList.toggle('on', c.dataset.v === dateState.value));
 }
@@ -104,13 +107,16 @@ function updateTokenBadge(){
 $('#token').onchange = e => {
   localStorage.setItem('token', e.target.value.trim());
   updateTokenBadge();
+  setDate();                                       // 同步折叠卡片的摘要文案
 };
 updateTokenBadge();
 const miniBar = $('#miniBar');
 if (miniBar){
   miniBar.onclick = () => {
     const c = $('#settingsCard');
-    if (c && c.scrollIntoView) c.scrollIntoView({behavior: 'smooth', block: 'start'});
+    if (!c) return;
+    if ('open' in c) c.open = true;                 // 可折叠卡片：先展开
+    if (c.scrollIntoView) c.scrollIntoView({behavior: 'smooth', block: 'start'});
   };
 }
 
@@ -244,21 +250,27 @@ function renderTiles(){
                    .filter(g => (g.items || []).length);
   }
   let html = '';
+  // 「上次结果」置顶：本机内存里最近一次**完成**的任务（跨 kind/date，重启清空）
+  html += `<div class="gtitle"><b>继续上次</b><span>本机内存缓存 · 服务重启后清空</span></div>
+    <div class="grid" style="margin-bottom:2px">
+      <button class="tile hot" id="recentTile" data-k="__recent" data-app="1">
+        <span class="ico">📌</span><span class="nm">上次结果</span>
+        <span class="ds" id="recentMeta">读取中…</span><span class="est">秒开</span>
+      </button>
+    </div>`;
   groups.forEach(g => {
     html += `<div class="gtitle"><b>${esc(g.name)}</b><span>${esc(g.hint || '')}</span></div>`;
     html += '<div class="grid" style="margin-bottom:2px">' +
             (g.items || []).map(tileHtml).join('') + '</div>';
   });
-  html += `<div class="gtitle"><b>缓存</b><span>秒开，不重跑</span></div>
-    <div class="grid"><button class="tile" id="latestTile" data-k="__latest" data-app="1">
-      <span class="ico">🗂</span><span class="nm">最近结果</span>
-      <span class="ds">读缓存，立即显示</span><span class="est">即时</span>
-    </button></div>`;
   if (hidden) {
     html += `<div style="margin:8px 0 4px"><button class="ghost" id="deskToggle"
       style="font-size:12px;padding:8px 12px">${showDesk ? '隐藏电脑端功能' : '显示电脑端功能（' + hidden + '）'}</button></div>`;
   }
   $('#grid').innerHTML = html;
+  const recentTile = $('#recentTile');
+  if (recentTile) recentTile.onclick = loadRecent;
+  refreshRecentMeta();
   if ($('#deskToggle')) {
     $('#deskToggle').onclick = () => {
       localStorage.setItem('showDesktop', showDesk ? '0' : '1');
@@ -267,6 +279,7 @@ function renderTiles(){
   }
   document.querySelectorAll('#grid .tile').forEach(b => {
     const k = b.dataset.k;
+    if (k === '__recent') return;                       // 已单独绑定
     if (k === '__latest') b.onclick = loadLatest;
     else if (b.dataset.app === '1') b.onclick = () => submit(k);
     else b.onclick = () => showCli(k);
@@ -398,6 +411,35 @@ async function loadLatest(){
     render(r.result_text, r);
     window.scrollTo({top: 0, behavior: 'smooth'});
   }catch(e){ toast('没有缓存结果：' + e.message); }
+}
+
+/** 「上次结果」：本机内存里最近一次完成的任务（跨 kind/date，服务重启清空） */
+async function refreshRecentMeta(){
+  const el = $('#recentMeta');
+  if (!el) return;
+  if (!ONLINE){ el.textContent = '未连接服务器'; return; }
+  try{
+    const r = await api('/api/recent?meta=1', null, 6000);
+    if (!r || r.error){ el.textContent = '还没有跑过任务'; return; }
+    const t = String(r.finished || '').replace('T', ' ');
+    el.textContent = `${(META[r.kind] || {}).nm || r.kind} · ${r.date} · ${t.slice(11, 16)} 完成`;
+  }catch(e){ el.textContent = '还没有跑过任务'; }
+}
+
+async function loadRecent(){
+  if (!ONLINE){ toast('未连接服务器'); return; }
+  try{
+    const r = await api('/api/recent', null, 10000);
+    if (!r || !r.result_text){ toast('还没有已完成的任务，先跑一次'); return; }
+    $('#statusCard').style.display = 'block';
+    $('#statusKv').innerHTML =
+      `<b>来源</b><div>本机内存 · ${esc((META[r.kind] || {}).nm || r.kind)} ` +
+      `${esc(r.date)} ${pill('done')}</div>` +
+      `<b>完成</b><div>${esc(String(r.finished || '').replace('T', ' '))}</div>` +
+      `<b>产物</b><div>${esc(r.output || '—')}</div>`;
+    render(r.result_text, r);
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  }catch(e){ toast('读取失败：' + e.message); }
 }
 
 function pill(s){

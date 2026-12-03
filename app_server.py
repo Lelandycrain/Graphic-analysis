@@ -164,6 +164,12 @@ class Handler(BaseHTTPRequestHandler):
             data = RB.build(phase, date, **kw)
             data["phase"] = phase
             data["recent_days"] = self._recent_days(date)
+            # 标出哪些日期已有现成报告（点开秒开），其余会现场生成（30~60 秒）
+            data["recent_ready"] = [
+                d for d in data["recent_days"]
+                if self._report_is_current(
+                    os.path.join(out_dir, "%s_%s.html" % (RB.PREFIX[phase], d)),
+                    REPORT_VERSION)]
             RT.save(data, date=date, out_dir=out_dir, prefix=RB.PREFIX[phase])
         except Exception as e:  # noqa: BLE001
             import traceback
@@ -267,6 +273,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"running": MANAGER.list_running()})
         if path == "/report":
             return self._report(qs)
+        if path == "/api/recent":
+            meta = (qs.get("meta") or ["0"])[0] in ("1", "true", "True")
+            r = MANAGER.recent(with_text=not meta)
+            return self._json(r or {"error": "还没有任何已完成的任务"}, 200 if r else 404)
         if path == "/api/latest":
             kind = (qs.get("kind") or [""])[0]
             date = (qs.get("date") or [""])[0]

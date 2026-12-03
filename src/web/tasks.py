@@ -118,6 +118,15 @@ class TaskManager:
             t = self._tasks.get(tid) if tid else None
         return t.as_dict(True) if t else None
 
+    def recent(self, with_text: bool = True) -> Optional[Dict[str, Any]]:
+        """最近一次**已完成**的任务（不论 kind / date）——给手机端「上次结果」置顶卡用。"""
+        with self._lock:
+            done = [t for t in self._tasks.values() if t.status == "done"]
+        if not done:
+            return None
+        t = max(done, key=lambda x: (x.finished or "", x.started or ""))
+        return t.as_dict(with_text)
+
     def list_running(self) -> List[Dict[str, Any]]:
         with self._lock:
             return [t.as_dict(False) for t in self._tasks.values()

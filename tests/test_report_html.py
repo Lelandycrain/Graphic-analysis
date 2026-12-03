@@ -75,6 +75,25 @@ def test_timebar_is_prominent():
     assert h.index('class="timebar"') < h.index('id="a"')
 
 
+def test_daystrip_marks_missing_days_and_shows_mask():
+    """没生成过的日期标「待生成」，并带加载遮罩（避免"点了没反应"）。"""
+    data = dict(DATA, phase="intra",
+                recent_days=["20261203", "20261202", "20261201"],
+                recent_ready=["20261203", "20261202"])
+    h = RH.render_html(data)
+    assert 'class="day need"' in h              # 12-01 未生成
+    assert 'data-d="20261201"' in h
+    assert "待生成" in h
+    assert 'id="genmask"' in h and "正在生成报告" in h
+
+
+def test_daystrip_no_need_when_ready_unknown():
+    """没有 recent_ready 信息时不要乱标「待生成」（CSS 里始终有该文案，故只查 class）。"""
+    data = dict(DATA, recent_days=["20261203", "20261202"])
+    h = RH.render_html(data)
+    assert 'class="day need"' not in h
+
+
 def test_report_version_meta_and_back_link():
     """版面版本戳（供 /report 缓存自愈）+ 返回主界面入口。"""
     h = RH.render_html(DATA)
@@ -114,7 +133,7 @@ def test_html_skips_missing_sections():
 
 def test_html_escapes_text():
     h = RH.render_html({"date": "20261202", "conclusion": "<script>x</script>"})
-    # 数据里的脚本必须被转义；页面自带的时钟脚本是固定写死的，不受影响
+    # 数据里的脚本必须被转义；页面自带的脚本（时钟 + 切日遮罩）是固定写死的，不受影响
     assert "<script>x</script>" not in h
     assert "&lt;script&gt;x&lt;/script&gt;" in h
-    assert h.count("<script>") == 1
+    assert h.count("<script>") == 2

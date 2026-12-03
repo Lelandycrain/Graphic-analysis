@@ -14,7 +14,7 @@ UP, DOWN = "up", "down"
 
 # 版面版本：改动 CSS/结构时**必须**改这里
 # 作用：/report 命中磁盘缓存时会核对 meta，版本不符则强制重建（避免手机上看到旧版式）
-REPORT_VERSION = "7.45"
+REPORT_VERSION = "7.46"
 
 _CSS = """
 :root{--bg:#f4f6f9;--card:#fff;--ink:#1a2233;--sub:#5b6675;--line:#e5e9ef;
@@ -124,6 +124,19 @@ border-radius:999px;padding:5px 11px;font-variant-numeric:tabular-nums}
 .daybar .day:hover{border-color:var(--accent2);background:#eef4fb}
 .daybar .day.on{background:linear-gradient(135deg,#1f4e79,#2f6fb0);color:#fff;border-color:transparent}
 .daybar .day.on .w{color:rgba(255,255,255,.8)}
+.daybar .day.need{border-style:dashed;color:#8a6a1a}
+.daybar .day.need::after{content:"待生成";font-size:9.5px;font-weight:600;color:#a9791a;
+margin-left:2px;opacity:.9}
+.genmask{position:fixed;inset:0;z-index:99;background:rgba(15,32,52,.55);
+display:flex;align-items:center;justify-content:center;padding:24px}
+.genmask[hidden]{display:none}
+.genmask .box{background:#fff;border-radius:14px;padding:20px 22px;max-width:340px;width:100%;
+box-shadow:0 20px 50px -20px rgba(10,25,45,.7);text-align:center}
+.genmask .sp{width:26px;height:26px;margin:0 auto 12px;border-radius:50%;
+border:3px solid rgba(31,78,121,.18);border-top-color:#1f4e79;animation:spin2 .8s linear infinite}
+@keyframes spin2{to{transform:rotate(360deg)}}
+.genmask .t{font-size:14px;font-weight:700;color:#152034}
+.genmask .s{font-size:12px;color:#5b6675;margin-top:6px;line-height:1.6}
 """
 
 
@@ -190,6 +203,8 @@ def _daystrip(data: Mapping[str, Any]) -> str:
         return ""
     cur = str(data.get("date") or "")
     phase = str(data.get("phase") or "post")
+    ready = set(str(d) for d in (data.get("recent_ready") or []))
+    know_ready = "recent_ready" in data
     wd = "一二三四五六日"
     chips = []
     for d in days:
@@ -203,8 +218,13 @@ def _daystrip(data: Mapping[str, Any]) -> str:
         except Exception:  # noqa: BLE001
             w = ""
         cls = "day on" if d == cur else "day"
-        chips.append('<a class="%s" href="?phase=%s&date=%s&cached=1">%s'
-                     '<span class="w">%s</span></a>' % (cls, phase, d, label, w))
+        hint = ""
+        if d != cur and know_ready and d not in ready:
+            cls += " need"
+            hint = ' title="该日报告还没生成过，点开约需 30~60 秒"'
+        chips.append('<a class="%s" data-d="%s" href="?phase=%s&date=%s&cached=1"%s>%s'
+                     '<span class="w">%s</span></a>'
+                     % (cls, d, phase, d, hint, label, w))
     if len(chips) < 2:
         return ""                                   # 不足两天不渲染（无意义）
     return ('<div class="daybar"><span class="lab">近 %d 个交易日</span>'
@@ -533,6 +553,20 @@ document.querySelectorAll('.rnow').forEach(function(el){el.textContent=s});}
 t();setInterval(t,1000);})();
 </script>"""
 
+# 点「近 N 个交易日」时给个明确反馈：切日若要现场生成会等 30~60 秒，
+# 没有遮罩用户会以为"点了没反应"（v7.46 修的就是这个体感）
+_OVERLAY = """<div class="genmask" id="genmask" hidden><div class="box">
+<div class="sp"></div><div class="t" id="gmTitle">正在生成报告…</div>
+<div class="s" id="gmSub">首次生成约 30~60 秒，请勿关闭页面；已生成过的日期会秒开。</div>
+</div></div><script>
+(function(){document.querySelectorAll('.daybar a').forEach(function(a){
+a.addEventListener('click',function(){
+var m=document.getElementById('genmask');if(!m)return;
+var d=a.getAttribute('data-d')||'';var t=document.getElementById('gmTitle');
+if(t&&d.length===8)t.textContent='正在打开 '+d.slice(4,6)+'-'+d.slice(6)+' 的报告…';
+m.hidden=false;document.body.style.overflow='hidden';});});})();
+</script>"""
+
 
 def render_html(data: Mapping[str, Any]) -> str:
     """把与 txt/md 相同的 `data` 渲染成单文件 HTML（内联 CSS，无外部依赖）。"""
@@ -547,7 +581,8 @@ def render_html(data: Mapping[str, Any]) -> str:
             '<title>%s 中短线复盘</title><style>%s</style></head><body>'
             '<div class="wrap">%s%s%s%s%s</div>%s</body></html>'
             % (REPORT_VERSION, _e(data.get("date") or ""), _CSS, _hero(data, toc),
-               _timebar(data), _daystrip(data), sections, _foot(data), _LIVE_CLOCK))
+               _timebar(data), _daystrip(data), sections, _foot(data),
+               _LIVE_CLOCK + _OVERLAY))
 
 
 

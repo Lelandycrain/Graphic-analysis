@@ -218,6 +218,16 @@
   .minibar .mb-token.on{color:var(--ok)}
   .minibar .mb-token.off{color:#8a6a1a}
   .minibar .mb-hint{margin-left:auto;font-size:11.5px;color:var(--dim2)}
+
+  /* ---------- 可折叠卡片（日期/口令） ---------- */
+  details.collapse>summary{list-style:none;cursor:pointer;display:flex;align-items:center;
+    font-size:13px;font-weight:700;color:var(--acc);letter-spacing:.4px}
+  details.collapse>summary::-webkit-details-marker{display:none}
+  details.collapse>summary::before{content:"\25B8";color:var(--acc2);font-size:11px;
+    margin-right:8px;transition:.15s}
+  details.collapse[open]>summary::before{transform:rotate(90deg)}
+  details.collapse>summary .tag{margin-left:auto;font-size:11px;font-weight:500;color:var(--dim2)}
+  details.collapse[open]>summary{margin-bottom:10px}
 </style>
 </head>
 <body>
@@ -257,7 +267,11 @@
   <span class="mb-hint">点此展开设置 ↑</span>
 </div>
 
-<section class="card" id="settingsCard">
+<details class="card collapse" id="settingsCard">
+  <summary>
+    <span>复盘日期 / 口令</span>
+    <span class="tag" id="setSummary">点开设置</span>
+  </summary>
   <div class="datefield">
     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
       <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>
@@ -275,7 +289,7 @@
     <label class="field" style="flex:1"><span>口令（可选，公网必填）</span>
       <input id="token" type="text" placeholder="APP_TOKEN"></label>
   </div>
-</section>
+</details>
 
 <details class="card" id="featCard">
   <summary style="cursor:pointer;font-size:13.5px;font-weight:700;color:var(--fg)">
