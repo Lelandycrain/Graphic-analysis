@@ -39,6 +39,9 @@ function setDate(v){
   $('#date').value = dateState.value;
   $('#dateText').textContent = dateState.value;
   $('#dateWd').textContent = WD[d.getDay()];
+  const md = $('#miniDate'), mw = $('#miniWd');
+  if (md) md.textContent = dateState.value;
+  if (mw) mw.textContent = WD[d.getDay()];
   document.querySelectorAll('#dateChips .chip').forEach(c =>
     c.classList.toggle('on', c.dataset.v === dateState.value));
 }
@@ -91,7 +94,25 @@ $('#dateText').onclick = () => {
 $('#dateWd').onclick = $('#dateText').onclick;
 
 $('#token').value = localStorage.getItem('token') || '';
-$('#token').onchange = e => localStorage.setItem('token', e.target.value.trim());
+function updateTokenBadge(){
+  const el = $('#miniToken');
+  if (!el) return;
+  const has = ($('#token').value || '').trim().length > 0;
+  el.textContent = has ? '口令已填' : '口令未填';
+  el.className = 'mb-token ' + (has ? 'on' : 'off');
+}
+$('#token').onchange = e => {
+  localStorage.setItem('token', e.target.value.trim());
+  updateTokenBadge();
+};
+updateTokenBadge();
+const miniBar = $('#miniBar');
+if (miniBar){
+  miniBar.onclick = () => {
+    const c = $('#settingsCard');
+    if (c && c.scrollIntoView) c.scrollIntoView({behavior: 'smooth', block: 'start'});
+  };
+}
 
 /* 回到顶部 */
 const fab = $('#fab');

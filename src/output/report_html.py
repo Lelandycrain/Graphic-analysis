@@ -14,7 +14,7 @@ UP, DOWN = "up", "down"
 
 # 版面版本：改动 CSS/结构时**必须**改这里
 # 作用：/report 命中磁盘缓存时会核对 meta，版本不符则强制重建（避免手机上看到旧版式）
-REPORT_VERSION = "7.44"
+REPORT_VERSION = "7.45"
 
 _CSS = """
 :root{--bg:#f4f6f9;--card:#fff;--ink:#1a2233;--sub:#5b6675;--line:#e5e9ef;
@@ -112,6 +112,18 @@ padding:12px 16px;margin-top:14px;box-shadow:0 2px 10px rgba(20,40,70,.05)}
 .timebar .v.gold{color:#a9791a}
 .timebar .sep{width:1px;height:26px;background:var(--line);flex:none}
 @media(max-width:640px){.timebar .cell{padding:0 10px}.timebar .v{font-size:14px}}
+.daybar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:10px;
+background:var(--card);border:1px solid var(--line);border-radius:12px;padding:9px 12px;
+box-shadow:0 2px 10px rgba(20,40,70,.04)}
+.daybar .lab{font-size:11.5px;color:var(--sub);letter-spacing:.4px;flex:none}
+.daybar .days{display:flex;gap:7px;flex-wrap:wrap}
+.daybar .day{display:flex;align-items:center;gap:4px;text-decoration:none;
+font-size:13px;font-weight:700;color:var(--ink);background:#f4f7fb;border:1px solid var(--line);
+border-radius:999px;padding:5px 11px;font-variant-numeric:tabular-nums}
+.daybar .day .w{font-size:10.5px;font-weight:500;color:var(--sub)}
+.daybar .day:hover{border-color:var(--accent2);background:#eef4fb}
+.daybar .day.on{background:linear-gradient(135deg,#1f4e79,#2f6fb0);color:#fff;border-color:transparent}
+.daybar .day.on .w{color:rgba(255,255,255,.8)}
 """
 
 
@@ -167,6 +179,36 @@ def _hero(data: Mapping[str, Any], toc: str) -> str:
             '<div class="lead"><b>%s</b></div>%s</div>'
             % (date, meta, lead, toc))
 
+
+def _daystrip(data: Mapping[str, Any]) -> str:
+    """近 N 个交易日切换条（只在服务端注入了 `recent_days` 时出现）。
+
+    链接用相对 URL + `cached=1`：有缓存秒开，没缓存才生成；同一天高亮。
+    """
+    days = data.get("recent_days") or []
+    if not isinstance(days, (list, tuple)):
+        return ""
+    cur = str(data.get("date") or "")
+    phase = str(data.get("phase") or "post")
+    wd = "一二三四五六日"
+    chips = []
+    for d in days:
+        d = str(d)
+        if len(d) != 8 or not d.isdigit():
+            continue
+        label = "%s-%s" % (d[4:6], d[6:])
+        try:
+            import datetime as dt
+            w = wd[dt.date(int(d[:4]), int(d[4:6]), int(d[6:])).weekday()]
+        except Exception:  # noqa: BLE001
+            w = ""
+        cls = "day on" if d == cur else "day"
+        chips.append('<a class="%s" href="?phase=%s&date=%s&cached=1">%s'
+                     '<span class="w">%s</span></a>' % (cls, phase, d, label, w))
+    if len(chips) < 2:
+        return ""                                   # 不足两天不渲染（无意义）
+    return ('<div class="daybar"><span class="lab">近 %d 个交易日</span>'
+            '<div class="days">%s</div></div>' % (len(chips), "".join(chips)))
 
 def _timebar(data: Mapping[str, Any]) -> str:
     """顶部时间条：数据日 / 生成于 / 当前（每秒刷新）——放显眼处，避免"找半天"。"""
@@ -503,9 +545,9 @@ def render_html(data: Mapping[str, Any]) -> str:
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
             '<meta name="report-version" content="%s">'
             '<title>%s 中短线复盘</title><style>%s</style></head><body>'
-            '<div class="wrap">%s%s%s%s</div>%s</body></html>'
+            '<div class="wrap">%s%s%s%s%s</div>%s</body></html>'
             % (REPORT_VERSION, _e(data.get("date") or ""), _CSS, _hero(data, toc),
-               _timebar(data), sections, _foot(data), _LIVE_CLOCK))
+               _timebar(data), _daystrip(data), sections, _foot(data), _LIVE_CLOCK))
 
 
 

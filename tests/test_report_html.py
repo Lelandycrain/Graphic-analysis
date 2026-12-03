@@ -84,6 +84,28 @@ def test_report_version_meta_and_back_link():
     assert h.index('name="report-version"') < 4096
 
 
+def test_daystrip_renders_recent_days():
+    """近 5 个交易日切换条：相对链接 + cached=1 + 当天高亮。"""
+    data = dict(DATA, phase="intra",
+                recent_days=["20261203", "20261202", "20261201", "20261128", "20261127"])
+    h = RH.render_html(data)
+    assert "近 5 个交易日" in h
+    assert 'href="?phase=intra&date=20261202&cached=1"' in h
+    assert 'class="day on"' in h                     # 当天高亮
+    assert h.index('class="daybar"') < h.index('id="a"')
+
+
+def test_no_daystrip_without_recent_days():
+    h = RH.render_html(DATA)                          # DATA 里没有 recent_days
+    assert "近 5 个交易日" not in h and 'class="daybar"' not in h
+
+
+def test_daystrip_skips_bad_dates():
+    data = dict(DATA, recent_days=["20261203", "", "abc", None])
+    h = RH.render_html(data)
+    assert "近 1 个交易日" not in h and 'class="daybar"' not in h   # <2 个有效日 → 不渲染
+
+
 def test_html_skips_missing_sections():
     h = RH.render_html({"date": "20261202", "conclusion": "只有结论"})
     assert 'id="a"' not in h and 'id="h"' not in h

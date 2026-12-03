@@ -204,6 +204,20 @@
        box-shadow:0 14px 30px -14px rgba(19,38,64,.6);opacity:0;pointer-events:none;
        transition:.2s;padding:0;z-index:98}
   .fab.show{opacity:1;pointer-events:auto}
+
+  /* ---------- 顶栏下的迷你条：日期 + 口令状态（少滚一屏） ---------- */
+  .minibar{display:flex;align-items:center;gap:10px;margin:-6px 2px 12px;padding:9px 13px;
+           border-radius:12px;background:rgba(255,255,255,.86);border:1px solid var(--line);
+           backdrop-filter:blur(6px);box-shadow:0 8px 20px -14px rgba(19,38,64,.55);cursor:pointer}
+  .minibar .mb-date{font-size:13.5px;font-weight:700;color:var(--acc);
+                    font-variant-numeric:tabular-nums}
+  .minibar .mb-wd{font-size:11px;font-weight:600;color:var(--acc2);background:rgba(31,78,121,.08);
+                  border:1px solid rgba(31,78,121,.18);border-radius:6px;padding:1px 6px}
+  .minibar .mb-sep{width:1px;height:14px;background:var(--line)}
+  .minibar .mb-token{font-size:12px;color:var(--dim)}
+  .minibar .mb-token.on{color:var(--ok)}
+  .minibar .mb-token.off{color:#8a6a1a}
+  .minibar .mb-hint{margin-left:auto;font-size:11.5px;color:var(--dim2)}
 </style>
 </head>
 <body>
@@ -235,7 +249,15 @@
   </div>
 </div>
 
-<section class="card">
+<div class="minibar" id="miniBar" title="点这里展开日期/口令设置">
+  <span class="mb-date" id="miniDate">—</span>
+  <span class="mb-wd" id="miniWd"></span>
+  <span class="mb-sep"></span>
+  <span class="mb-token" id="miniToken">口令未填</span>
+  <span class="mb-hint">点此展开设置 ↑</span>
+</div>
+
+<section class="card" id="settingsCard">
   <div class="datefield">
     <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
       <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/>

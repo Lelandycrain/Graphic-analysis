@@ -3,8 +3,9 @@
    v3（v7.22）：功能分组/日期控件/API_BASE + **相对路径**（GitHub Pages 子路径也能装）
    v7（v7.40）：连不上时排查文案改为 run_server.bat（旧兼容壳 run_app_server/run_cloudflared 已删除）
    v8（v7.43）：主界面改为「深蓝+白金」浅色主题，与图文报告统一
+   v9（v7.45）：顶栏迷你条（日期/口令）+ 隐藏电脑端功能 + 上次报告
    注意：SHELL 用相对路径，Pages 部署在 /<repo>/ 下时 scope 自动落在该子路径 */
-const CACHE = 'reviewapp-v8';
+const CACHE = 'reviewapp-v9';
 const SHELL = [
   './', './index.html', './app.js', './features.json',
   './manifest.json', './icon-192.png', './icon-512.png'
