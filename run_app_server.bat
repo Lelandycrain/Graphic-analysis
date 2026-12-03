@@ -1,10 +1,8 @@
 @echo off
 chcp 65001 >nul
-REM ============================================================
-REM  Compat shell: old filename kept so docs/shortcuts still work.
-REM  Real logic lives in run_server.bat (LAN mode).
-REM  For WAN use: run_server.bat wan   or   run_cloudflared.bat
-REM ============================================================
+cd /d "%~dp0"
+REM Compat shell (ASCII only). Real logic: run_server.bat -> scripts\run_server.py
 call "%~dp0run_server.bat" lan %*
+
 
 

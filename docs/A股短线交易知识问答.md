@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.34 | 中短线复盘模板固化（P0~P5）：口径确认 + 6 个新模块 + 编排/CLI/渲染。① P0 实测确认：/funds/ggzjl/ 即时 11 列（含换手率/成交额/大单流入… |
 | v7.35 | 复盘模板 HTML 工程化 + 「读法」规则化（选项 b：可复算，无大模型）。① 新增 src/output/report_html.py（render_html(data)）… |
 | v7.36 | 盘中图文报告 + 一键时段路由 + 手机端入口（4 件事一次做完）。① 盘中报告：build_intra 从「盘中-涨停池 三个旧 key」改为与盘后同一套 A~H 结构，于是… |
 | v7.37 | 报告显示生成时间 / 当前时间 + 启动脚本合并为一个入口。① 时间戳：review_build.build() 统一注入 generated_at（本地 YYYY-MM-DD… |
 | v7.38 | run_server.bat 改成「双击弹菜单」（解决"双击只能开内网、外网必须带 wan 参数"的问题）。① 无参数双击 → 菜单：1 内网 / 2 外网 / 3 自检 / … |
+| v7.39 | 修掉「bat 菜单中文乱码 / 半行被当命令执行」——启动逻辑搬到 Python。① 根因（实测复现）：cmd 读 .bat 是按固定字节块切分的，UTF-8 汉字一旦跨块（5… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1397,6 +1397,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **复盘模板 CLI** | **`scripts/run_review_template.py`** | 单时段底层入口：`--phase post\|pre\|intra\|weekly`、`--fast`、`--no-float`、`--max-candidates`、`--dry-run` |
 | **一键复盘 CLI** | **`scripts/run_review.py`** | **`py run.py review`**：按时段自动路由（09:30 前 pre / 09:30~15:05 intra / 15:05 后 post / 周末 weekly），一次出 `.txt/.md/.html`；`--phase`、`--fast`、`--no-float`、`--open`、`--dry-run`、`--quiet` |
 | **图文报告接口** | **`app_server.py: /report`** | `GET /report?phase=auto\|pre\|intra\|post\|weekly&date=&fresh=1&full=1` → 单文件 HTML（同源同一份数据）；落 `output/<prefix>_<date>.html`，TTL 600 秒复用；非法 phase 返回 400；App 首页「复盘报告 · 图文版」按钮组调用 |
+| **启动器（内网/外网）** | **`scripts/run_server.py`** | `py scripts/run_server.py [lan\|wan\|check\|open] [其它参数…]`：`lan`=起 `app_server.py`；`wan`=起 cloudflared 隧道 + `app_server.py --public`（强制 `APP_TOKEN`，`getpass` 不回显，**非 tty 时退回 readline 不挂起**）；`check`=自检（Python/依赖/cloudflared/端口/token/git/本机与手机地址）；`open`=打开 `http://127.0.0.1:8000/`。**所有中文与逻辑都在这里**，`run_server.bat` 只是纯 ASCII 壳（cmd 按字节块读 bat，UTF-8 汉字跨块会被切断执行） |
 
 | 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |

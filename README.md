@@ -35,7 +35,7 @@
 ├─ run.py                  ★ 统一命令入口（所有脚本经它调用）
 ├─ main.py                 研究/回测/因子 CLI（argparse 子命令）
 ├─ app_server.py           手机端后端（标准库 HTTP，零依赖）
-├─ run_server.bat           ★ 统一启动入口（**双击弹菜单**：内网/外网/自检/打开页面）
+├─ run_server.bat           ★ 统一启动入口（双击弹菜单：内网/外网/自检/打开；纯 ASCII 壳，逻辑在 scripts/run_server.py）
 ├─ run_app_server.bat       兼容壳 → run_server.bat lan（内网，旧名仍可用）
 ├─ run_cloudflared.bat      兼容壳 → run_server.bat wan（公网隧道，需 APP_TOKEN）
 ├─ requirements.txt
