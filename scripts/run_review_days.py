@@ -25,8 +25,9 @@ from src.output import review_build as RB
 def parse_args(argv=None):
     ap = argparse.ArgumentParser(prog="review_days", description="预生成近 N 个交易日的报告")
     ap.add_argument("--days", type=int, default=5, help="生成最近几个交易日（默认 5）")
+    ap.add_argument("--date", default="", help="锚点日（YYYYMMDD，默认今天）")
     ap.add_argument("--phase", default="auto", choices=list(RB.PHASES) + ["auto"],
-                    help="auto=今天按当前时段、历史用 post（默认）")
+                    help="auto=锚点日按当前时段、历史用 post（默认）")
     ap.add_argument("--force", action="store_true", help="已存在也重建")
     ap.add_argument("--out-dir", default="output")
     return ap.parse_args(argv)
@@ -34,13 +35,14 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     a = parse_args(argv)
+    anchor = (a.date or dt.datetime.now().strftime("%Y%m%d")).strip()
     today = dt.datetime.now().strftime("%Y%m%d")
-    days = RB.recent_days(today, a.days)
+    days = RB.recent_days(anchor, a.days)
     if a.phase != "auto":
         plan = [(d, a.phase) for d in days]
     else:
         cur = RB.detect_phase()
-        plan = [(d, cur if d == today else "post") for d in days]
+        plan = [(d, cur if d == anchor else "post") for d in days]
 
     print("[review_days] 目标 %d 个交易日：%s" % (len(plan), ",".join(days)))
     phase_of = dict(plan)

@@ -158,9 +158,33 @@ def main() -> None:
         steps.append(([sys.executable, "run.py", "weekly_review", date],
                       "⑥ 本周复盘（情绪/概念/涨幅榜汇总）"))
 
+    # v7.48：盘后自动预生成近 5 日报告（手机切日秒开）
+    # 触发条件（三者同时满足才做）：
+    #   ① 本次 review_auto 真的执行（手动 / 计划任务 / 手机「每日复盘」按钮都会跑到这里）
+    #   ② 当前**已收盘**（review_build.detect_phase()=="post"，即 15:05 之后；盘中/盘前跑会跳过）
+    #      ——想强制做，加 --force-days
+    #   ③ 没有加 --skip-days
+    skip_days = "--skip-days" in args
+    force_days = "--force-days" in args
+    prefetch_note = ""
+    try:
+        from src.output import review_build as _RB
+        _phase_now = _RB.detect_phase()
+    except Exception:  # noqa: BLE001
+        _phase_now = "post"
+    if skip_days:
+        prefetch_note = "跳过（--skip-days）"
+    elif _phase_now != "post" and not force_days:
+        prefetch_note = "跳过（当前非盘后：%s，加 --force-days 可强制）" % _phase_now
+    else:
+        steps.append(([sys.executable, "run.py", "review_days", "--days", "5", "--date", date],
+                      "⑦ 预生成近 5 日报告（切日秒开）"))
+
     print("复盘日：%s（%s）" % (date, why))
     for cmd, name in steps:
         print("  - %s：%s" % (name, " ".join(cmd)))
+    if prefetch_note:
+        print("  · 预生成近 5 日：%s" % prefetch_note)
     if dry:
         print("（--dry-run，不执行）")
         log.close()

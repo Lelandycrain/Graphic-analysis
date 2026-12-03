@@ -126,30 +126,130 @@ public class MainActivity extends Activity {
     }
 
 
-    /** 连不上：给出可执行的排查清单 + 重试 / 改地址 */
+    /** 连不上：给出可执行的排查清单 + 重试 / 改地址（v1.5 起改为自绘卡片） */
     private void showOffline(String detail) {
         if (offlineDialog != null && offlineDialog.isShowing()) {
             return;
         }
         String current = sp.getString("url", "");
-        String msg = "当前地址：" + (current == null || current.isEmpty() ? "（未设置）" : current)
-                + "\n\n请依次检查：\n"
-                + "① 电脑上是否已运行  py app_server.py  （或双击 run_server.bat 选「内网」）\n"
+        String addr = (current == null || current.isEmpty()) ? "（未设置）" : current;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(18), dp(20), dp(16));
+        box.setBackground(rounded(Color.WHITE, 18));
+
+        // 标题
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        View dot = new View(this);
+        dot.setBackground(rounded(0xFFD92B2B, 6));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dlp.rightMargin = dp(8);
+        head.addView(dot, dlp);
+        head.addView(tv("连不上服务器", 18f, 0xFF152034, true));
+        box.addView(head);
+
+        // 当前地址
+        TextView sub = tv("当前地址：" + addr, 12.5f, 0xFF5B6675, false);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = dp(8);
+        box.addView(sub, slp);
+
+        // 排查清单
+        TextView list = tv("请依次检查：\n"
+                + "① 电脑上是否已运行 py app_server.py（或双击 run_server.bat 选「内网」）\n"
                 + "② 手机与电脑是否连同一个 Wi-Fi（不要用移动网络 / 访客网络）\n"
-                + "③ 电脑 IP 是否变了（建议给电脑设固定 IP，或点「改地址」）\n"
-                + "④ Windows 防火墙是否放行 Python（专用网络）\n"
-                + (detail == null || detail.isEmpty() ? "" : "\n错误：" + detail);
-        offlineDialog = new AlertDialog.Builder(this)
-                .setTitle("连不上服务器")
-                .setMessage(msg)
-                .setPositiveButton("重试", (d, w) -> {
-                    if (web != null) {
-                        web.reload();
-                    }
-                })
-                .setNeutralButton("改地址", (d, w) -> editUrl())
-                .setNegativeButton("关闭", null)
-                .show();
+                + "③ 电脑 IP 是否变了（建议设固定 IP，或点「改地址」）\n"
+                + "④ Windows 防火墙是否放行 Python（专用网络）",
+                12.5f, 0xFF5B6675, false);
+        list.setLineSpacing(dp(3), 1f);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.topMargin = dp(10);
+        box.addView(list, llp);
+
+        // 错误详情（有才显示）
+        if (detail != null && !detail.isEmpty()) {
+            TextView err = tv(detail, 11.5f, 0xFF9E1F1F, false);
+            err.setPadding(dp(10), dp(8), dp(10), dp(8));
+            GradientDrawable eb = rounded(0xFFFDECEC, 10);
+            eb.setStroke(dp(1), 0xFFF3CFCF);
+            err.setBackground(eb);
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            elp.topMargin = dp(10);
+            box.addView(err, elp);
+        }
+
+        // 按钮行：重试（实心）/ 改地址 / 关闭
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.END);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin = dp(16);
+
+        Button retry = new Button(this);
+        retry.setText("重试");
+        retry.setAllCaps(false);
+        retry.setTextSize(14f);
+        retry.setTextColor(Color.WHITE);
+        retry.setTypeface(retry.getTypeface(), Typeface.BOLD);
+        GradientDrawable rb = rounded(0xFF1F4E79, 12);
+        retry.setBackground(rb);
+        row.addView(retry, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
+
+        Button edit = new Button(this);
+        edit.setText("改地址");
+        edit.setAllCaps(false);
+        edit.setTextSize(14f);
+        edit.setTextColor(0xFF1F4E79);
+        GradientDrawable eb2 = rounded(0xFFF2F5FA, 12);
+        eb2.setStroke(dp(1), 0xFFE2E8F2);
+        edit.setBackground(eb2);
+        LinearLayout.LayoutParams elp2 = new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        elp2.leftMargin = dp(8);
+        row.addView(edit, elp2);
+
+        Button close = new Button(this);
+        close.setText("关闭");
+        close.setAllCaps(false);
+        close.setTextSize(14f);
+        close.setTextColor(0xFF5B6675);
+        close.setBackground(rounded(0x00000000, 12));
+        LinearLayout.LayoutParams clp2 = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp2.leftMargin = dp(4);
+        row.addView(close, clp2);
+
+        box.addView(row, rlp);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this).setView(box).create();
+        dlg.show();
+        Window win = dlg.getWindow();
+        if (win != null) {
+            win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            WindowManager.LayoutParams wp = win.getAttributes();
+            wp.width = (int) (getResources().getDisplayMetrics().widthPixels * 0.92f);
+            win.setAttributes(wp);
+        }
+        retry.setOnClickListener(v -> {
+            dlg.dismiss();
+            if (web != null) {
+                web.reload();
+            }
+        });
+        edit.setOnClickListener(v -> {
+            dlg.dismiss();
+            editUrl();
+        });
+        close.setOnClickListener(v -> dlg.dismiss());
+        offlineDialog = dlg;
     }
 
     /** 修改 / 首次填写服务器地址（长按网页或菜单键可再次修改） */

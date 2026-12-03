@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.43 | 「生成时间」提到最显眼处 + 主界面与图文报告视觉统一。① 时间（用户反馈"找了好一会")：报告顶部新增 时间条（hero 与 A 段之间、border-left 金色强调）：… |
 | v7.44 | 修「手机上生成时间还是旧的」+ 连接界面美化 + 隐藏不可用功能 + 秒开上次报告（用户 4 条反馈）。① 旧样式根因（真问题）：/report 命中磁盘缓存只按 600 秒 … |
 | v7.45 | 连看 5 天 + 顶栏压缩（用户："连看5天" + "其他按建议"）。① 报告页「近 5 个交易日」切换条：时间条下方一排胶囊 12-03（四） 12-02（三） …，当天深蓝… |
 | v7.46 | 设置可折叠 + 「上次结果」置顶 + 修「近 5 日点了没反应」（用户 3 条反馈）。① 设置卡可收起：#settingsCard 由 <section> 改为 <detail… |
 | v7.47 | 区间统计入口归位并美化 + 端口占用可收场 + 预生成近 5 日（用户 4 条反馈）。① 区间统计找不到（真 bug）：v7.29 是把 #rangeTile append 到… |
+| v7.48 | 「连不上服务器」弹窗改版（APK 1.5）+ 盘后自动预生成近 5 日（用户 2 条）。① 弹窗美化：安卓 showOffline() 从系统 AlertDialog（黑底直角… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1399,7 +1399,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **任务管理器** | **`src/web/tasks.py`** | `KINDS`（脚本/参数/产物/超时/显示名）+ `TaskManager.submit/latest/**recent**`：`recent(with_text)` 返回**最近一次已完成任务**（跨 kind/date），供手机端「上次结果」置顶卡；结果来自产物文件，**仅存内存，服务重启清空** |
 | **图文报告接口** | **`app_server.py: /report`** | `GET /report?phase=…&date=&fresh=1&cached=1&full=1` → 单文件 HTML；默认 TTL 600s 复用，`fresh=1` 重建，`cached=1` 不限 TTL（实测 77ms）；命中缓存核对 `report-version`，**版本不符自动重建**；注入 `recent_days`（`limit_pool/*.json` 文件名 ∪ `features.trading_days()` ∪ 当前日）与 **`recent_ready`**（哪些日期已有现成报告）供切日条标注「待生成」；另有 **`GET /api/recent?meta=1`**（最近完成任务的元信息/正文） |
 | **启动器（内网/外网）** | **`scripts/run_server.py`** | `py scripts/run_server.py [lan\|wan\|check\|open\|kill]`：`lan`=起 `app_server.py`；`wan`=**先建隧道并等到真实 URL**（解析 `https://*.trycloudflare.com`，最多 45 秒，`429/tunnelstore` 判失败、默认重试 1 次；`--no-retry`/`--wait N`）；`check`=自检（**端口被占时直接报占用 PID**）；**`kill`=结束占用 8000 的进程**（重启隧道卡住时用）；`open`=打开本机页面。**所有中文与逻辑都在这里**，bat 只是纯 ASCII 壳 |
-| **预生成近 N 日** | **`scripts/run_review_days.py`** | `py run.py review_days [--days 5] [--phase auto\|post\|…] [--force]`：把最近 N 个交易日的报告都生成好（今天按当前时段，历史走 `post --fast --no-float`），使报告页切日**秒开**；已是最新版面的会 `[skip]`；`recent_days` 与 `recent_ready` 一并写入。手机端按钮：报告卡「🗓 预生成近 5 日」→ 后台任务 `prefetch` |
+| **预生成近 N 日** | **`scripts/run_review_days.py`** | `py run.py review_days [--days 5] [--date YYYYMMDD] [--phase auto\|post\|…] [--force]`：锚点日（默认今天）往前 N 个交易日的报告全部生成（锚点日按当前时段、历史走 `post --fast --no-float`），使报告页切日**秒开**；已是最新版面的会 `[skip]`；写入 `recent_days`/`recent_ready`。**已挂进 `review_auto` 第 ⑦ 步**（盘后自动） |
 
 | 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |
