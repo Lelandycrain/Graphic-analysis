@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.37 | 报告显示生成时间 / 当前时间 + 启动脚本合并为一个入口。① 时间戳：review_build.build() 统一注入 generated_at（本地 YYYY-MM-DD… |
 | v7.38 | run_server.bat 改成「双击弹菜单」（解决"双击只能开内网、外网必须带 wan 参数"的问题）。① 无参数双击 → 菜单：1 内网 / 2 外网 / 3 自检 / … |
 | v7.39 | 修掉「bat 菜单中文乱码 / 半行被当命令执行」——启动逻辑搬到 Python。① 根因（实测复现）：cmd 读 .bat 是按固定字节块切分的，UTF-8 汉字一旦跨块（5… |
 | v7.40 | 删除两个兼容壳 bat，引用一次性改干净；入口收敛为 run_server.bat 一个。① 删除 run_app_server.bat（168B）与 run_cloudfla… |
 | v7.41 | 修 CI gen_web_features --check 在干净 checkout 上必失败（挡住宿主 APK 出包）。① 现象：push 到 main 的 build wo… |
+| v7.42 | 外网启动不再"假装成功"：等到真实隧道地址才提示，失败给可执行方案。① 问题（用户实测截图）：run_server.py wan 用 Popen 起 cloudflared 后… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1397,7 +1397,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **复盘模板 CLI** | **`scripts/run_review_template.py`** | 单时段底层入口：`--phase post\|pre\|intra\|weekly`、`--fast`、`--no-float`、`--max-candidates`、`--dry-run` |
 | **一键复盘 CLI** | **`scripts/run_review.py`** | **`py run.py review`**：按时段自动路由（09:30 前 pre / 09:30~15:05 intra / 15:05 后 post / 周末 weekly），一次出 `.txt/.md/.html`；`--phase`、`--fast`、`--no-float`、`--open`、`--dry-run`、`--quiet` |
 | **图文报告接口** | **`app_server.py: /report`** | `GET /report?phase=auto\|pre\|intra\|post\|weekly&date=&fresh=1&full=1` → 单文件 HTML（同源同一份数据）；落 `output/<prefix>_<date>.html`，TTL 600 秒复用；非法 phase 返回 400；App 首页「复盘报告 · 图文版」按钮组调用 |
-| **启动器（内网/外网）** | **`scripts/run_server.py`** | `py scripts/run_server.py [lan\|wan\|check\|open] [其它参数…]`：`lan`=起 `app_server.py`；`wan`=起 cloudflared 隧道 + `app_server.py --public`（强制 `APP_TOKEN`，`getpass` 不回显，**非 tty 时退回 readline 不挂起**）；`check`=自检（Python/依赖/cloudflared/端口/token/git/本机与手机地址）；`open`=打开 `http://127.0.0.1:8000/`。**所有中文与逻辑都在这里**，`run_server.bat` 只是纯 ASCII 壳（cmd 按字节块读 bat，UTF-8 汉字跨块会被切断执行） |
+| **启动器（内网/外网）** | **`scripts/run_server.py`** | `py scripts/run_server.py [lan\|wan\|check\|open] [其它参数…]`：`lan`=起 `app_server.py`；`wan`=**先建隧道并等到真实 URL**（`start_tunnel`：解析 cloudflared 输出里的 `https://*.trycloudflare.com`，最多等 45 秒，失败按 `429/tunnelstore` 识别并可重试 1 次；`--no-retry` 关重试、`--wait N` 改等待）→ 打印「填这个地址」的方框 → 再起 `app_server.py --public`（强制 `APP_TOKEN`，`getpass` 不回显，**非 tty 退回 readline 不挂起**）；隧道未建成时**不打印占位地址**，给出「等 3~5 分钟 / 换网络 / 用内网地址 / 改用命名隧道或 Tailscale」并询问是否只起内网后端；启动前预检 8000 占用；`check`=自检；`open`=打开 `http://127.0.0.1:8000/`。**所有中文与逻辑都在这里**，`run_server.bat` 只是纯 ASCII 壳（cmd 按字节块读 bat，UTF-8 汉字跨块会被切断执行） |
 
 | 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |

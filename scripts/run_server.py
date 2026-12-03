@@ -19,13 +19,16 @@ from __future__ import annotations
 
 import getpass
 import os
+import queue
+import re
 import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "app_server.py")
@@ -49,6 +52,26 @@ MENU = """
 
    提示：外网模式同时也能被内网访问，只需跑这一个。
 ------------------------------------------------------------"""
+
+# 隧道相关：从 cloudflared 输出里抓真实 URL / 判定失败（纯函数，便于单测）
+URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
+FAIL_HINTS = ("429", "provisioning failed", "tunnelstore request failed",
+              "no more connections active")
+
+
+def find_tunnel_url(text: str) -> Optional[str]:
+    """从一行/一段 cloudflared 输出里抓 quick tunnel 的 https 地址。"""
+    m = URL_RE.search(text or "")
+    return m.group(0) if m else None
+
+
+def looks_failed(text: str) -> Optional[str]:
+    """判定是否失败；返回命中的原因片段（便于打印），否则 None。"""
+    low = (text or "").lower()
+    for h in FAIL_HINTS:
+        if h in low:
+            return h
+    return None
 
 
 def _lan_ip() -> str:
@@ -84,6 +107,83 @@ def _pause() -> None:
         input("\n按回车关闭窗口 ...")
     except (EOFError, KeyboardInterrupt):
         pass
+
+
+def _ask_yes_no(prompt: str, default: bool = False) -> bool:
+    """交互式确认；非 tty 一律返回默认值（避免管道/重定向下卡住）。"""
+    try:
+        if sys.stdin is None or not sys.stdin.isatty():
+            return default
+        ans = input(prompt).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return default
+    if not ans:
+        return default
+    return ans in ("y", "yes", "是")
+
+
+def start_tunnel(cf: str, port: int, wait: float = 45.0, retries: int = 1,
+                 delay: float = 30.0) -> Tuple[Optional[subprocess.Popen], Optional[str], str]:
+    """启动 quick tunnel 并**等到真实 URL 出现**。
+
+    为什么要等：cloudflared 建隧道是异步的，之前固定 `sleep(4)` 会在 429 限流时
+    仍然打印一句「把 https://xxx 填进去」，让人以为隧道好了。
+
+    返回 (进程, url, 失败原因)。成功时进程需由调用方负责终止。
+    """
+    reason = ""
+    for attempt in range(retries + 1):
+        proc = subprocess.Popen(
+            [cf, "tunnel", "--url", "http://localhost:%d" % port],
+            cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, encoding="utf-8", errors="replace", bufsize=1)
+        q: "queue.Queue[str]" = queue.Queue()
+
+        def _pump(p: subprocess.Popen = proc, qq: "queue.Queue[str]" = q) -> None:
+            try:
+                for line in p.stdout:      # 持续消费，避免管道写满把子进程卡死
+                    qq.put(line)
+            except Exception:  # noqa: BLE001
+                pass
+
+        threading.Thread(target=_pump, daemon=True).start()
+
+        url: Optional[str] = None
+        deadline = time.time() + max(5.0, wait)
+        while time.time() < deadline:
+            try:
+                line = q.get(timeout=1.0)
+            except queue.Empty:
+                if proc.poll() is not None:
+                    reason = reason or "cloudflared 已退出（无地址）"
+                    break
+                continue
+            hit = find_tunnel_url(line)
+            if hit:
+                url = hit
+                break
+            bad = looks_failed(line)
+            if bad:
+                reason = bad
+                # 失败后 cloudflared 会自行退出；再给它 3 秒收尾
+                for _ in range(3):
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(1)
+                break
+        if url:
+            return proc, url, ""
+        try:
+            proc.terminate()
+        except Exception:  # noqa: BLE001
+            pass
+        if attempt < retries:
+            print("\n[!] 隧道未建成（%s），%d 秒后重试（%d/%d）…"
+                  % (reason or "超时", int(delay), attempt + 1, retries))
+            sys.stdout.flush()
+            time.sleep(delay)
+            reason = ""
+    return None, None, reason or "超时"
 
 
 def cmd_check(extra: List[str]) -> int:
@@ -145,7 +245,7 @@ def _ask_token() -> str:
         return ""
 
 
-def cmd_wan(extra: List[str]) -> int:
+def cmd_wan(extra: List[str], retries: int = 1, wait: float = 45.0) -> int:
     print("\n[外网模式] Cloudflare 隧道 + 后端（--public）")
     cf = _cloudflared()
     if not cf:
@@ -160,6 +260,11 @@ def cmd_wan(extra: List[str]) -> int:
         print("[x] cloudflared 无法运行（下载不完整或被拦截），"
               "请重新下载 windows-amd64 版本。")
         return 1
+    if _port_busy():
+        print("[x] %d 端口已被占用（多半已有一个后端在跑）。" % PORT)
+        print("    处理：先关掉旧的命令行窗口/进程，或用 --port 8100 换端口。")
+        return 1
+
     token = os.environ.get("APP_TOKEN", "").strip()
     if not token:
         token = _ask_token()
@@ -168,18 +273,41 @@ def cmd_wan(extra: List[str]) -> int:
         return 1
     os.environ["APP_TOKEN"] = token
 
-    print("\n[1/2] 启动 cloudflared 隧道（注意本窗口上方打印的 https 地址）...")
+    print("\n[1/2] 建立 Cloudflare 隧道（最多等 %d 秒，失败重试 %d 次）…"
+          % (int(wait), retries))
     sys.stdout.flush()
-    tunnel = subprocess.Popen([cf, "tunnel", "--url", "http://localhost:%d" % PORT],
-                              cwd=ROOT)
-    time.sleep(4)
-    print("[2/2] 启动后端（公网模式；口令已设置，内网访问也要填同一口令）...")
+    proc, url, reason = start_tunnel(cf, PORT, wait=wait, retries=retries)
+
+    if not url:
+        print("\n" + "=" * 60)
+        print("[x] 隧道未建成：%s" % reason)
+        if "429" in reason or "tunnelstore" in reason:
+            print("    这是 Cloudflare 对**免账号 quick tunnel 的限流**（按 IP/频率），")
+            print("    不是配置错误。可选：")
+            print("      ① 等 3~5 分钟再试；")
+            print("      ② 换网络出口（手机热点/VPN）再试；")
+            print("      ③ 手机与电脑同一 Wi-Fi 时，直接用内网地址：")
+            print("         http://%s:%d/" % (_lan_ip(), PORT))
+            print("      ④ 长期用：改用命名隧道（需 Cloudflare 账号+域名）或 Tailscale")
+        print("=" * 60)
+        if _ask_yes_no("仍要启动后端吗？（只有内网能访问，且需要口令）[y/N] "):
+            return subprocess.call([sys.executable, APP, "--public"] + extra, cwd=ROOT)
+        return 1
+
+    print("\n" + "=" * 68)
+    print("  隧道已就绪，把这个地址填到 App / 网页的「服务器地址」：")
+    print("      %s" % url)
+    print("  口令填刚才输入的 APP_TOKEN（内网访问也要填同一个）")
+    print("=" * 68)
+    print("  提示：quick tunnel 的域名每次重启都会变；本窗口关闭 = 隧道断开。")
+    print("        内网仍可用：http://%s:%d/" % (_lan_ip(), PORT))
+    print("[2/2] 启动后端（公网模式）…")
     sys.stdout.flush()
     try:
         return subprocess.call([sys.executable, APP, "--public"] + extra, cwd=ROOT)
     finally:
-        if tunnel.poll() is None:
-            tunnel.terminate()
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
             print("已关闭 cloudflared 隧道。")
 
 
@@ -198,6 +326,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     no_pause = "--no-pause" in args
     args = [a for a in args if a != "--no-pause"]
 
+    retries, wait = 1, 45.0
+    if "--no-retry" in args:
+        retries = 0
+        args = [a for a in args if a != "--no-retry"]
+    if "--wait" in args:
+        i = args.index("--wait")
+        try:
+            wait = float(args[i + 1])
+        except (IndexError, ValueError):
+            wait = 45.0
+        del args[i:i + 2]
+
     mode, extra = "", []
     for a in args:
         if a.lower() in ("lan", "wan", "check", "open"):
@@ -214,7 +354,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     if fn is None:
         print("[x] 未知模式：%s（可选 lan / wan / check / open）" % mode)
         return 2
-    code = fn(extra)
+    if mode == "wan":
+        code = cmd_wan(extra, retries=retries, wait=wait)
+    else:
+        code = fn(extra)
     if interactive and not no_pause:
         _pause()
     return code
