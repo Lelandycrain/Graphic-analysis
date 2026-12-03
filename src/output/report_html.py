@@ -136,9 +136,12 @@ def _pills_from_a(a: Mapping[str, Any]) -> str:
 def _hero(data: Mapping[str, Any], toc: str) -> str:
     date = _e(data.get("date") or "")
     meta = _pills_from_a(data.get("A") if isinstance(data.get("A"), dict) else {})
+    gen = str(data.get("generated_at") or "")
+    if gen:
+        meta += "<span>生成 %s</span>" % _e(gen[11:] if len(gen) > 11 else gen)
     lead = _md(data.get("conclusion") or "")
     return ('<div class="hero"><h1>%s 中短线复盘</h1>'
-            '<div class="sub">以当日收盘数据为准 · 规则渲染（无大模型）</div>'
+            '<div class="sub">以当日数据为准 · 规则渲染（无大模型）</div>'
             '<div class="meta">%s</div>'
             '<div class="lead"><b>%s</b></div>%s</div>'
             % (date, meta, lead, toc))
@@ -428,15 +431,27 @@ def _sec_h(h: Any) -> str:
 
 def _foot(data: Mapping[str, Any]) -> str:
     date = _e(data.get("date") or "")
+    gen = _e(data.get("generated_at") or "—")
     return ('<div class="foot">'
             '<b>数据来源与口径：</b>同花顺官方 API（涨停/炸板/跌停池、涨停统计、指数快照）＋ '
             '同花顺网页（个股/概念/行业资金流：即时 / 3 / 5 / 10 / 20 日）＋ 新浪（指数与成交额）＋ '
             '东财 F10（自由流通股本，非限售口径）＋ 纸面账户（持仓）。<br>'
             '<b>结构：</b>关键信息 → 一句话结论 → A 大盘与情绪 → B 连板梯队 → C 主线 → D 资金 → '
             'E 亏钱效应 → F 持仓 → G 观察池 → H 消息面；全部由规则渲染（无大模型），'
-            '日期 <code>%s</code>。<br>'
+            '数据日 <code>%s</code>。<br>'
+            '<b>时间：</b>生成于 <code>%s</code> ｜ 当前 <code id="rnow">—</code>'
+            '（页面会每秒自动刷新；静态文件则停在生成时刻）<br>'
             '<b>免责声明：</b>本报告仅用于研究复盘，不构成任何投资建议。'
-            '</div>' % date)
+            '</div>' % (date, gen))
+
+
+_LIVE_CLOCK = """<script>
+(function(){function p(n){return String(n).padStart(2,'0')}
+function t(){var d=new Date(),el=document.getElementById('rnow');
+if(el){el.textContent=d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+
+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds());}}
+t();setInterval(t,1000);})();
+</script>"""
 
 
 def render_html(data: Mapping[str, Any]) -> str:
@@ -449,8 +464,9 @@ def render_html(data: Mapping[str, Any]) -> str:
     return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
             '<title>%s 中短线复盘</title><style>%s</style></head><body>'
-            '<div class="wrap">%s%s%s</div></body></html>'
-            % (_e(data.get("date") or ""), _CSS, _hero(data, toc), sections, _foot(data)))
+            '<div class="wrap">%s%s%s</div>%s</body></html>'
+            % (_e(data.get("date") or ""), _CSS, _hero(data, toc), sections, _foot(data),
+               _LIVE_CLOCK))
 
 
 

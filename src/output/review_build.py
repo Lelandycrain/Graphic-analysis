@@ -516,10 +516,19 @@ BUILDERS = {"post": build_post, "pre": build_pre,
             "intra": build_intra, "weekly": build_weekly}
 
 
+def _stamp() -> str:
+    """本地时间戳 `YYYY-MM-DD HH:MM:SS`（报告里用来分辨「这是几点生成的」）。"""
+    import datetime as dt
+
+    return dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 def build(phase: str = "post", date: str = "", **kw: Any) -> Dict[str, Any]:
     if phase not in BUILDERS:
         raise ValueError("phase ∈ %s" % (tuple(BUILDERS),))
-    return BUILDERS[phase](date, **kw)
+    data = BUILDERS[phase](date, **kw)
+    data.setdefault("generated_at", _stamp())
+    return data
 
 
 # ---------------- 时段判定与产物前缀（一键入口用，**不猜数据、只按本地时钟**） ----------------

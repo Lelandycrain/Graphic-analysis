@@ -1,7 +1,12 @@
 @echo off
 chcp 65001 >nul
-setlocal enabledelayedexpansion
-cd /d "%~dp0"
+REM ============================================================
+REM  兼容壳：保留旧文件名（文档/快捷方式仍可用）
+REM  实际逻辑已合并到 run_server.bat（外网模式）
+REM  内网请用：run_server.bat  或  run_app_server.bat
+REM ============================================================
+call "%~dp0run_server.bat" wan %*
+
 
 REM ============================================================
 REM  公网模式：本机跑后端 + Cloudflare 隧道出 HTTPS

@@ -87,6 +87,9 @@ def render(data: Mapping[str, Any], fmt: str = "txt") -> str:
     date = str(data.get("date") or "")
     lines: List[str] = []
     lines.append("# %s 中短线复盘" % date if fmt == "md" else "=== %s 中短线复盘 ===" % date)
+    if data.get("generated_at"):
+        lines.append("> 生成时间：%s" % data["generated_at"] if fmt == "md"
+                     else "生成时间：%s" % data["generated_at"])
     lines.append("")
     for key, title in SECTION_TITLES:
         if key not in data:

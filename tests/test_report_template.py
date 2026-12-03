@@ -66,3 +66,12 @@ def test_save_writes_txt_and_md(tmp_path):
 def test_txt_strips_markdown_bold():
     txt = RT.render({"date": "20261202", "C": {"读法": "按**主线级别**对待"}}, fmt="txt")
     assert "**" not in txt and "主线级别" in txt
+
+
+def test_render_shows_generated_at():
+    data = {"date": "20261202", "generated_at": "2026-12-03 10:31:22",
+            "conclusion": "x"}
+    assert "生成时间：2026-12-03 10:31:22" in RT.render(data, "txt")
+    assert "> 生成时间：2026-12-03 10:31:22" in RT.render(data, "md")
+    # 没时间戳时不硬造假值
+    assert "生成时间" not in RT.render({"date": "20261202"}, "txt")

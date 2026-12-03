@@ -11,6 +11,7 @@ from src.output import report_html as RH  # noqa: E402
 
 DATA = {
     "date": "20261202",
+    "generated_at": "2026-12-03 10:31:22",
     "key_info": ["涨停 83 / 炸板 29"],
     "conclusion": "缩量普涨，只做主线低吸。",
     "A": {"指数": "上证 +0.40% ｜ 深成 +0.55%",
@@ -60,6 +61,9 @@ def test_html_components():
     assert "em_free" in h and "中京电子" in h              # G
     assert "未取" in h                                     # H
     assert "<b>主线级别</b>" in h and "**主线级别**" not in h  # 读法粗体转 HTML
+    assert "生成 10:31:22" in h                            # hero 时间胶囊
+    assert "生成于 <code>2026-12-03 10:31:22</code>" in h   # 页脚生成时间
+    assert 'id="rnow"' in h and "setInterval" in h         # 实时当前时间
 
 
 def test_html_skips_missing_sections():
@@ -70,4 +74,7 @@ def test_html_skips_missing_sections():
 
 def test_html_escapes_text():
     h = RH.render_html({"date": "20261202", "conclusion": "<script>x</script>"})
-    assert "<script>" not in h and "&lt;script&gt;" in h
+    # 数据里的脚本必须被转义；页面自带的时钟脚本是固定写死的，不受影响
+    assert "<script>x</script>" not in h
+    assert "&lt;script&gt;x&lt;/script&gt;" in h
+    assert h.count("<script>") == 1

@@ -10,7 +10,8 @@
    py app_server.py --port 8100     # 换端口
    $env:APP_TOKEN="你的口令"; py app_server.py   # 需要口令时（手机页面填同一个）
    ```
-   > 不想记命令：**双击仓库根目录的 `run_app_server.bat`** 即可（自动找 Python 并启动）。
+   > 不想记命令：**双击仓库根目录的 `run_server.bat`**（内网；自动找 Python 并启动）。
+   > 外网用 `run_server.bat wan`（旧名 `run_cloudflared.bat` 仍可用，内部转调同一个文件）。
 2. 手机连**同一个 Wi-Fi**，浏览器打开启动时打印的地址（形如 `http://192.168.1.11:8000/`）。
 3. **装成 App（三种任选）**
    - **PWA**：浏览器菜单 →「添加到主屏幕」→ 全屏打开（零安装成本，推荐）；
@@ -71,7 +72,7 @@ py scripts/build_apk.py             # → dist/Graphic analysis.apk
 
 | 现象 | 处理 |
 |---|---|
-| **经常连不上 / 白屏** | ① 电脑上是否在跑 `py app_server.py`（建议双击 **`run_app_server.bat`**）；② 手机与电脑是否**同一 Wi-Fi**（移动网络/访客网络不行）；③ **电脑 IP 是否变了**——路由器 DHCP 会给新 IP，App 里存的旧地址就失效，建议在路由器给电脑做 **IP 保留/静态 IP**；④ Windows 防火墙放行 Python（专用网络） |
+| **经常连不上 / 白屏** | ① 电脑上是否在跑 `py app_server.py`（建议双击 **`run_server.bat`**）；② 手机与电脑是否**同一 Wi-Fi**（移动网络/访客网络不行）；③ **电脑 IP 是否变了**——路由器 DHCP 会给新 IP，App 里存的旧地址就失效，建议在路由器给电脑做 **IP 保留/静态 IP**；④ Windows 防火墙放行 Python（专用网络） |
 | 连不上时 APP 弹「排查清单」 | v1.2 起的行为：点「重试」重连；点「改地址」填新 IP（长按页面/菜单键同效） |
 | 状态灯是红的但页面能滚 | 说明 `/api/health` 失败：多半是端口不对（`--port`）或代理/VPN 劫持，关掉代理再试 |
 | 手机打不开页面 | 确认同一 Wi-Fi；防火墙放行；用启动时打印的 IP，不要用 127.0.0.1 |
@@ -79,4 +80,4 @@ py scripts/build_apk.py             # → dist/Graphic analysis.apk
 | 任务一直 running | 复盘本身要 5~7 分钟（`review_fast` 约 1~2 分钟）；看 `output/review_auto.log` |
 | 报告里表格显示成文字 | 说明手机缓存了旧前端（v7.03 之前的 `sw.js`）——下拉刷新或清站点数据；v7.03 起 `CACHE=reviewapp-v2` 会自动更新 |
 | 想在外网用 | 用 Tailscale（推荐）或 cloudflared/ngrok 把端口暴露出去；本机仍需开机 |
-| **在外网（4G/外地）打开** | **GitHub Pages 前端 + Cloudflare Tunnel 后端**：详见 **`docs/外网部署.md`**；一键脚本 `run_cloudflared.bat`（强制 `APP_TOKEN`） |
+| **在外网（4G/外地）打开** | **GitHub Pages 前端 + Cloudflare Tunnel 后端**：详见 **`docs/外网部署.md`**；一键 `run_server.bat wan`（旧名 `run_cloudflared.bat`，强制 `APP_TOKEN`） |
