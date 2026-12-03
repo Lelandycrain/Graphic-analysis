@@ -11,7 +11,7 @@
    $env:APP_TOKEN="你的口令"; py app_server.py   # 需要口令时（手机页面填同一个）
    ```
    > 不想记命令：**双击仓库根目录的 `run_server.bat` → 选 1（内网）**；自动找 Python 并启动。
-   > 外网：双击后**选 2**（或命令行 `run_server.bat wan`）；旧名 `run_cloudflared.bat` 仍可用。
+   > 外网：双击后**选 2**（或命令行 `run_server.bat wan`）。
    > 双击后还有 **3 自检**（Python / cloudflared / 8000 端口）和 **4 打开页面** 两个选项。
    > 说明：`run_server.bat` 只是纯 ASCII 壳，菜单与逻辑在 `scripts/run_server.py`（bat 里放中文会被 cmd 按字节块切断执行）。
 2. 手机连**同一个 Wi-Fi**，浏览器打开启动时打印的地址（形如 `http://192.168.1.11:8000/`）。
@@ -44,7 +44,7 @@
 | 文件名 | **`dist/Graphic analysis.apk`**（CI 同名上传到 Release） |
 | 桌面显示名 | **Graphic analysis**（`android:label`） |
 | 包名 | `com.leland.reviewapp` |
-| 版本 | **1.2**（versionCode 3） |
+| 版本 | **1.3**（versionCode 4；文案由 `run_server.bat` 取代旧兼容壳） |
 | 大小 | 约 **16.9 KB**（WebView 壳，不含任何业务逻辑） |
 | 权限 | `INTERNET`、`ACCESS_NETWORK_STATE` |
 | 明文 HTTP | 已开（`usesCleartextTraffic=true`），因为局域网是 http |
@@ -59,6 +59,8 @@
 # 前置：Android SDK（build-tools 28.0.3 + platforms/android-28）、JDK 9+
 $env:JAVA_HOME="D:\...\jdk-17"      # 任一 JDK 17 解压目录（本仓库用 .tools/jdk17）
 py scripts/build_apk.py             # → dist/Graphic analysis.apk
+# 需要 JDK（JAVA_HOME 指向带 javac 的 JDK8+）+ Android SDK；本机没装 JDK 时，
+# 可改打 tag 让 CI（.github/workflows/build.yml，JDK17）构建并上传 Release
 ```
 脚本做的事：`aapt` 生成 R.java → `javac --release 8` → `d8/dx`（直接 `java -cp lib/d8.jar`，绕开旧 .bat 在 JDK9+ 的 `-Djava.ext.dirs` 崩溃）→ `aapt package` → `zipalign` → `keytool` + `apksigner`。
 
@@ -82,4 +84,4 @@ py scripts/build_apk.py             # → dist/Graphic analysis.apk
 | 任务一直 running | 复盘本身要 5~7 分钟（`review_fast` 约 1~2 分钟）；看 `output/review_auto.log` |
 | 报告里表格显示成文字 | 说明手机缓存了旧前端（v7.03 之前的 `sw.js`）——下拉刷新或清站点数据；v7.03 起 `CACHE=reviewapp-v2` 会自动更新 |
 | 想在外网用 | 用 Tailscale（推荐）或 cloudflared/ngrok 把端口暴露出去；本机仍需开机 |
-| **在外网（4G/外地）打开** | **GitHub Pages 前端 + Cloudflare Tunnel 后端**：详见 **`docs/外网部署.md`**；一键 `run_server.bat wan`（旧名 `run_cloudflared.bat`，强制 `APP_TOKEN`） |
+| **在外网（4G/外地）打开** | **GitHub Pages 前端 + Cloudflare Tunnel 后端**：详见 **`docs/外网部署.md`**；一键 `run_server.bat wan`（强制 `APP_TOKEN`） |

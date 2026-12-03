@@ -304,7 +304,7 @@ def main() -> None:
     print("  手机访问： http://%s:%d/   （同一 Wi-Fi）" % (ip, port))
     print("  口令：%s" % ("已启用（APP_TOKEN）" if TOKEN else "未启用（APP_TOKEN 为空）"))
     if public:
-        print("  公网：用 run_cloudflared.bat（或 cloudflared tunnel --url http://localhost:%d）" % port)
+        print("  公网：用 run_server.bat wan（菜单选 2）或 cloudflared tunnel --url http://localhost:%d" % port)
         print("        把 https://xxx.trycloudflare.com 填到网页端「服务器地址」")
     print("=" * 56, flush=True)
     try:

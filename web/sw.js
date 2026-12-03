@@ -1,8 +1,9 @@
 /* Service Worker：只缓存「应用外壳」，API 一律走网络（数据实时）
    版本变化时改 CACHE 名即可（会清理旧缓存）
    v3（v7.22）：功能分组/日期控件/API_BASE + **相对路径**（GitHub Pages 子路径也能装）
+   v7（v7.40）：连不上时排查文案改为 run_server.bat（旧兼容壳 run_app_server/run_cloudflared 已删除）
    注意：SHELL 用相对路径，Pages 部署在 /<repo>/ 下时 scope 自动落在该子路径 */
-const CACHE = 'reviewapp-v6';
+const CACHE = 'reviewapp-v7';
 const SHELL = [
   './', './index.html', './app.js', './features.json',
   './manifest.json', './icon-192.png', './icon-512.png'

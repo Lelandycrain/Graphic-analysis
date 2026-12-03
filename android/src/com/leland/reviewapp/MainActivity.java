@@ -125,7 +125,7 @@ public class MainActivity extends Activity {
         String current = sp.getString("url", "");
         String msg = "当前地址：" + (current == null || current.isEmpty() ? "（未设置）" : current)
                 + "\n\n请依次检查：\n"
-                + "① 电脑上是否已运行  py app_server.py  （或双击 run_app_server.bat）\n"
+                + "① 电脑上是否已运行  py app_server.py  （或双击 run_server.bat 选「内网」）\n"
                 + "② 手机与电脑是否连同一个 Wi-Fi（不要用移动网络 / 访客网络）\n"
                 + "③ 电脑 IP 是否变了（建议给电脑设固定 IP，或点「改地址」）\n"
                 + "④ Windows 防火墙是否放行 Python（专用网络）\n"

@@ -36,8 +36,6 @@
 ├─ main.py                 研究/回测/因子 CLI（argparse 子命令）
 ├─ app_server.py           手机端后端（标准库 HTTP，零依赖）
 ├─ run_server.bat           ★ 统一启动入口（双击弹菜单：内网/外网/自检/打开；纯 ASCII 壳，逻辑在 scripts/run_server.py）
-├─ run_app_server.bat       兼容壳 → run_server.bat lan（内网，旧名仍可用）
-├─ run_cloudflared.bat      兼容壳 → run_server.bat wan（公网隧道，需 APP_TOKEN）
 ├─ requirements.txt
 ├─ config/config.yaml      唯一配置（阈值/权重/仓位，[硬约束] 见文档 §0.4）
 ├─ src/                    库代码（只被 import，不直接运行）→ src/README.md
@@ -131,7 +129,7 @@ py app_server.py            # 或双击 run_server.bat → 选 1（内网）
 前端托管到 **GitHub Pages**（`web/` 目录，CI 自动部署），后端用 **Cloudflare Tunnel** 出公网：
 
 ```powershell
-# 双击 run_server.bat → 选 2（外网；等价 run_server.bat wan / 旧名 run_cloudflared.bat）
+# 双击 run_server.bat → 选 2（外网；等价 run_server.bat wan）
 # → 输入 APP_TOKEN → 得到 https://xxx.trycloudflare.com
 # 在 Pages 页面点右上角「未连接」→ 填隧道地址 + 口令
 ```
