@@ -212,6 +212,15 @@ class Handler(BaseHTTPRequestHandler):
 
         # ---------------- 以下 /api 需要口令 ----------------
         if not self._auth_ok(qs):
+            if path == "/report":
+                # 报告页缺 token 时别返回裸 JSON —— 给一个可读的提示页
+                body = ("<meta charset='utf-8'><meta name='viewport' content='width=device-width,"
+                        "initial-scale=1'><body style='font-family:system-ui;padding:26px;"
+                        "color:#152034;line-height:1.8'><h2 style='margin:0 0 10px'>需要口令（APP_TOKEN）</h2>"
+                        "<p>这个报告页必须在地址里带 <code>&amp;token=…</code>。</p>"
+                        "<p>请回主界面填写口令后，从「复盘报告 · 图文版」按钮进入。</p>"
+                        "<p><a href='/' style='color:#1f4e79'>← 回主界面</a></p></body>")
+                return self._send(401, body.encode("utf-8"), "text/html; charset=utf-8")
             return self._json({"error": "token 无效"}, 401)
         if path == "/api/kinds":
             return self._json({k: v["label"] for k, v in KINDS.items()})
@@ -325,6 +334,19 @@ class Handler(BaseHTTPRequestHandler):
                                     "price": float(it.get("price") or 0),
                                     "date": str(it.get("date") or "")})
                 p = HD.save_manual(cleaned)
+                # v7.52：持仓变了 → 让已生成的报告失效，否则下次打开仍是旧 F 段（命中磁盘缓存）
+                try:
+                    import glob
+                    out_dir = os.path.join(ROOT, "output")
+                    for pat in ("review_template_*.html", "review_intra_*.html",
+                                "review_pre_*.html", "review_weekly_*.html"):
+                        for fp in glob.glob(os.path.join(out_dir, pat)):
+                            try:
+                                os.remove(fp)
+                            except OSError:
+                                pass
+                except Exception:  # noqa: BLE001
+                    pass
                 merged, src = HD.view_holdings()
                 return self._json({"ok": True, "saved": len(cleaned), "file": p,
                                    "manual": HD.load_manual(), "merged": merged,

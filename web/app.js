@@ -613,22 +613,39 @@ function renderHoldings(){
     w.innerHTML = '<div class="muted" style="font-size:12px">（还没有手动持仓）</div>';
     return;
   }
-  w.innerHTML = holdItems.map((h, i) =>
-    `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
+  w.innerHTML = holdItems.map((h, i) => {
+    const hid = Number(h.shares) <= 0;
+    const tag = hid ? '<span class="pill" style="font-size:10.5px">已隐藏</span>'
+      : (h.override ? '<span class="pill" style="font-size:10.5px">手动</span>'
+                    : '<span class="pill" style="font-size:10.5px">纸面</span>');
+    const body = hid ? '<span class="muted">（纸面账本里有，报告不显示）</span>'
+      : `<span class="muted">${esc(h.shares)} 股 @ ${esc(h.price)}</span>`;
+    const act = hid ? `<button class="ghost" data-un="${i}" style="margin-left:auto;padding:4px 10px;font-size:12px">恢复</button>`
+      : `<button class="ghost" data-del="${i}" style="margin-left:auto;padding:4px 10px;font-size:12px">删除</button>`;
+    return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
        <span style="font-weight:700;font-variant-numeric:tabular-nums">${esc(h.code)}</span>
-       <span class="muted">${esc(h.shares)} 股 @ ${esc(h.price)}</span>
-       <button class="ghost" data-del="${i}"
-         style="margin-left:auto;padding:4px 10px;font-size:12px">删除</button>
-     </div>`).join('');
+       ${tag}${body}${act}</div>`;
+  }).join('');
   w.querySelectorAll('[data-del]').forEach(b => {
-    b.onclick = () => { holdItems.splice(+b.dataset.del, 1); renderHoldings(); };
+    b.onclick = () => {
+      const i = +b.dataset.del;
+      if (holdItems[i].override) holdItems.splice(i, 1);      // 手动项：直接删
+      else { holdItems[i].shares = 0; holdItems[i].price = 0; }  // 纸面项：标记隐藏
+      renderHoldings(); holdHint('未保存');
+    };
+  });
+  w.querySelectorAll('[data-un]').forEach(b => {
+    b.onclick = () => { holdItems.splice(+b.dataset.un, 1); renderHoldings(); holdHint('未保存'); };
   });
 }
 
 function holdHint(extra){
   const el = $('#hHint');
   if (!el) return;
-  el.textContent = `纸面 ${holdPaper.length} 只 ｜ 手动 ${holdItems.length} 只` + (extra ? ' ｜ ' + extra : '');
+  const vis = holdItems.filter(x => Number(x.shares) > 0).length;
+  const hid = holdItems.length - vis;
+  el.textContent = `纸面 ${holdPaper.length} 只 ｜ 显示 ${vis} 只` +
+    (hid ? ` ｜ 隐藏 ${hid} 只` : '') + (extra ? ' ｜ ' + extra : '');
 }
 
 async function loadHoldings(){
@@ -636,8 +653,16 @@ async function loadHoldings(){
   try{
     const r = await api('/api/holdings', null, 8000);
     holdPaper = r.paper || [];
-    holdItems = (r.manual || []).map(x => ({code: x.code, shares: x.shares,
-                                             price: x.price, date: x.date || ''}));
+    // 合并视图（纸面 + 手动覆盖）；override=true 表示来自手动
+    const vis = (r.merged || []).map(x => ({code: x.code, shares: x.shares,
+                                             price: x.avg_cost,
+                                             date: x.last_date || '',
+                                             override: !!x.override}));
+    // 隐藏项（shares<=0）不在 merged 里，单独从 manual 补回来，便于「恢复」
+    const hid = (r.manual || []).filter(x => Number(x.shares) <= 0)
+      .map(x => ({code: x.code, shares: 0, price: 0, date: x.date || '',
+                  override: true, hidden: true}));
+    holdItems = vis.concat(hid);
     renderHoldings();
     holdHint('来源 ' + (r.source || '-'));
   }catch(e){ /* 离线时静默 */ }
@@ -651,7 +676,7 @@ function addHolding(){
   if (!(shares > 0)){ toast('股数要大于 0'); return; }
   if (!(price > 0)){ toast('成本价要大于 0'); return; }
   const i = holdItems.findIndex(x => x.code === code);
-  const item = {code, shares, price, date: dateState.value.replace(/-/g, '')};
+  const item = {code, shares, price, date: dateState.value.replace(/-/g, ''), override: true};
   if (i >= 0) holdItems[i] = item; else holdItems.push(item);
   $('#hCode').value = ''; $('#hShares').value = ''; $('#hCost').value = '';
   renderHoldings(); holdHint('未保存');
@@ -660,12 +685,19 @@ function addHolding(){
 async function saveHoldings(){
   if (!ONLINE){ toast('未连接服务器'); return; }
   try{
+    const payload = holdItems.map(x => ({code: x.code, shares: Number(x.shares) || 0,
+                                         price: Number(x.price) || 0, date: x.date || ''}));
     const r = await api('/api/holdings', {method: 'POST',
-      body: JSON.stringify({items: holdItems})}, 12000);
+      body: JSON.stringify({items: payload})}, 12000);
     if (r && r.ok){
-      toast(`已保存 ${r.saved} 只（报告 F 段下次打开即生效）`);
-      holdItems = (r.manual || []).map(x => ({code: x.code, shares: x.shares,
-                                              price: x.price, date: x.date || ''}));
+      toast('已保存（报告已失效，下次打开将重新生成）');
+      const vis = (r.merged || []).map(x => ({code: x.code, shares: x.shares,
+                                               price: x.avg_cost, date: x.last_date || '',
+                                               override: !!x.override}));
+      const hid = (r.manual || []).filter(x => Number(x.shares) <= 0)
+        .map(x => ({code: x.code, shares: 0, price: 0, date: x.date || '',
+                    override: true, hidden: true}));
+      holdItems = vis.concat(hid);
       renderHoldings(); holdHint('已保存 · 来源 ' + (r.source || '-'));
     } else {
       toast('保存失败：' + ((r && r.error) || '未知错误'));
@@ -730,11 +762,16 @@ if (hAddBtn) hAddBtn.onclick = addHolding;
 const hSaveBtn = $('#hSave');
 if (hSaveBtn) hSaveBtn.onclick = saveHoldings;
 const hClearBtn = $('#hClear');
-if (hClearBtn) hClearBtn.onclick = () => { holdItems = []; renderHoldings(); holdHint('未保存'); };
+if (hClearBtn) hClearBtn.onclick = () => {
+  holdItems = [];                       // 清空手动 = 只保留纸面
+  renderHoldings();
+  saveHoldings();                       // 直接落盘，避免"看起来清了但没保存"
+};
 const hImportBtn = $('#hImport');
 if (hImportBtn) hImportBtn.onclick = () => {
   holdItems = holdPaper.map(x => ({code: x.code, shares: x.shares,
-                                   price: x.avg_cost, date: x.last_date || ''}));
+                                   price: x.avg_cost, date: x.last_date || '',
+                                   override: true}));
   renderHoldings(); holdHint('未保存（来自纸面持仓）');
 };
 

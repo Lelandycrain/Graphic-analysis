@@ -137,3 +137,26 @@ def test_html_escapes_text():
     assert "<script>x</script>" not in h
     assert "&lt;script&gt;x&lt;/script&gt;" in h
     assert h.count("<script>") == 2
+
+
+def test_html_has_token_injection_for_day_links():
+    """切日链接必须自动带 token（曾因丢 token 报 {"error":"token 无效"}）。"""
+    h = RH.render_html(DATA)
+    assert "searchParams.set('token'" in h
+    assert "daybar a" in h
+
+
+def test_sec_h_dict_renders_list():
+    h = RH.render_html({"date": "20261202",
+                        "H": {"统计": "去重 3 条 ｜ S 1 ｜ A 1 ｜ B 0 ｜ C 1",
+                              "S 级（政策/监管）": ["09:00 央行降准"],
+                              "说明": "规则关键词，不构成投资建议"}})
+    assert "规则分级" in h
+    assert "S 级（政策/监管）" in h and "央行降准" in h
+    assert "<ul" in h
+
+
+def test_sec_h_string_is_empty_card():
+    h = RH.render_html({"date": "20261202", "H": "（未取：无快讯缓存）"})
+    assert "未取" in h
+

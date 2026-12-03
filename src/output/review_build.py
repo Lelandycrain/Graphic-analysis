@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 from src.data import hithink as H
@@ -299,6 +300,94 @@ def sec_G(date: str = "", max_candidates: int = 30, with_float: bool = True,
 
 
 # ---------------------------------------------------------------- 时段编排
+# ---------------- H 段：消息面（规则分级，无大模型） ----------------
+_NEWS_RULES = (
+    ("S", "S 级（政策/监管）",
+     "央行|证监会|国务院|国常会|政治局|财政部|发改委|工业和信息化部|降准|降息|LPR|印花税|注册制"
+     "|并购重组|监管|约谈|立案|反垄断|关税"),
+    ("A", "A 级（产业催化）",
+     "中标|订单|签订|合同|涨价|提价|获批|批准|扩产|投产|量产|突破|首发|试点|补贴|招标|集采|开工"),
+    ("B", "B 级（公司事件）",
+     "回购|增持|减持|业绩预告|预增|预亏|停牌|复牌|重组|股权|质押|诉讼|处罚|问询|解禁|分红"),
+)
+
+
+def grade_news(title: str) -> str:
+    """按关键词给快讯分级：S 政策/监管 → A 产业催化 → B 公司事件 → C 其他（纯规则、可复算）。"""
+    t = title or ""
+    for code, _label, pat in _NEWS_RULES:
+        if re.search(pat, t):
+            return code
+    return "C"
+
+
+def sec_H(date: str = "", top: int = 3) -> Any:
+    """H 段：读当日快讯缓存（`data/cache/news_flash/news_flash_<date>.jsonl`），规则分级。
+
+    取不到当日时**回退最近一日**并在“检索”里注明（不假装是当天）。
+    """
+    import datetime as dt
+    import glob
+    import io
+    import json
+
+    path = os.path.join("data", "cache", "news_flash", "news_flash_%s.jsonl" % date)
+    used, fallback = date, False
+    if not os.path.exists(path):
+        cands = sorted(glob.glob(os.path.join("data", "cache", "news_flash",
+                                              "news_flash_*.jsonl")), reverse=True)
+        if not cands:
+            return ("（未取：无快讯缓存；先运行 py run.py news_flash %s "
+                    "或 py run.py news_red 24）" % (date or "<date>"))
+        path = cands[0]
+        used = os.path.basename(path)[len("news_flash_"):-len(".jsonl")]
+        fallback = True
+    rows = []
+    try:
+        with io.open(path, encoding="utf-8") as fh:
+            for ln in fh:
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    x = json.loads(ln)
+                except Exception:  # noqa: BLE001
+                    continue
+                t = (x.get("title") or "").strip()
+                if t:
+                    ms = x.get("time_ms") or x.get("create_time_ms") or 0
+                    rows.append((int(ms), t))
+    except Exception as e:  # noqa: BLE001
+        return _err(e)
+    if not rows:
+        return "（无数据）"
+    rows.sort(reverse=True)
+    buckets: Dict[str, List[Any]] = {"S": [], "A": [], "B": [], "C": []}
+    seen = set()
+    for ms, t in rows:
+        if t in seen:
+            continue
+        seen.add(t)
+        buckets[grade_news(t)].append((ms, t))
+
+    out: Dict[str, Any] = {}
+    note = "" if not fallback else "（当日无快讯，已回退最近一日 %s）" % used
+    out["检索"] = "%s%s" % (os.path.basename(path), note)
+    out["统计"] = "去重 %d 条 ｜ S %d ｜ A %d ｜ B %d ｜ C %d" % (
+        len(seen), len(buckets["S"]), len(buckets["A"]),
+        len(buckets["B"]), len(buckets["C"]))
+    for code, label, _pat in _NEWS_RULES:
+        items = buckets[code][:top]
+        if not items:
+            continue
+        out[label] = ["%s %s" % (
+            dt.datetime.fromtimestamp(ms / 1000.0).strftime("%m-%d %H:%M"), t)
+            for ms, t in items]
+    out["说明"] = ("分级=关键词规则（可复算），每级只列前 %d 条；仅作消息面提示，"
+                   "不构成投资建议" % top)
+    return out
+
+
 def build_post(date: str = "", fast: bool = False, with_float: bool = True,
                max_candidates: int = 60) -> Dict[str, Any]:
     """盘后：A → H 全量（关键信息/结论由 `summarise` 规则生成）。"""
@@ -319,7 +408,10 @@ def build_post(date: str = "", fast: bool = False, with_float: bool = True,
     data["E"] = e_sec
     data["F"] = sec_F()
     data["G"] = sec_G(date, max_candidates=max_candidates, with_float=with_float)
-    data["H"] = "（未取：消息面分级待接入）"
+    try:
+        data["H"] = sec_H(date)
+    except Exception as e:  # noqa: BLE001
+        data["H"] = _err(e)
     data["key_info"], data["conclusion"] = summarise(data)
     return data
 

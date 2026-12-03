@@ -14,7 +14,7 @@ UP, DOWN = "up", "down"
 
 # 版面版本：改动 CSS/结构时**必须**改这里
 # 作用：/report 命中磁盘缓存时会核对 meta，版本不符则强制重建（避免手机上看到旧版式）
-REPORT_VERSION = "7.46"
+REPORT_VERSION = "7.52"
 
 _CSS = """
 :root{--bg:#f4f6f9;--card:#fff;--ink:#1a2233;--sub:#5b6675;--line:#e5e9ef;
@@ -523,10 +523,23 @@ def _sec_g(g: Any) -> str:
 
 
 def _sec_h(h: Any) -> str:
-    txt = h if isinstance(h, str) else ("（无数据）" if h is None else str(h))
-    body = ('<div class="card"><span class="pill gold">未取</span>'
-            '<span style="font-size:12px;color:#5b6675;margin-left:6px">%s</span></div>' % _e(txt))
-    return _section("h", "H 边际变化与消息面", "待接入", body)
+    """H 段：支持字符串占位，也支持 dict（检索/统计/分级列表）。"""
+    if isinstance(h, str):
+        return _empty_section("H 边际变化与消息面", h)
+    if not isinstance(h, dict) or not h:
+        return _empty_section("H 边际变化与消息面", "（无数据）")
+    parts: List[str] = []
+    for k, v in h.items():
+        if isinstance(v, (list, tuple)):
+            items = "".join('<li>%s</li>' % _md(x) for x in v if str(x).strip())
+            if not items:
+                continue
+            parts.append('<div class="card" style="margin-bottom:10px"><b>%s</b>'
+                         '<ul style="margin:8px 0 0;padding-left:20px;font-size:12.5px;'
+                         'line-height:1.7">%s</ul></div>' % (_e(k), items))
+        else:
+            parts.append('<div class="driver"><b>%s：</b>%s</div>' % (_e(k), _md(v)))
+    return _section("h", "H 边际变化与消息面", "规则分级", "".join(parts))
 
 
 def _foot(data: Mapping[str, Any]) -> str:
@@ -559,12 +572,18 @@ _OVERLAY = """<div class="genmask" id="genmask" hidden><div class="box">
 <div class="sp"></div><div class="t" id="gmTitle">正在生成报告…</div>
 <div class="s" id="gmSub">首次生成约 30~60 秒，请勿关闭页面；已生成过的日期会秒开。</div>
 </div></div><script>
-(function(){document.querySelectorAll('.daybar a').forEach(function(a){
-a.addEventListener('click',function(){
-var m=document.getElementById('genmask');if(!m)return;
-var d=a.getAttribute('data-d')||'';var t=document.getElementById('gmTitle');
-if(t&&d.length===8)t.textContent='正在打开 '+d.slice(4,6)+'-'+d.slice(6)+' 的报告…';
-m.hidden=false;document.body.style.overflow='hidden';});});})();
+(function(){
+var TOKEN=new URLSearchParams(location.search).get('token');
+document.querySelectorAll('.daybar a').forEach(function(a){
+  // 切日链接是相对地址，必须把 token 带上，否则后端返回 {"error":"token 无效"}
+  if(TOKEN){try{var u=new URL(a.getAttribute('href'),location.href);
+    u.searchParams.set('token',TOKEN);a.setAttribute('href',u.pathname+u.search);}catch(e){}}
+  a.addEventListener('click',function(){
+    var m=document.getElementById('genmask');if(!m)return;
+    var d=a.getAttribute('data-d')||'';var t=document.getElementById('gmTitle');
+    if(t&&d.length===8)t.textContent='正在打开 '+d.slice(4,6)+'-'+d.slice(6)+' 的报告…';
+    m.hidden=false;document.body.style.overflow='hidden';});
+});})();
 </script>"""
 
 

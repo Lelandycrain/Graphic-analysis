@@ -7,8 +7,9 @@
    v10（v7.46）：设置卡可折叠 + 「上次结果」置顶（/api/recent）+ 报告切日加载遮罩
    v11（v7.47）：区间统计入口归位并美化 + 预生成近5日 + 端口占用可一键结束
    v12（v7.51）：新增「持仓（手动）」编辑卡 + 「数据预取」改名
+   v13（v7.52）：切日链接自动带 token + 持仓可隐藏纸面项 + H 段消息面分级
    注意：SHELL 用相对路径，Pages 部署在 /<repo>/ 下时 scope 自动落在该子路径 */
-const CACHE = 'reviewapp-v12';
+const CACHE = 'reviewapp-v13';
 const SHELL = [
   './', './index.html', './app.js', './features.json',
   './manifest.json', './icon-192.png', './icon-512.png'

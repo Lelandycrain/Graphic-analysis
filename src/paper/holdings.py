@@ -77,11 +77,18 @@ def save_manual(items: List[Dict[str, Any]], path: str = MANUAL_FILE) -> str:
 
 def view_holdings(base: Optional[str] = None,
                   manual_path: str = MANUAL_FILE) -> Tuple[List[Dict[str, Any]], str]:
-    """合并视图：纸面持仓 + 手动覆盖（同代码以手动为准，来源标记 `override=True`）。"""
+    """合并视图：纸面持仓 + 手动覆盖（同代码以手动为准，来源标记 `override=True`）。
+
+    约定（v7.52）：手动项 `shares <= 0` 表示**隐藏该代码**——用于"纸面账本里有、但实际已不持有"，
+    不需要重建纸面账本即可从报告 F 段隐去。
+    """
     paper = {r["code"]: r for r in load_holdings(base)}
-    manual = {r["code"]: r for r in load_manual(manual_path)}
+    man = load_manual(manual_path)
+    hidden = {r["code"] for r in man if int(r.get("shares") or 0) <= 0}
+    manual = {r["code"]: r for r in man if int(r.get("shares") or 0) > 0}
+    paper = {c: r for c, r in paper.items() if c not in hidden}
     if not manual:
-        return list(paper.values()), "paper"
+        return list(paper.values()), ("paper" if paper else "empty")
     merged: Dict[str, Dict[str, Any]] = {}
     for code, r in paper.items():
         m = manual.get(code)

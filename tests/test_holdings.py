@@ -56,6 +56,32 @@ def test_manual_only_when_no_paper(tmp_path):
     assert src == "manual" and rows[0]["code"] == "300001"
 
 
+def test_zero_shares_hides_paper(monkeypatch):
+    """手动项 shares<=0 = 隐藏该代码（纸面账本不动，但报告 F 段不显示）。"""
+    monkeypatch.setattr(HD, "load_holdings", lambda base=None: [
+        {"code": "001326", "shares": 100, "avg_cost": 10.0, "lots": 1,
+         "first_date": "", "last_date": ""},
+        {"code": "002963", "shares": 200, "avg_cost": 20.0, "lots": 1,
+         "first_date": "", "last_date": ""},
+    ])
+    monkeypatch.setattr(HD, "load_manual", lambda path=HD.MANUAL_FILE: [
+        {"code": "001326", "shares": 0, "price": 0.0, "date": ""},
+    ])
+    rows, src = HD.view_holdings()
+    assert [r["code"] for r in rows] == ["002963"]      # 001326 被隐藏
+    assert src == "paper"                               # 没有可见手动项 → 仍算 paper
+
+
+def test_zero_shares_alone_returns_empty(monkeypatch):
+    monkeypatch.setattr(HD, "load_holdings", lambda base=None: [
+        {"code": "001326", "shares": 100, "avg_cost": 10.0, "lots": 1,
+         "first_date": "", "last_date": ""}])
+    monkeypatch.setattr(HD, "load_manual", lambda path=HD.MANUAL_FILE: [
+        {"code": "001326", "shares": 0, "price": 0.0, "date": ""}])
+    rows, src = HD.view_holdings()
+    assert rows == [] and src == "empty"
+
+
 def test_manual_bad_file_returns_empty(tmp_path):
     p = tmp_path / "bad.json"
     p.write_text("{not json", encoding="utf-8")

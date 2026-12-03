@@ -71,6 +71,43 @@ def test_build_dispatch_and_bad_phase(monkeypatch):
         RB.build("monthly", "20261202")
 
 
+def test_grade_news_rules():
+    """消息分级：S 政策/监管 → A 产业催化 → B 公司事件 → C 其他。"""
+    assert RB.grade_news("央行宣布降准0.5个百分点") == "S"
+    assert RB.grade_news("某公司中标5亿元订单") == "A"
+    assert RB.grade_news("某公司回购股份并注销") == "B"
+    assert RB.grade_news("乳业板块直线拉升") == "C"
+
+
+def test_sec_H_reads_jsonl_and_grades(tmp_path, monkeypatch):
+    import json
+    import os
+
+    monkeypatch.chdir(tmp_path)
+    os.makedirs(os.path.join("data", "cache", "news_flash"))
+    rows = [{"title": "央行降准", "create_time_ms": 1700000000000},
+            {"title": "公司中标订单", "create_time_ms": 1700000001000},
+            {"title": "闲聊两句", "create_time_ms": 1700000002000}]
+    p = os.path.join("data", "cache", "news_flash", "news_flash_20261201.jsonl")
+    with open(p, "w", encoding="utf-8") as fh:
+        for r in rows:
+            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+
+    out = RB.sec_H("20261203")          # 当日缺失 → 回退最近一日
+    assert isinstance(out, dict)
+    assert "回退最近一日 20261201" in out["检索"]
+    assert "S 1" in out["统计"] and "A 1" in out["统计"]
+    assert any("央行降准" in x for x in out["S 级（政策/监管）"])
+    assert any("中标" in x for x in out["A 级（产业催化）"])
+    assert "不构成投资建议" in out["说明"]
+
+
+def test_sec_H_without_cache_is_honest(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    out = RB.sec_H("20261203")
+    assert isinstance(out, str) and "未取" in out and "news_flash" in out
+
+
 def test_recent_days_merges_pool_files(monkeypatch, tmp_path):
     """交易日 = limit_pool 文件名 ∪ features.trading_days ∪ 当天，倒序取前 N。"""
     import os
