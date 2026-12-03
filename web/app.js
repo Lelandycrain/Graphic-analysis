@@ -14,7 +14,7 @@ const META = {
   hist:        {ico:'🗓', nm:'历史复盘',  ds:'指定日期重跑',               est:'约 2~5 分钟'},
   weekly:      {ico:'📅', nm:'本周复盘',  ds:'周涨幅榜 + 情绪演进',        est:'约 2~4 分钟'},
   intraday:    {ico:'⏱', nm:'盘中快照',  ds:'盘中情绪 / 结构',            est:'约 30 秒'},
-  prefetch:    {ico:'🗓', nm:'预生成近5日', ds:'把最近 5 个交易日报告都生成好', est:'约 5~10 分钟'},
+  prefetch_days:{ico:'🗓', nm:'预生成近5日', ds:'把最近 5 个交易日报告都生成好', est:'约 5~10 分钟'},
   dryrun:      {ico:'🧪', nm:'连通测试',  ds:'不抓数据，只验证链路',       est:'约 5 秒'}
 };
 const ORDER = ['review','review_fast','hist','weekly','intraday','dryrun'];
@@ -651,7 +651,7 @@ document.querySelectorAll('[data-report]').forEach(b => {
 });
 const pfb = $('#prefetchBtn');
 if (pfb){
-  pfb.onclick = () => submit('prefetch');       // 后台生成近 5 日，切日即可秒开
+  pfb.onclick = () => submit('prefetch_days');    // 后台生成近 5 日，切日即可秒开
 }
 
 /* ---------------- PWA ---------------- */

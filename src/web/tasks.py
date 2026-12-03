@@ -62,10 +62,12 @@ KINDS: Dict[str, Dict[str, Any]] = {
                          "out": "output/review_intra_{date}.txt", "timeout": 600,
                          "label": "盘中分析（图文模板）"},
     # ---- v7.47：预生成近 N 个交易日报告（切日秒开） ----
-    "prefetch": {"script": "run_review_days.py",
-                 "args": ["--days", "5"],
-                 "out": "", "timeout": 3600,
-                 "label": "预生成近 5 日报告"},
+    # 注意：key 不能叫 prefetch —— features.py 里已有「复盘预取」(run_review_prefetch) 用这个名字，
+    #      重名会把那一条的 app 标记翻成 true 并改掉 label，导致 features.json 漂移（v7.48 踩过）。
+    "prefetch_days": {"script": "run_review_days.py",
+                      "args": ["--days", "5"],
+                      "out": "", "timeout": 3600,
+                      "label": "预生成近 5 日报告"},
 }
 
 
