@@ -5,7 +5,8 @@
 ## 怎么跑
 
 ```bash
-py run.py --list                  # 列出全部命令（109 个）
+py run.py --list                  # 列出全部命令（110 个）
+py run.py review                  # ★ 一键复盘：按时段自动路由（盘前/盘中/盘后/周）
 py run.py review_auto 20261127    # 等价于原来的 py run_review_auto.py 20261127
 py run.py pullback_study 300
 py run.py download_hist_2024_2026 300

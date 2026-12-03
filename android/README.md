@@ -11,6 +11,9 @@
 | `res/drawable/ic_launcher.png` | 图标（复用 PWA 图标） |
 | `res/values/strings.xml` | 应用名 |
 
+> **v7.36 起无需重新打包**：新增的「复盘报告 · 图文版」入口在 `../web/` 里，APK 仍是同一个 WebView 壳，
+> 手机刷新（或等 Service Worker 更新到 `reviewapp-v6`）即可看到。只有改 **Java/资源** 才需要重打 APK。
+
 ## 构建（不需要 Gradle）
 
 ```bash

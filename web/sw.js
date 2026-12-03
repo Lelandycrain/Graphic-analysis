@@ -2,7 +2,7 @@
    版本变化时改 CACHE 名即可（会清理旧缓存）
    v3（v7.22）：功能分组/日期控件/API_BASE + **相对路径**（GitHub Pages 子路径也能装）
    注意：SHELL 用相对路径，Pages 部署在 /<repo>/ 下时 scope 自动落在该子路径 */
-const CACHE = 'reviewapp-v5';
+const CACHE = 'reviewapp-v6';
 const SHELL = [
   './', './index.html', './app.js', './features.json',
   './manifest.json', './icon-192.png', './icon-512.png'
@@ -23,6 +23,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET') return;               // 提交任务不缓存
   if (url.pathname.indexOf('/api/') >= 0) return;        // API 直连（含跨域隧道）
+  if (url.pathname.indexOf('/report') >= 0) return;      // 图文报告：必须实时生成，不缓存
   e.respondWith(
     caches.match(e.request).then(hit => hit || fetch(e.request).then(resp => {
       // 静态资源顺手缓存（同源）

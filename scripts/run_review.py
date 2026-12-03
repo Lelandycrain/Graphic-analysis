@@ -1,0 +1,91 @@
+# -*- coding: utf-8 -*-
+"""一键复盘：**按时段自动路由**，不用记 `--phase`。
+
+    py run.py review                     # 自动判断（盘前/盘中/盘后/周）
+    py run.py review --phase post        # 强制某个时段
+    py run.py review 20261202            # 指定日期（默认今天）
+    py run.py review --fast              # 盘后：资金只取即时档
+    py run.py review --no-float          # 盘后：跳过自由流通股本（G 观察池更快）
+    py run.py review --open              # 生成后直接打开 HTML
+    py run.py review --dry-run           # 只打印计划，不取数
+
+产物（`output/`，三种载体同源）：
+    output/review_template_<date>.txt|.md|.html   盘后（沿用历史命名）
+    output/review_intra_<date>.txt|.md|.html      盘中
+    output/review_pre_<date>.txt|.md|.html        盘前
+    output/review_weekly_<date>.txt|.md|.html     周复盘
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import os
+import sys
+from typing import List, Optional
+
+from src.output import report_template as RT
+from src.output import review_build as RB
+
+
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    ap = argparse.ArgumentParser(prog="review", description="一键复盘（按时段自动路由）")
+    ap.add_argument("date", nargs="?", default="", help="YYYYMMDD，默认今天")
+    ap.add_argument("--phase", default="auto",
+                    choices=list(RB.PHASES) + ["auto"], help="auto=按当前时间判定（默认）")
+    ap.add_argument("--fast", action="store_true", help="盘后：资金面只取即时档")
+    ap.add_argument("--no-float", action="store_true", help="盘后：跳过自由流通股本（G 更快）")
+    ap.add_argument("--max-candidates", type=int, default=30, help="G 观察池候选数（默认 30）")
+    ap.add_argument("--out-dir", default="output")
+    ap.add_argument("--open", action="store_true", help="生成后打开 HTML")
+    ap.add_argument("--dry-run", action="store_true", help="只打印计划")
+    ap.add_argument("--quiet", action="store_true", help="只打印产物路径")
+    return ap.parse_args(argv)
+
+
+def run(a: argparse.Namespace) -> int:
+    date = a.date or dt.datetime.now().strftime("%Y%m%d")
+    phase = RB.resolve_phase(a.phase)
+    prefix = RB.PREFIX[phase]
+
+    if not a.quiet:
+        print("[review] 时段=%s（%s） 日期=%s" % (phase, RB.PHASE_LABEL[phase], date))
+    if a.dry_run:
+        print("[dry-run] 将执行 build(%r, %r) → %s_%s.txt/.md/.html"
+              % (phase, date, prefix, date))
+        return 0
+
+    kw = {}
+    if phase == "post":
+        kw = dict(fast=a.fast, with_float=not a.no_float, max_candidates=a.max_candidates)
+    data = RB.build(phase, date, **kw)
+    paths = RT.save(data, date=date, out_dir=a.out_dir, prefix=prefix)
+
+    if a.quiet:
+        for k in ("txt", "md", "html"):
+            if paths.get(k):
+                print(paths[k])
+    else:
+        concl = str(data.get("conclusion") or "").strip()
+        if concl:
+            print("  结论：%s" % concl)
+        for line in (data.get("key_info") or [])[:4]:
+            print("  · %s" % line)
+        print("  产物：")
+        for k in ("txt", "md", "html"):
+            if paths.get(k):
+                print("    %-4s %s" % (k.upper(), paths[k]))
+
+    if a.open and paths.get("html"):
+        try:
+            os.startfile(paths["html"])  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001  非 Windows 或没有关联程序
+            print("  （未能自动打开，请手动打开：%s）" % paths["html"])
+    return 0
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    return run(parse_args(argv))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

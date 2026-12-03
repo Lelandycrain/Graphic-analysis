@@ -146,13 +146,16 @@ def sec_D(fast: bool = False, top: int = 5) -> Dict[str, Any]:
     return out
 
 
-def sec_E(date: str = "", cap: int = 10) -> Any:
+def sec_E(date: str = "", cap: int = 10, pools: Optional[Any] = None) -> Any:
     """亏钱效应：跌停/炸板家数 + 炸板集中题材 + 明细（官方池）。"""
     if not H.enabled():
         return "（未取：未配置官方 API Key）"
     try:
-        dn = H.limit_down_pool(date) or []
-        zb = H.limit_break_pool(date) or []
+        if pools:
+            dn, zb = pools[2], pools[1]
+        else:
+            dn = H.limit_down_pool(date) or []
+            zb = H.limit_break_pool(date) or []
     except Exception as e:  # noqa: BLE001
         return _err(e)
     out: Dict[str, Any] = {"跌停": "%d 只" % len(dn), "炸板": "%d 只" % len(zb)}
@@ -186,7 +189,8 @@ def sec_F() -> Any:
         it = q.get(r["code"]) or {}
         table.append({"代码": r["code"], "股数": r.get("shares"),
                       "成本": r.get("avg_cost"), "现价": it.get("price"),
-                      "涨跌幅%": _pct(it.get("pct")),
+                      "涨跌幅%": (round(float(it["pct"]), 2)
+                                  if it.get("pct") is not None else None),
                       "覆盖": "手动" if r.get("override") else "纸面"})
     return {"来源": src, "持仓": table}
 
@@ -367,14 +371,125 @@ def build_pre(date: str = "") -> Dict[str, Any]:
 
 
 def build_intra(date: str = "") -> Dict[str, Any]:
-    """盘中：涨停池 + 板块涨幅 + 持仓实时（轻量）。"""
-    data: Dict[str, Any] = {"date": date}
-    data["盘中-涨停池"] = sec_B(date, cap=20)
-    data["盘中-板块"] = sec_C(top=5, bottom=3)
-    data["盘中-持仓"] = sec_F()
-    data["key_info"] = ["盘中只看：主线是否延续、持仓是否破位"]
-    data["conclusion"] = "（盘中结论：以实时主线与持仓强弱为准）"
+    """盘中：与盘后**同一套模板结构**（A~G），但用盘中口径（池子家数而非 statistics）。"""
+    import datetime as dt
+
+    d = date or dt.datetime.now().strftime("%Y%m%d")
+    data: Dict[str, Any] = {"date": d}
+    pools = None
+    try:
+        if H.enabled():
+            pools = (H.limit_up_pool(d) or [], H.limit_break_pool(d) or [],
+                     H.limit_down_pool(d) or [])
+    except Exception:  # noqa: BLE001  取不到就让各段自己再试/降级
+        pools = None
+    data["A"] = sec_A_intra(d, pools)
+    data["B"] = sec_B(d, cap=20)
+    c = sec_C(top=8, bottom=5)
+    if isinstance(c, dict):
+        cm = CM.comment_mainline(c)
+        if cm:
+            c["读法"] = cm
+    data["C"] = c
+    dd = sec_D(fast=True)
+    if isinstance(dd, dict):
+        cf = CM.comment_funds(dd)
+        if cf:
+            dd["读法"] = cf
+    data["D"] = dd
+    e = sec_E(d, pools=pools)
+    if isinstance(e, dict):
+        cl = CM.comment_loss(e)
+        if cl:
+            e["读法"] = cl
+    data["E"] = e
+    data["F"] = sec_F()
+    data["key_info"] = _intra_key_info(data)
+    data["conclusion"] = _intra_conclusion(data)
     return data
+
+
+def sec_A_intra(date: str = "", pools: Optional[Any] = None) -> Dict[str, Any]:
+    """盘中大盘：指数 / 成交额 / **用池子计家数**（statistics 盘中是残缺快照，不能当收盘用）。
+
+    `pools=(zt, zb, dt)` 可复用同一批池子，避免 A/E 两段数字相差 1~2 家。
+    """
+    out: Dict[str, Any] = {}
+    try:
+        idx = index_snapshot() or {}
+        if idx:
+            out["指数"] = " ｜ ".join("%s %+.2f%%" % (k, float(v.get("pct") or 0))
+                                     for k, v in idx.items())
+    except Exception as e:  # noqa: BLE001
+        out["指数"] = _err(e)
+    try:
+        amt = index_amount() or {}
+        if amt.get("total"):
+            out["成交额"] = "沪深京 %.0f 亿（沪深 %.0f 亿）" % (amt["total"], amt.get("hs") or 0)
+    except Exception as e:  # noqa: BLE001
+        out["成交额"] = _err(e)
+    try:
+        if not H.enabled():
+            out["涨停/封板率/连板"] = "（未取：未配置官方 API Key）"
+            return out
+        zt, zb, dn = pools if pools else (
+            H.limit_up_pool(date) or [], H.limit_break_pool(date) or [],
+            H.limit_down_pool(date) or [])
+        try:
+            lb = len([r for r in zt if int(r.get("continue_day_cnt") or 1) >= 2])
+            mx = max([int(r.get("continue_day_cnt") or 1) for r in zt] or [0])
+        except Exception:  # noqa: BLE001
+            lb, mx = None, None
+        seal = (len(zt) / float(len(zt) + len(zb)) * 100) if (zt or zb) else None
+        out["涨停/封板率/连板"] = "涨停 %d ｜ 炸板 %d ｜ 封板率 %s ｜ 连板 %s ｜ 最高 %s 板 ｜ 跌停 %d" % (
+            len(zt), len(zb), ("%.1f%%" % seal) if seal is not None else "—",
+            lb if lb is not None else "—", mx if mx else "—", len(dn))
+    except Exception as e:  # noqa: BLE001
+        out["涨停/封板率/连板"] = _err(e)
+    return out
+
+
+def _intra_key_info(data: Dict[str, Any]) -> List[str]:
+    """盘中「关键信息」：只放 3~4 条可快速判断的（指数 / 家数 / 梯队 / 持仓）。"""
+    out: List[str] = []
+    a = data.get("A") if isinstance(data.get("A"), dict) else {}
+    if a.get("指数"):
+        out.append(str(a["指数"]))
+    if a.get("成交额"):
+        out.append(str(a["成交额"]))
+    if a.get("涨停/封板率/连板"):
+        out.append(str(a["涨停/封板率/连板"]))
+    b = data.get("B")
+    if isinstance(b, dict) and b.get("梯队形态"):
+        out.append(str(b["梯队形态"]))
+    f = data.get("F")
+    if isinstance(f, dict) and f.get("持仓"):
+        out.append("持仓 %d 只（%s）" % (len(f["持仓"]), f.get("来源") or "—"))
+    return out
+
+
+def _intra_conclusion(data: Dict[str, Any]) -> str:
+    """盘中一句话结论（规则）：家数 + 梯队 + 主线强弱，不给情绪阶段（盘中口径不可靠）。"""
+    a = data.get("A") if isinstance(data.get("A"), dict) else {}
+    txt = str(a.get("涨停/封板率/连板") or "")
+    import re
+    zt = re.search(r"涨停\s*(\d+)", txt)
+    zb = re.search(r"炸板\s*(\d+)", txt)
+    dn = re.search(r"跌停\s*(\d+)", txt)
+    b = data.get("B") if isinstance(data.get("B"), dict) else {}
+    shape = str(b.get("梯队形态") or "")
+    parts: List[str] = []
+    if zt:
+        n = int(zt.group(1))
+        parts.append("盘中涨停 %d 家" % n)
+    if zb and dn:
+        parts.append("炸板 %s / 跌停 %s" % (zb.group(1), dn.group(1)))
+    if "断层" in shape:
+        parts.append("梯队断层（高位无接力层）→ 不追高、做低位")
+    elif "连续" in shape:
+        parts.append("梯队连续 → 可做接力")
+    return "，".join(parts) + "。" if parts else "（盘中结论：以实时主线与持仓强弱为准）"
+
 
 
 def build_weekly(date: str = "") -> Dict[str, Any]:
@@ -405,3 +520,46 @@ def build(phase: str = "post", date: str = "", **kw: Any) -> Dict[str, Any]:
     if phase not in BUILDERS:
         raise ValueError("phase ∈ %s" % (tuple(BUILDERS),))
     return BUILDERS[phase](date, **kw)
+
+
+# ---------------- 时段判定与产物前缀（一键入口用，**不猜数据、只按本地时钟**） ----------------
+PHASES = ("pre", "intra", "post", "weekly")
+
+# 产物前缀：post 沿用历史名 `review_template`，其余按 phase 区分，避免互相覆盖
+PREFIX: Dict[str, str] = {"post": "review_template", "pre": "review_pre",
+                          "intra": "review_intra", "weekly": "review_weekly"}
+
+PHASE_LABEL: Dict[str, str] = {"pre": "盘前", "intra": "盘中", "post": "盘后",
+                               "weekly": "周复盘"}
+
+
+def detect_phase(now: Optional[Any] = None) -> str:
+    """按本地时间判定该跑哪个时段（周末→weekly）。
+
+    口径（写死，便于复算）：
+        09:30 前        → pre（盘前/集合竞价）
+        09:30~15:05     → intra（含午休；15:05 前收盘数据未定稿）
+        15:05 后        → post
+        周六/周日       → weekly
+    """
+    import datetime as dt
+
+    t = now or dt.datetime.now()
+    if t.weekday() >= 5:
+        return "weekly"
+    m = t.hour * 60 + t.minute
+    if m < 9 * 60 + 30:
+        return "pre"
+    if m <= 15 * 60 + 5:
+        return "intra"
+    return "post"
+
+
+def resolve_phase(phase: str = "auto", now: Optional[Any] = None) -> str:
+    """`auto` → 按当前时间判定；其余必须落在 PHASES 内。"""
+    p = (phase or "auto").strip().lower()
+    if p in ("auto", ""):
+        return detect_phase(now)
+    if p not in PHASES:
+        raise ValueError("phase ∈ %s 或 auto" % (PHASES,))
+    return p

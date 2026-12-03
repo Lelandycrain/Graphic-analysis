@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.31 | 挂进自动链路 + 盘中守卫 + 双端点对照入档。① run_review_auto 新增 ①'' 步 pool_backfill --days 3（官方序列之后、主复盘之前），… |
 | v7.32 | 按官方原文统一「无涨跌幅限制」免限天数（沪深主板 1 → 5）+ 新增项目级口径 skill：① 原文依据：上交所 3.3.13 / 深交所 3.3.13「首次公开发行上市后前… |
 | v7.33 | 能力矩阵入档 + 补 3 个官方端点 + ST 名单零请求化。① A1：新增 skill 参考 references/capability-matrix.md（问财 28 项 … |
 | v7.34 | 中短线复盘模板固化（P0~P5）：口径确认 + 6 个新模块 + 编排/CLI/渲染。① P0 实测确认：/funds/ggzjl/ 即时 11 列（含换手率/成交额/大单流入… |
 | v7.35 | 复盘模板 HTML 工程化 + 「读法」规则化（选项 b：可复算，无大模型）。① 新增 src/output/report_html.py（render_html(data)）… |
+| v7.36 | 盘中图文报告 + 一键时段路由 + 手机端入口（4 件事一次做完）。① 盘中报告：build_intra 从「盘中-涨停池 三个旧 key」改为与盘后同一套 A~H 结构，于是… |
 
 ## 附录E 与代码的对应关系（速查）
 
@@ -1393,8 +1393,10 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **复盘模板渲染** | **`src/output/report_template.py`** | `render(data, "txt"\|"md")` / `save()`：固定顺序「关键信息→一句话结论→A~H」，支持 str/list/dict/list[dict] 表格；`save()` 同时写 `.txt/.md/.html` |
 | **复盘模板 HTML** | **`src/output/report_html.py`** | `render_html(data)`：与 txt/md 共用同一 `data`，单文件内联 CSS（hero/TOC/指标卡/链路/芯片/双列表格/阶段卡/风险框），零外部依赖；`**粗体**` → `<b>` |
 | **复盘「读法」规则** | **`src/output/commentary.py`** | `comment_mainline()`（同族前缀 ≥3 → 主线级别）/ `comment_funds()`（3 日与 20 日同向、5 日回吐）/ `comment_loss()`（跌停/炸板分档）——纯规则，无大模型，可复算 |
-| **复盘模板编排** | **`src/output/review_build.py`** | `sec_A~sec_G` + `summarise()`（规则结论）+ `build_post/pre/intra/weekly` / `build()`；每段独立降级（失败写「未取」不中断）；G 段股本 45 秒预算 |
-| **复盘模板 CLI** | **`scripts/run_review_template.py`** | `--phase post\|pre\|intra\|weekly`、`--fast`、`--no-float`、`--max-candidates`、`--dry-run`；产物 `output/review_template_<date>.txt/.md/.html` |
+| **复盘模板编排** | **`src/output/review_build.py`** | `sec_A~sec_G` + `summarise()`（规则结论）+ `build_post/pre/intra/weekly` / `build()`；每段独立降级（失败写「未取」不中断）；G 段股本 45 秒预算；**`sec_A_intra()`（盘中家数取池子）+ `detect_phase()/resolve_phase()/PREFIX`（时段路由）**；`build_intra` 与盘后同一套 A~H 结构 |
+| **复盘模板 CLI** | **`scripts/run_review_template.py`** | 单时段底层入口：`--phase post\|pre\|intra\|weekly`、`--fast`、`--no-float`、`--max-candidates`、`--dry-run` |
+| **一键复盘 CLI** | **`scripts/run_review.py`** | **`py run.py review`**：按时段自动路由（09:30 前 pre / 09:30~15:05 intra / 15:05 后 post / 周末 weekly），一次出 `.txt/.md/.html`；`--phase`、`--fast`、`--no-float`、`--open`、`--dry-run`、`--quiet` |
+| **图文报告接口** | **`app_server.py: /report`** | `GET /report?phase=auto\|pre\|intra\|post\|weekly&date=&fresh=1&full=1` → 单文件 HTML（同源同一份数据）；落 `output/<prefix>_<date>.html`，TTL 600 秒复用；非法 phase 返回 400；App 首页「复盘报告 · 图文版」按钮组调用 |
 
 | 第 4 章（板块阶段） | `src/strategy/sector_stage.py` | `classify_sector_stage` / `stage_plan` / `confirm_stage` |
 | 第 5 章（RS） | `src/factors/sector_strength.py` | `compute_sector_metrics` / `rank_sectors` |

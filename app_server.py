@@ -13,6 +13,7 @@
     GET  /api/tasks/<id>[?text=0]   → 查询状态/结果
     GET  /api/latest?kind=&date=    → 最近一次结果（秒开）
     GET  /api/running               → 正在跑的任务
+    GET  /report?phase=&date=&fresh=1 → **图文复盘报告（单文件 HTML，手机/浏览器直接看）**
     GET  /                          → web/index.html
     GET  /static/<file>             → web/ 下静态文件
 
@@ -80,6 +81,51 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         return
+
+    # ---------------- 图文复盘报告（HTML，手机/网页直接看） ----------------
+    REPORT_TTL = 600          # 秒：同一份 10 分钟内不重复生成（?fresh=1 强制重建）
+
+    def _report(self, qs: dict):
+        """`GET /report?phase=auto|pre|intra|post|weekly&date=&fresh=1&full=1`
+
+        返回**单文件 HTML**（内联 CSS，零外部依赖），安卓 WebView / 手机浏览器可直接看。
+        生成物同时落 `output/<prefix>_<date>.html`，10 分钟内复用（盘中数据变化快，可加 `&fresh=1`）。
+        """
+        import datetime as dt
+        import time
+
+        from src.output import report_template as RT
+        from src.output import review_build as RB
+
+        date = (qs.get("date") or [""])[0].strip() or dt.datetime.now().strftime("%Y%m%d")
+        fresh = (qs.get("fresh") or ["0"])[0] not in ("0", "", "false", "False")
+        try:
+            phase = RB.resolve_phase((qs.get("phase") or ["auto"])[0])
+        except ValueError as e:
+            return self._send(400, ("<meta charset='utf-8'><h1>400</h1><p>%s</p>" % e)
+                              .encode("utf-8"), "text/html; charset=utf-8")
+        out_dir = os.path.join(ROOT, "output")
+        out = os.path.join(out_dir, "%s_%s.html" % (RB.PREFIX[phase], date))
+        if not fresh and os.path.exists(out) and (time.time() - os.path.getmtime(out)) < self.REPORT_TTL:
+            with open(out, "rb") as fh:
+                return self._send(200, fh.read(), "text/html; charset=utf-8")
+        kw = {}
+        if phase == "post":
+            kw = dict(fast=(qs.get("full") or ["0"])[0] in ("0", "", "false", "False"),
+                      with_float=False, max_candidates=20)
+        try:
+            data = RB.build(phase, date, **kw)
+            RT.save(data, date=date, out_dir=out_dir, prefix=RB.PREFIX[phase])
+        except Exception as e:  # noqa: BLE001
+            import traceback
+            msg = "%s: %s" % (type(e).__name__, e)
+            tb = traceback.format_exc()[-1500:]
+            body = ("<meta charset='utf-8'><body style='font-family:system-ui;padding:24px'>"
+                    "<h1>生成失败</h1><p>%s</p><pre style='font-size:12px;color:#666'>%s</pre></body>"
+                    % (msg, tb)).encode("utf-8")
+            return self._send(500, body, "text/html; charset=utf-8")
+        with open(out, "rb") as fh:
+            return self._send(200, fh.read(), "text/html; charset=utf-8")
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -169,6 +215,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": str(e)}, 500)
         if path == "/api/running":
             return self._json({"running": MANAGER.list_running()})
+        if path == "/report":
+            return self._report(qs)
         if path == "/api/latest":
             kind = (qs.get("kind") or [""])[0]
             date = (qs.get("date") or [""])[0]

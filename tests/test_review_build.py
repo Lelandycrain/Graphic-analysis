@@ -85,3 +85,95 @@ def test_ensure_bars_budget_does_not_block(monkeypatch):
 
     monkeypatch.setattr(RBars, "ensure_bars", lambda codes, date: (_ for _ in ()).throw(RuntimeError("x")))
     assert RB._ensure_bars_with_budget(["600001"], "20261202", budget=1) is False
+
+
+def _stub_intra(monkeypatch, zt=None, zb=None, dn=None):
+    zt = zt or [
+        {"ticker": "000158", "name": "常山北明", "continue_day_cnt": 6,
+         "limit_up_reason": "华为昇腾+算力", "limit_up_time": "09:25", "seal_money": 1.2e9},
+        {"ticker": "000536", "name": "华映科技", "continue_day_cnt": 2,
+         "limit_up_reason": "面板", "limit_up_time": "09:30", "seal_money": 4.5e8},
+        {"ticker": "600000", "name": "浦发银行", "continue_day_cnt": 1,
+         "limit_up_reason": "银行", "limit_up_time": "10:01", "seal_money": 1e8},
+    ]
+    zb = zb or [{"ticker": "300572", "name": "安车检测", "open_times": 17,
+                 "price_change_ratio_pct": 4.1}]
+    dn = dn or []
+    monkeypatch.setattr(RB, "sec_C", lambda **k: {"概念": {"涨幅Top": [], "跌幅Top": []}})
+    monkeypatch.setattr(RB, "sec_D", lambda **k: {"行业-即时": {"净流入Top": []}})
+    monkeypatch.setattr(RB, "sec_F", lambda: {"来源": "paper", "持仓": []})
+    monkeypatch.setattr(RB.H, "enabled", lambda: True)
+    monkeypatch.setattr(RB.H, "limit_up_pool", lambda d: zt)
+    monkeypatch.setattr(RB.H, "limit_break_pool", lambda d: zb)
+    monkeypatch.setattr(RB.H, "limit_down_pool", lambda d: dn)
+    monkeypatch.setattr(RB, "index_snapshot",
+                        lambda: {"上证": {"pct": -0.18, "close": 3660.0, "amount_yi": 2000}})
+    monkeypatch.setattr(RB, "index_amount",
+                        lambda markets=None: {"sh": 2000, "sz": 2800, "bj": 50,
+                                              "hs": 4800, "total": 4850})
+
+
+def test_intra_uses_pool_counts_and_template_keys(monkeypatch):
+    """盘中：用池子计家数（不用 statistics）、模板 A~F 齐全、结论为规则生成。"""
+    _stub_intra(monkeypatch)
+    data = RB.build_intra("20261203")
+    for k in ("A", "B", "C", "D", "E", "F", "key_info", "conclusion"):
+        assert k in data
+    a = data["A"]["涨停/封板率/连板"]
+    assert "涨停 3" in a and "炸板 1" in a and "跌停 0" in a and "最高 6 板" in a
+    assert "75.0%" in a                       # 3/(3+1)
+    assert "断层" in data["B"]["梯队形态"]
+    assert "盘中涨停 3 家" in data["conclusion"]
+    assert "不追高" in data["conclusion"]
+
+
+def test_intra_shares_one_pool_snapshot(monkeypatch):
+    """A 段与 E 段必须用**同一批**池子，避免家数相差 1~2。"""
+    calls = {"up": 0, "br": 0, "dn": 0}
+
+    def up(d):
+        calls["up"] += 1
+        return [{"ticker": "1", "continue_day_cnt": 1, "seal_money": 0}]
+
+    def br(d):
+        calls["br"] += 1
+        return [{"ticker": "2", "open_times": 1}]
+
+    def dn(d):
+        calls["dn"] += 1
+        return []
+
+    monkeypatch.setattr(RB, "sec_C", lambda **k: {})
+    monkeypatch.setattr(RB, "sec_D", lambda **k: {})
+    monkeypatch.setattr(RB, "sec_F", lambda: "（空仓）")
+    monkeypatch.setattr(RB.H, "enabled", lambda: True)
+    monkeypatch.setattr(RB.H, "limit_up_pool", up)
+    monkeypatch.setattr(RB.H, "limit_break_pool", br)
+    monkeypatch.setattr(RB.H, "limit_down_pool", dn)
+    monkeypatch.setattr(RB, "index_snapshot", lambda: {})
+    monkeypatch.setattr(RB, "index_amount", lambda markets=None: {})
+    RB.build_intra("20261203")
+    assert calls["up"] <= 2 and calls["br"] <= 2      # 主取 1 次 + sec_B 1 次
+
+
+def test_phase_detection_and_prefix():
+    import datetime as dt
+
+    def at(h, m, wd=0):
+        return dt.datetime(2026, 12, 7, h, m)  # 2026-12-07 是周一
+
+    assert RB.detect_phase(at(8, 50)) == "pre"
+    assert RB.detect_phase(at(9, 29)) == "pre"
+    assert RB.detect_phase(at(9, 31)) == "intra"
+    assert RB.detect_phase(at(12, 0)) == "intra"     # 午休仍算盘中
+    assert RB.detect_phase(at(15, 4)) == "intra"     # 收盘未定稿
+    assert RB.detect_phase(at(15, 6)) == "post"
+    assert RB.detect_phase(dt.datetime(2026, 12, 5, 10, 0)) == "weekly"   # 周六
+    assert RB.resolve_phase("auto", at(10, 0)) == "intra"
+    assert RB.resolve_phase("post") == "post"
+    with pytest.raises(ValueError):
+        RB.resolve_phase("monthly")
+    assert RB.PREFIX["post"] == "review_template"
+    assert RB.PREFIX["intra"] == "review_intra"
+    assert set(RB.PREFIX) == set(RB.PHASES)
+

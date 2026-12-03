@@ -77,7 +77,25 @@ pip install -r requirements.txt
 ### 1) 跑一次复盘（最常用）
 
 ```bash
-py run.py review_auto 20261127      # 完整复盘（3~7 分钟）→ output/review_20261127_ths.txt
+py run.py review                    # ★ 一键：按当前时间自动选 盘前/盘中/盘后/周（周末=周复盘）
+py run.py review 20261127           # 指定日期
+py run.py review --phase post       # 强制某个时段：pre / intra / post / weekly
+py run.py review --open             # 生成后直接打开 HTML 报告
+```
+
+产物一律 **txt + md + html** 三份同源（`output/`）：
+
+| 时段 | 前缀 | 说明 |
+|---|---|---|
+| 盘后 | `review_template_<date>` | 沿用历史命名（A~H 全量） |
+| 盘中 | `review_intra_<date>` | 同一模板、盘中口径（池子家数，不用 statistics） |
+| 盘前 | `review_pre_<date>` | 外围 + 竞价提示 |
+| 周 | `review_weekly_<date>` | 情绪序列 5 日 + 周主线 |
+
+传统完整复盘（26 因素明细，3~7 分钟）仍然保留：
+
+```bash
+py run.py review_auto 20261127      # → output/review_20261127_ths.txt
 py run.py review_auto --dry-run     # 只看计划，不抓数据（5 秒）
 py run.py review_fast 20261127      # 用本地缓存，快 1~2 分钟
 ```
@@ -100,6 +118,12 @@ py app_server.py            # 或双击 run_app_server.bat
 ```
 
 也可以装成 App：浏览器「添加到主屏幕」（PWA），或下载本机 APK（`http://电脑IP:8000/app.apk`）。
+
+手机上还能直接看**图文版报告**（网页排版，不是纯文本）：
+
+- App / 浏览器首页 →「复盘报告 · 图文版」→ 点「一键（按时段）」或 盘前/盘中/盘后/周；
+- 或直接访问 `http://电脑IP:8000/report?phase=auto`（`&date=YYYYMMDD` 指定日期，`&fresh=1` 强制重算）；
+- 生成结果同时落 `output/review_*_<date>.html`，10 分钟内重复打开秒开。
 
 ### 4) 外网（不在同一 Wi-Fi）
 

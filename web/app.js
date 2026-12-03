@@ -522,6 +522,27 @@ function toast(s){
   if (log) log.textContent = s;
 }
 
+/* ---------------- 图文复盘报告（服务端渲染 HTML，手机/浏览器直接看） ---------------- */
+function reportUrl(phase){
+  const q = new URLSearchParams({phase: phase || 'auto', date: dateArg() || ymd(new Date())});
+  const t = ($('#token') && $('#token').value || '').trim();
+  if (t) q.set('token', t);
+  return (API_BASE || '') + '/report?' + q.toString();
+}
+
+function openReport(phase){
+  const hint = $('#reportHint');
+  const url = reportUrl(phase);
+  if (!ONLINE){ toast('未连接后端，先点右上角「连接」'); }
+  if (hint) hint.textContent = '正在生成…（首次 30~120 秒；10 分钟内重复打开会秒开。盘中建议加 fresh=1）';
+  // WebView 里 window.open 常被拦 → 同标签页跳转（安卓返回键可回）
+  location.href = url;
+}
+
+document.querySelectorAll('[data-report]').forEach(b => {
+  b.addEventListener('click', () => openReport(b.dataset.report));
+});
+
 /* ---------------- PWA ---------------- */
 if ('serviceWorker' in navigator){
   window.addEventListener('load', () => {

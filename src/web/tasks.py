@@ -52,6 +52,15 @@ KINDS: Dict[str, Dict[str, Any]] = {
                      "timeout": 1200, "label": "补池历史（温度）"},
     "fin_metrics": {"script": "run_fin_metrics.py", "args": ["--date", "{date}"], "out": "",
                     "timeout": 1200, "label": "财务 C1~C4"},
+    # ---- v7.36：复盘模板（图文版）一键任务 ----
+    "review_tpl": {"script": "run_review.py",
+                   "args": ["--phase", "post", "{date}", "--fast", "--no-float"],
+                   "out": "output/review_template_{date}.txt", "timeout": 1200,
+                   "label": "盘后复盘（图文模板）"},
+    "review_tpl_intra": {"script": "run_review.py",
+                         "args": ["--phase", "intra", "{date}", "--quiet"],
+                         "out": "output/review_intra_{date}.txt", "timeout": 600,
+                         "label": "盘中分析（图文模板）"},
 }
 
 
