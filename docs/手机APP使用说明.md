@@ -10,8 +10,9 @@
    py app_server.py --port 8100     # 换端口
    $env:APP_TOKEN="你的口令"; py app_server.py   # 需要口令时（手机页面填同一个）
    ```
-   > 不想记命令：**双击仓库根目录的 `run_server.bat`**（内网；自动找 Python 并启动）。
-   > 外网用 `run_server.bat wan`（旧名 `run_cloudflared.bat` 仍可用，内部转调同一个文件）。
+   > 不想记命令：**双击仓库根目录的 `run_server.bat` → 选 1（内网）**；自动找 Python 并启动。
+   > 外网：双击后**选 2**（或命令行 `run_server.bat wan`）；旧名 `run_cloudflared.bat` 仍可用。
+   > 双击后还有 **3 自检**（Python / cloudflared / 8000 端口）和 **4 打开页面** 两个选项。
 2. 手机连**同一个 Wi-Fi**，浏览器打开启动时打印的地址（形如 `http://192.168.1.11:8000/`）。
 3. **装成 App（三种任选）**
    - **PWA**：浏览器菜单 →「添加到主屏幕」→ 全屏打开（零安装成本，推荐）；

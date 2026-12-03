@@ -1,3 +1,10 @@
 # Git 属性（只约束钩子脚本，避免触发全仓库换行符重写）
 # 钩子必须是 LF：Windows 上 CRLF 会让 `#!/bin/sh` 变成 "bad interpreter"
 .githooks/* -text
+
+# Windows 批处理必须保持 CRLF：否则 cmd 会把 REM 注释行的后半截当命令执行
+# （实测：LF 的 bat 会报 '→' is not recognized 之类的错）
+# -text = 不做换行转换，仓库里存的就是 CRLF，别人下 ZIP 也不会坏
+*.bat -text
+*.cmd -text
+

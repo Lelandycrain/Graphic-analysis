@@ -35,7 +35,7 @@
 ├─ run.py                  ★ 统一命令入口（所有脚本经它调用）
 ├─ main.py                 研究/回测/因子 CLI（argparse 子命令）
 ├─ app_server.py           手机端后端（标准库 HTTP，零依赖）
-├─ run_server.bat           ★ 统一启动入口：内网 `run_server.bat` / 外网 `run_server.bat wan`
+├─ run_server.bat           ★ 统一启动入口（**双击弹菜单**：内网/外网/自检/打开页面）
 ├─ run_app_server.bat       兼容壳 → run_server.bat lan（内网，旧名仍可用）
 ├─ run_cloudflared.bat      兼容壳 → run_server.bat wan（公网隧道，需 APP_TOKEN）
 ├─ requirements.txt
@@ -114,7 +114,7 @@ py run.py <名> -h                   # 单个命令的帮助
 ### 3) 手机端（局域网）
 
 ```powershell
-py app_server.py            # 或双击 run_server.bat（内网）
+py app_server.py            # 或双击 run_server.bat → 选 1（内网）
 # 手机连同一 Wi-Fi，打开终端打印的 http://192.168.x.x:8000/
 ```
 
@@ -131,7 +131,8 @@ py app_server.py            # 或双击 run_server.bat（内网）
 前端托管到 **GitHub Pages**（`web/` 目录，CI 自动部署），后端用 **Cloudflare Tunnel** 出公网：
 
 ```powershell
-# 双击 run_server.bat wan（或旧名 run_cloudflared.bat）→ 输入 APP_TOKEN → 得到 https://xxx.trycloudflare.com
+# 双击 run_server.bat → 选 2（外网；等价 run_server.bat wan / 旧名 run_cloudflared.bat）
+# → 输入 APP_TOKEN → 得到 https://xxx.trycloudflare.com
 # 在 Pages 页面点右上角「未连接」→ 填隧道地址 + 口令
 ```
 
