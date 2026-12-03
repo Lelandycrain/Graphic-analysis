@@ -1356,11 +1356,11 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 | 版本 | 修订内容（摘要，详情见 `docs/修订记录.md`） |
 |---|---|
-| v7.36 | 盘中图文报告 + 一键时段路由 + 手机端入口（4 件事一次做完）。① 盘中报告：build_intra 从「盘中-涨停池 三个旧 key」改为与盘后同一套 A~H 结构，于是… |
 | v7.37 | 报告显示生成时间 / 当前时间 + 启动脚本合并为一个入口。① 时间戳：review_build.build() 统一注入 generated_at（本地 YYYY-MM-DD… |
 | v7.38 | run_server.bat 改成「双击弹菜单」（解决"双击只能开内网、外网必须带 wan 参数"的问题）。① 无参数双击 → 菜单：1 内网 / 2 外网 / 3 自检 / … |
 | v7.39 | 修掉「bat 菜单中文乱码 / 半行被当命令执行」——启动逻辑搬到 Python。① 根因（实测复现）：cmd 读 .bat 是按固定字节块切分的，UTF-8 汉字一旦跨块（5… |
 | v7.40 | 删除两个兼容壳 bat，引用一次性改干净；入口收敛为 run_server.bat 一个。① 删除 run_app_server.bat（168B）与 run_cloudfla… |
+| v7.41 | 修 CI gen_web_features --check 在干净 checkout 上必失败（挡住宿主 APK 出包）。① 现象：push 到 main 的 build wo… |
 
 ## 附录E 与代码的对应关系（速查）
 

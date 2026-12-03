@@ -28,6 +28,9 @@ from src.web.features import as_json  # noqa: E402
 OUT = os.path.join(ROOT, "web", "features.json")
 OUT_MD = os.path.join(ROOT, "docs", "功能清单.md")
 
+# 随本机缓存变化的字段（不参与 --check 漂移判定）
+VOLATILE = ("trading_days",)
+
 
 def _md(data) -> str:
     """同一份数据渲染成 Markdown（给 README/文档引用，避免再手写一遍）。"""
@@ -52,6 +55,17 @@ def _md(data) -> str:
     return "\n".join(L) + "\n"
 
 
+def _stable_json(data, indent: int = 1) -> str:
+    """去掉「随本机缓存变化」的字段后再序列化，供 --check 比对。
+
+    `trading_days` 取自 `data/cache/pool_history_ths.json`：本机有回补数据、CI 干净
+    checkout 没有 → 同一份源码在两种环境生成的内容必然不同。它只是 Pages 离线时的
+    兜底，不该参与"源码 ↔ 静态快照"的漂移判定。
+    """
+    d = {k: v for k, v in data.items() if k not in VOLATILE}
+    return json.dumps(d, ensure_ascii=False, indent=indent) + "\n"
+
+
 def main() -> int:
     check = "--check" in sys.argv[1:]
     data = as_json()
@@ -61,8 +75,13 @@ def main() -> int:
         bad = []
         if not os.path.exists(OUT):
             bad.append("缺少 web/features.json")
-        elif io.open(OUT, encoding="utf-8").read() != text:
-            bad.append("web/features.json 与源码不一致")
+        else:
+            try:
+                cur = json.load(io.open(OUT, encoding="utf-8"))
+                if _stable_json(cur) != _stable_json(data):
+                    bad.append("web/features.json 与源码不一致（groups/内容漂移）")
+            except Exception as e:  # noqa: BLE001
+                bad.append("web/features.json 无法解析：%s" % type(e).__name__)
         if not os.path.exists(OUT_MD):
             bad.append("缺少 docs/功能清单.md")
         elif io.open(OUT_MD, encoding="utf-8").read() != md:
@@ -71,7 +90,8 @@ def main() -> int:
             print("[FAIL] " + "；".join(bad))
             print("       请运行 py scripts/gen_web_features.py 后提交")
             return 1
-        print("[OK] web/features.json 与 docs/功能清单.md 均与源码一致")
+        print("[OK] features 与 docs/功能清单.md 均与源码一致"
+              "（%s 依赖本地缓存，不参与校验）" % "/".join(VOLATILE))
         return 0
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     io.open(OUT, "w", encoding="utf-8", newline="\n").write(text)
