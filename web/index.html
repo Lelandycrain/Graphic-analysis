@@ -77,6 +77,17 @@
 
   /* ---------- 任务宫格 ---------- */
   .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+  /* 控制区布局：桌面 日期|持仓 并排 + 报告整行；手机 日期→报告→持仓（芯片紧贴日期） */
+  .dash{display:grid;grid-template-columns:1fr;gap:12px;margin-bottom:12px;
+        grid-template-areas:"settings" "report" "holdings"}
+  .dash>#settingsCard{grid-area:settings}
+  .dash>#reportCard{grid-area:report}
+  .dash>#holdingsCard{grid-area:holdings}
+  .dash>.card{margin-bottom:0}
+  @media (min-width:820px){
+    .dash{grid-template-columns:1.05fr 1fr;
+          grid-template-areas:"settings holdings" "report report"}
+  }
   .tile{position:relative;display:flex;flex-direction:column;gap:4px;align-items:flex-start;
         padding:14px 13px;border-radius:var(--r);border:1px solid var(--line);
         background:var(--card);box-shadow:var(--sh);
@@ -267,7 +278,8 @@
   <span class="mb-hint">点此展开设置 ↑</span>
 </div>
 
-<details class="card collapse" id="settingsCard">
+<div class="dash" id="ctrlDuo">
+<details class="card collapse" id="settingsCard" open>
   <summary>
     <span>复盘日期 / 口令</span>
     <span class="tag" id="setSummary">点开设置</span>
@@ -312,14 +324,6 @@
   <div class="muted" id="hHint" style="margin-top:8px"></div>
 </section>
 
-<details class="card" id="featCard">
-  <summary style="cursor:pointer;font-size:13.5px;font-weight:700;color:var(--fg)">
-    功能介绍 · 本项目能做什么
-    <span class="tag" style="float:right;font-size:11px;font-weight:500;color:var(--dim2)">点开看全部</span>
-  </summary>
-  <div class="feat" id="featBody" style="margin-top:8px"></div>
-</details>
-
 <section class="card" id="reportCard">
   <h2>复盘报告 · 图文版</h2>
   <div class="muted" style="font-size:12px;margin-bottom:9px">
@@ -334,6 +338,15 @@
   <div class="muted" id="reportHint" style="margin-top:9px;font-size:12px"></div>
   <div id="lastReportWrap" style="margin-top:8px"></div>
 </section>
+</div>
+
+<details class="card" id="featCard">
+  <summary style="cursor:pointer;font-size:13.5px;font-weight:700;color:var(--fg)">
+    功能介绍 · 本项目能做什么
+    <span class="tag" style="float:right;font-size:11px;font-weight:500;color:var(--dim2)">点开看全部</span>
+  </summary>
+  <div class="feat" id="featBody" style="margin-top:8px"></div>
+</details>
 
 <section id="grid"></section>
 
