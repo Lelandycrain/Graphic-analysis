@@ -120,15 +120,30 @@ register("limit_break_pool", "t_limit_break_pool", ("trade_date", "code"),
 
 def _t_limit_up_stat(d, data):
     data = data or {}
+    # 官方 limit-up-statistics 返回嵌套字段：limit_up_stock_count / open_stock_count /
+    # touched_limit_up_stock_count / exact_boards / page_boards（旧代码只认顶层 key → 全空）。
+    exact = data.get("exact_boards") or []
+    _lb = 0
+    _mb = None
+    for b in exact:
+        try:
+            bn = int(b.get("board_num") or 0)
+            sc = int(b.get("stock_count") or 0)
+        except (TypeError, ValueError):
+            continue
+        if bn >= 2:
+            _lb += sc
+        if _mb is None or bn > _mb:
+            _mb = bn
     row = {
         "trade_date": d,
         "seal_rate": _pick(data, "seal_rate", "sealRatio"),
-        "open_count": _pick(data, "open_count", "openNum"),
-        "max_board": _pick(data, "max_board", "maxBoard"),
-        "lianban_count": _pick(data, "lianban_count", "lianbanNum"),
-        "zt_count": _pick(data, "limit_up_count", "zt_count"),
-        "dt_count": _pick(data, "limit_down_count", "dt_count"),
-        "zb_count": _pick(data, "open_count", "zb_count"),
+        "open_count": _pick(data, "open_stock_count", "open_count", "openNum"),
+        "max_board": _pick(data, "max_board", "maxBoard") or _mb,
+        "lianban_count": _pick(data, "lianban_count", "lianbanNum") or (_lb or None),
+        "zt_count": _pick(data, "limit_up_stock_count", "limit_up_count", "zt_count"),
+        "dt_count": _pick(data, "limit_down_stock_count", "limit_down_count", "dt_count"),
+        "zb_count": _pick(data, "open_stock_count", "open_count", "zb_count"),
         "detail_json": json.dumps(data, ensure_ascii=False),
         "source": "ths",
     }
