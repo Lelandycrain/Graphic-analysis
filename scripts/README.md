@@ -29,7 +29,7 @@ py run.py download_hist_2024_2026 300
 | `run_hithink_*` / `run_ths_*` | 同花顺数据（官方 API / 网页） | `hithink_sync`、`hithink_dump`、`ths_concepts` |
 | `run_pool_*` / `run_fin_metrics` / `run_review_index` | 数据运维 | `pool_history`、`pool_history_official`、`pool_backfill`（涨跌停池逐日回补 → 情绪温度） |
 | `init_db` / `migrate_*` / `backfill_limit_up_pool` / `backfill_limit_up_stat` / `run_backfill` | **数据库（建库/迁移/回补/启动补齐）** | `init_db`（建库46表）、`migrate_legacy`（旧缓存→库）、`migrate_dump_10y`（官方10年日K）、`backfill_limit_up_pool`（涨停池官方回补）、`backfill_limit_up_stat`（涨停统计按池表回填空列）、`run_backfill`（启动补 pending/missing） |
-| `net_proxy.ps1` / `proxy_on.bat` / `proxy_off.bat` / `git_push.ps1` / `push.bat` | **网络/推送（系统代理开关）** | Clash 退出后 Windows 系统代理常「卡住」(ProxyEnable=1 但端口无监听) → 连网页/AI 都断网；`proxy_off.bat`（=`net_proxy.ps1 -Off`）恢复直连、`proxy_on.bat` 开启；`push.bat`（=`git_push.ps1`）自动判断本地代理是否在监听再推送（在则走代理、否则直连），不改系统代理也不改全局 git 配置 |
+| `net_proxy.ps1` / `proxy_on.bat` / `proxy_off.bat` / `git_push.ps1` / `push.bat` / `proxy_watchdog*.ps1` / `install_proxy_watchdog.ps1` | **网络/推送（系统代理开关 + 看门狗）** | Clash 退出后 Windows 系统代理常「卡住」(ProxyEnable=1 但端口无监听) → 连网页/AI 都断网（`ECONNREFUSED 127.0.0.1:7897`）；`proxy_off.bat` 恢复直连、`proxy_on.bat` 开启；`push.bat` 自动判断代理是否在监听再推送；**`install_proxy_watchdog.ps1`** 装看门狗（启动文件夹 + 隐藏循环，每 2 分钟自检，发现"代理开着但端口死了"就自动关系统代理，`-Uninstall` 卸载），无需管理员权限 |
 | `run_*_study*` / `run_*_once` | 研究检验（F1~F12 等） | `pullback_study`、`walkforward`、`theme_verify` |
 | `download_*` / `warm_*` / `rebuild_*` | 批量下载与缓存重建 | `download_hist_2024_2026` |
 | `check_*` / `build_apk` / `gen_web_features` / `make_icons` / `audit_config_usage` / `sync_revision_index` | 工程工具 | `check_doc_conventions`（文档自检） |
