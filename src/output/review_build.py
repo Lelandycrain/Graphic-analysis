@@ -586,23 +586,108 @@ def _intra_conclusion(data: Dict[str, Any]) -> str:
 
 
 def build_weekly(date: str = "") -> Dict[str, Any]:
-    """周复盘：读 sentiment_history.csv 最近 5 个交易日（T/ΔT/阶段）。"""
+    """周复盘：读 sentiment_history.csv 最近 5 个交易日（T/ΔT/阶段）+ 周主线。
+
+    注意：CSV 真实列名是 `zt_count / zhaban_count / lianban_count / temperature_delta / zhaban_rate`
+    （v7.53 之前按 `zt/zb/lianban/delta/seal_rate` 读 → 全 None，周复盘看起来"没数据"）。
+    """
     data: Dict[str, Any] = {"date": date}
     rows: List[Dict[str, Any]] = []
     try:
         import pandas as pd
         df = pd.read_csv("data/cache/sentiment_history.csv")
-        cols = [c for c in ("date", "zt", "zb", "seal_rate", "lianban", "max_board",
-                            "temperature", "delta", "stage") if c in df.columns]
-        rows = df[cols].tail(5).to_dict("records") if cols else []
+        for rec in df.tail(5).to_dict("records"):
+            r = {"date": str(rec.get("date") or "")}
+            r["zt"] = _first_num(rec, "zt_count", "zt")
+            r["zb"] = _first_num(rec, "zhaban_count", "zb")
+            r["dt"] = _first_num(rec, "dt_count", "dt")
+            r["lianban"] = _first_num(rec, "lianban_count", "lianban")
+            r["max_board"] = _first_num(rec, "max_board")
+            r["temperature"] = _first_num(rec, "temperature")
+            r["delta"] = _first_num(rec, "temperature_delta", "delta")
+            zr = _first_num(rec, "zhaban_rate")
+            sr = _first_num(rec, "seal_rate")
+            r["seal_rate"] = sr if sr is not None else (
+                (1.0 - zr) if zr is not None else None)   # 封板率 = 1 − 炸板率
+            r["stage"] = rec.get("stage") or ""
+            if r["date"]:
+                rows.append(r)
     except Exception as e:  # noqa: BLE001
         data["周-情绪序列"] = _err(e)
     if rows:
         data["周-情绪序列"] = rows
     data["周-主线"] = sec_C(top=5, bottom=3)
-    data["key_info"] = ["周复盘看：情绪 T/ΔT 的趋势方向，而非单日读数"]
-    data["conclusion"] = "（周结论：见情绪序列表）"
+    data["key_info"] = _weekly_key_info(rows)
+    data["conclusion"] = _weekly_conclusion(rows)
     return data
+
+
+def _first_num(rec: Dict[str, Any], *names: str) -> Optional[float]:
+    """从一行里取第一个可用数值（跳过 NaN / 空）。"""
+    for n in names:
+        v = rec.get(n)
+        if v is None:
+            continue
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if f == f:          # 排除 NaN
+            return f
+    return None
+
+
+def _weekly_key_info(rows: List[Dict[str, Any]]) -> List[str]:
+    """周复盘「关键信息」：直接给 5 日的 T/ΔT 序列，不让人再点开表。"""
+    if not rows:
+        return ["情绪序列为空：先跑 `py run.py pool_backfill --days 6` 补齐 sentiment_history.csv"]
+    seg = []
+    for r in rows:
+        t, d = r.get("temperature"), r.get("delta")
+        seg.append("%s T=%s%s" % (
+            str(r.get("date") or "")[4:],
+            ("%.1f" % t) if isinstance(t, (int, float)) else "—",
+            ("/ΔT=%+.1f" % d) if isinstance(d, (int, float)) else ""))
+    out = ["近 5 日：" + " ｜ ".join(seg)]
+    last = rows[-1]
+
+    def _i(v):                      # 数值美化：39.0 → 39
+        if isinstance(v, (int, float)):
+            return "%d" % v if float(v).is_integer() else "%.1f" % v
+        return "—"
+    out.append("最新一日（%s）：涨停 %s ｜ 跌停 %s ｜ 炸板 %s ｜ 封板率 %s ｜ 连板 %s ｜ 最高 %s 板 ｜ 阶段 %s"
+               % (last.get("date"), _i(last.get("zt")), _i(last.get("dt")), _i(last.get("zb")),
+                  ("%.1f%%" % (100 * float(last["seal_rate"])))
+                  if isinstance(last.get("seal_rate"), (int, float)) else "—",
+                  _i(last.get("lianban")), _i(last.get("max_board")), last.get("stage") or "—"))
+    return out
+
+
+def _weekly_conclusion(rows: List[Dict[str, Any]]) -> str:
+    """周结论（规则）：看 T/ΔT 的趋势方向，而不是单日读数。"""
+    if not rows:
+        return "（周结论：情绪序列缺失，先跑 py run.py pool_backfill --days 6）"
+    ts = [r.get("temperature") for r in rows if isinstance(r.get("temperature"), (int, float))]
+    ds = [r.get("delta") for r in rows if isinstance(r.get("delta"), (int, float))]
+    parts: List[str] = []
+    if len(ts) >= 2:
+        parts.append("T 由 %.1f → %.1f（%s）" % (
+            ts[0], ts[-1],
+            "回升" if ts[-1] > ts[0] else ("走弱" if ts[-1] < ts[0] else "持平")))
+    if ds:
+        neg = sum(1 for x in ds if x < 0)
+        parts.append("ΔT 近 %d 日中 %d 日为负（%s）" % (
+            len(ds), neg,
+            "连续走弱" if neg == len(ds) else ("多数走弱" if neg * 2 > len(ds) else "震荡")))
+    stage = rows[-1].get("stage")
+    if stage:
+        parts.append("当前阶段 **%s**" % stage)
+    hint = ""
+    if (stage or "") in ("retreat", "ice"):
+        hint = "——下周以防守为主：只做低位、控仓位，不接力高位"
+    elif (stage or "") in ("climax", "ferment"):
+        hint = "——可参与主线，但注意高位分歧，逐步减仓"
+    return "，".join(parts) + (hint or "。")
 
 
 BUILDERS = {"post": build_post, "pre": build_pre,

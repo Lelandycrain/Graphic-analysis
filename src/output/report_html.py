@@ -14,7 +14,7 @@ UP, DOWN = "up", "down"
 
 # 版面版本：改动 CSS/结构时**必须**改这里
 # 作用：/report 命中磁盘缓存时会核对 meta，版本不符则强制重建（避免手机上看到旧版式）
-REPORT_VERSION = "7.52"
+REPORT_VERSION = "7.53"
 
 _CSS = """
 :root{--bg:#f4f6f9;--card:#fff;--ink:#1a2233;--sub:#5b6675;--line:#e5e9ef;
@@ -247,13 +247,14 @@ def _timebar(data: Mapping[str, Any]) -> str:
             '</div>' % (d, gen))
 
 
-def _toc(keys: Sequence[str]) -> str:
+def _toc(keys: Sequence[str], extras: Sequence[Any] = ()) -> str:
     labels = {"A": "大盘与情绪", "B": "连板梯队", "C": "主线", "D": "资金",
               "E": "亏钱效应", "F": "持仓", "G": "观察池", "H": "消息"}
-    if not keys:
+    items = [(k.lower(), "%s %s" % (k, labels.get(k, k))) for k in keys]
+    items += [(a, t) for a, t in extras]
+    if not items:
         return ""
-    links = "".join('<a href="#%s">%s %s</a>' % (k.lower(), k, labels.get(k, k))
-                    for k in keys)
+    links = "".join('<a href="#%s">%s</a>' % (a, _e(t)) for a, t in items)
     return '<div class="toc">%s</div>' % links
 
 
@@ -542,6 +543,28 @@ def _sec_h(h: Any) -> str:
     return _section("h", "H 边际变化与消息面", "规则分级", "".join(parts))
 
 
+_KNOWN = {"date", "key_info", "conclusion", "generated_at", "phase",
+          "recent_days", "recent_ready", "A", "B", "C", "D", "E", "F", "G", "H"}
+
+
+def _sec_extra(key: str, value: Any, anchor: str) -> str:
+    """A~H 之外的段（周复盘的「周-情绪序列 / 周-主线」等）：按数据类型通用渲染。"""
+    if isinstance(value, (list, tuple)) and value and isinstance(value[0], Mapping):
+        headers = list(value[0].keys())[:8]
+        head = "".join("<th>%s</th>" % _e(h) for h in headers)
+        body = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % _e(r.get(h)) for h in headers)
+                       for r in value)
+        inner = "<table><tr>%s</tr>%s</table>" % (head, body)
+    elif isinstance(value, (list, tuple)):
+        inner = "<ul>%s</ul>" % "".join("<li>%s</li>" % _md(x) for x in value)
+    elif isinstance(value, Mapping):
+        inner = "".join('<div class="driver"><b>%s：</b>%s</div>' % (_e(k), _md(v))
+                        for k, v in value.items())
+    else:
+        inner = "<p>%s</p>" % _md(value)
+    return _section(anchor, key, "", inner)
+
+
 def _foot(data: Mapping[str, Any]) -> str:
     date = _e(data.get("date") or "")
     gen = _e(data.get("generated_at") or "—")
@@ -593,14 +616,22 @@ def render_html(data: Mapping[str, Any]) -> str:
                 ("E", _sec_e), ("F", _sec_f), ("G", _sec_g), ("H", _sec_h))
     keys = [k for k, _ in builders if k in data]
     sections = "".join(fn(data[k]) for k, fn in builders if k in data)
-    toc = _toc(keys)
+    extra_items: List[Any] = []
+    extra_html: List[str] = []
+    for i, (k, v) in enumerate(data.items()):
+        if k in _KNOWN:
+            continue
+        a = "x%d" % i
+        extra_items.append((a, k))
+        extra_html.append(_sec_extra(k, v, a))
+    toc = _toc(keys, extra_items)
     return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
             '<meta name="report-version" content="%s">'
             '<title>%s 中短线复盘</title><style>%s</style></head><body>'
             '<div class="wrap">%s%s%s%s%s</div>%s</body></html>'
             % (REPORT_VERSION, _e(data.get("date") or ""), _CSS, _hero(data, toc),
-               _timebar(data), _daystrip(data), sections, _foot(data),
+               _timebar(data), _daystrip(data), sections + "".join(extra_html), _foot(data),
                _LIVE_CLOCK + _OVERLAY))
 
 
