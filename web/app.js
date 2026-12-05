@@ -840,10 +840,19 @@ if (hImportBtn) hImportBtn.onclick = () => {
   renderHoldings(); holdHint('未保存（来自纸面持仓）');
 };
 
-/* ---------------- PWA ---------------- */
+/* ---------------- PWA（自动更新：新 SW 接管后刷新一次） ---------------- */
 if ('serviceWorker' in navigator){
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch(() => {});   // 相对路径（Pages 子路径可用）
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').then(reg => {
+      reg.update().catch(() => {});                 // 主动检查新版本（改完页面立即生效）
+    }).catch(() => {});
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;       // 首次安装不刷新
+      reloaded = true;
+      location.reload();
+    });
   });
 }
 
