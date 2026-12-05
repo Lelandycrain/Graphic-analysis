@@ -175,7 +175,7 @@
 | 单票上限 / 单笔风险 | 30% / 1% | **[可调参数]** | 14.1 | `config.yaml: position` |
 | 强势股 A1~A11 权重 | 13.1 表 | **[可调参数]** | 13.1 | `config.yaml: strong_score.weights` |
 | 首板分档：位置/涨幅/涨停数 | 80% / 50% / 3 次 | **[需回测校准]** | 附录A / `status.first_board` | `config.yaml: status.first_board` |
-| 主线判定：家数 / 命中率 | ≥8 家 / ≥3% | **[需回测校准]** | 16.6 | `run_review_ths.py` |
+| 主线判定：家数 / 命中率 | ≥8 家 / ≥3% | **[需回测校准]** | 16.6 | `scripts/legacy/run_review_ths.py` |
 | 温度 5 分项窗口 | 60 日等权 | **[需回测校准]** | 16.6 | `pool_temp.temperature` |
 
 
@@ -1184,7 +1184,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | 瓶颈标记 | `upstream` 环节当日涨停 ≥2 家 → 标 `bottleneck`（上游开始有量） |
 | 未启动 | 当日 0 涨停的环节 → 列出（用于找"还没动的上游"） |
 | 代码 | `chain_heat.chain_strength()` / `format_chain_line()` / `pick_active_theme()` / `wind_summary()` / `tag_coverage()` / `load_industry_members()` / **`board_heat()`（地域/行业通用热度）** / **`load_cached_regions()`**；取数 `run_chain_fetch.py --source auto\|ths\|em\|sina [--with-regions]`（THS 解析：`parse_ths_list` / `parse_ths_members`） |
-| 日报 | **`run_review_ths.py`** I 层「产业链梳理」：① **数据驱动**（热点概念 × THS 三级行业落点）② chain_map 上下位（链内涨停/炸板/位置/未启动）③ **地域板块** ④ **行业分布（同花顺三级）** |
+| 日报 | **`scripts/legacy/run_review_ths.py`** I 层「产业链梳理」：① **数据驱动**（热点概念 × THS 三级行业落点）② chain_map 上下位（链内涨停/炸板/位置/未启动）③ **地域板块** ④ **行业分布（同花顺三级）** |
 
 **两条链的传导逻辑（写死的是结构，不是结论）**
 
@@ -1202,7 +1202,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 
 ### 16.6 每日复盘的「同花顺口径 + 26 因素」执行标准（v6.32 建，v6.64 扩）
 
-**脚本**：`run_review_ths.py YYYYMMDD`（输出 `output/review_<date>_ths.txt`）；**原则**：能用同花顺就用同花顺，东财只在 THS 无接口处保留（目前仅**炸板池/跌停池**）并在报告首行标注。
+**脚本**：`scripts/legacy/run_review_ths.py YYYYMMDD`（输出 `output/review_<date>_ths.txt`）；**原则**：能用同花顺就用同花顺，东财只在 THS 无接口处保留（目前仅**炸板池/跌停池**）并在报告首行标注。
 
 | 数据 | 来源与口径 | 备注 |
 |---|---|---|
@@ -1220,7 +1220,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **近 20 日涨停次数** | `review_bars.limit_up_count()`：收盘价环比 ≥ 板块限幅 −0.3pct | 用于「多涨停型」（≥3 次且非连板）识别，见 C6 专项 §10.5 |
 | **产业链落点（数据驱动）** | `src/factors/review_theme.py`：`concept_landing()` 对**涨停 ≥5 家的所有概念**（不限 chain_map）给「一级行业集中度 + 三级行业落点 + 代表股」；`name_families()` 抽「X字辈」与白名单尾字（生肖/华中国科新大东西南北） | 一级行业集中度 ≥60% 判「产业链驱动」，否则「跨行业标签」；名称族只认题材字，避免"股份/科技/集团"噪声 |
 | **主线/支线的环节拆解** | `src/factors/chain_breakdown.py`：**先算该概念的「核心行业」**（一级行业 ≥2 家且占比≥15%）→ 核心内按「一级行业 + 三级行业覆盖」判上/中/下游；**核心行业外的个股**：涨停理由含主题关键词 → **跨界进入**（真做这个业务的跨行业公司），否则 → **沾边**（只是概念标签里有它）。核心覆盖率 <60% → 判「**跨行业标签**（无主导环节）」，不做上下游臆测 | 口径：位置是**行业属性**（只做归因）；**每个位置列全个股**（代码+名称+涨停理由）；关键词表 `THEME_ALIAS`（机器人/人工智能/芯片/国企改革/流感/乡村振兴/医疗器械…），缺省用概念名 |
-| **报告摘要** | `run_review_ths.py` 开头的「★ 关键信息」段 | 指数 / 情绪六读数 / 温度阶段与仓位 / 最高标 / 主线 / 资金进出 TOP / 风险计数 / 一句话结论 |
+| **报告摘要** | `scripts/legacy/run_review_ths.py` 开头的「★ 关键信息」段 | 指数 / 情绪六读数 / 温度阶段与仓位 / 最高标 / 主线 / 资金进出 TOP / 风险计数 / 一句话结论 |
 | **报告结论** | 紧随其后的「★ 结论」段（**由数据规则生成，不人工编**） | ① 风格（谁强谁弱→高低切换/成长占优）② 情绪性质（跌停潮/高潮/高分歧/缩量）③ 资金去向（从哪撤→流向哪，含行业）④ 主线性质（真产业链 vs 跨行业标签）⑤ 动作与风险（仓位、禁隔夜家数、首封时段） |
 | **C1 财务** | 新浪 `vFD_FinancialGuideLine` → `fin_metrics.parse_sina_fin()` | ROE / 净利增速 / 营收增速 / 资产负债率 / 毛利率 / EPS；**报告期取最近季末**（不是上市日） |
 | **C3 估值** | 腾讯 `qt.gtimg.cn` 批量（40 只/请求）→ `parse_tencent_quotes()` | PE-TTM / PB / 总市值 / 流通市值 |
@@ -1482,7 +1482,7 @@ score = 0.40 * I(warn_ratio_10d >= 0.85)
 | **联合排序（新增）** | **`src/signal/joint_rank.py`** | `joint_rank(bars, ...)`：13.2 **反向**强势分 × G4 缩量回踩 → z-score 加权（`signal.joint_rank.weights`，默认 0.7/0.3）→ 排名；`format_joint_line` 出日报一行。**两者单独都不构成买点**（13.2.2 / 9.3 G4 实测） |
 | **纸面账户持久化（新增）** | **`src/paper/store.py`** | `save_book` / `load_book` / `append_equity`（同日覆盖）/ `append_trades` / `load_closed`；落盘 `data/cache/paper/{state.json,equity.csv,trades.csv}`，原子写（临时文件 + `os.replace`） |
 | **纸面每日一步（新增）** | **`run_paper_step.py`** | 盯市 → `in_trade.evaluate` 离场 →（`--enter`）按联合排序建仓 → 落盘；`--reset` 清账本；产物 `output/paper_step_<T>.txt` |
-| **复盘 I7 / X4' / C7（新增）** | `run_review_ths.py` | I7 = `post_attribution.format_report`（止损统计/最大回撤/归因/集中度/信号成交）；X4' = `in_trade.evaluate`（开仓闸门/减半/持仓/日收益/离场）；C7 = `joint_rank` 联合排序（含"今日构成回踩的"） |
+| **复盘 I7 / X4' / C7（新增）** | `scripts/legacy/run_review_ths.py` | I7 = `post_attribution.format_report`（止损统计/最大回撤/归因/集中度/信号成交）；X4' = `in_trade.evaluate`（开仓闸门/减半/持仓/日收益/离场）；C7 = `joint_rank` 联合排序（含"今日构成回踩的"） |
 | **功能清单 / 手机端入口（新增）** | **`src/web/features.py`** | `as_json()`：34 项功能分 4 组（复盘 12 / 研究 8 / 数据 8 / 结论 6），逐项 `name/desc/entry/cli/est`，并按 `tasks.KINDS` 自动判定「手机可一键」；`trading_days(30)` 供日期步进；`app_server.py` 的 `/api/features` 出口 |
 | **前视偏差自检（新增）** | **`src/backtest/engine.py`** | `check_lookahead(price_data, signals)`（无行情 / 晚于最后一根 K / 早于第一根 K）；`run(warn_lookahead=True)` 默认打印告警 |
 | **开板回封可成交（新增）** | **`src/backtest/engine.py`** | `run(allow_open_board_rebuy=True)`：收盘封涨停但 `low < 涨停价` → 按涨停价成交；默认 False 保持旧口径 |

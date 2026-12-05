@@ -460,7 +460,7 @@ py scripts/run_pool_backfill.py --days 80 --force     # 重抓已有日期
 - **两个端点家数不同**：`pool` 含北交所与 ST（12-01：71），`statistics` 口径更窄（55）。两者不可混用同一序列。
 - **历史深度**：`statistics` 只保留近一年（更早返回 `code=1003`）；`pool` 按交易日可取，本次实测回溯到 2026-08-05 正常。
 
-### 复盘里的取值优先级（`scripts/run_review_ths.py`）
+### 复盘里的取值优先级（`scripts/legacy/run_review_ths.py`）
 
 ```
 ① data/cache/sentiment_history.csv（收盘回补，推荐）

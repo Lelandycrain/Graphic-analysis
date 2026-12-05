@@ -201,9 +201,9 @@ def sec_FIN(date: str = "") -> Dict[str, Any]:
     """C1~C4 财务/估值（库优先）：fin_metrics（t_financial_indicator）+ 估值快照（t_valuation_snapshot）。"""
     out: Dict[str, Any] = {}
     try:
-        from src.data.fin_metrics import load_cache
-        fm = load_cache()
-        out["C1~C4 财务"] = (("覆盖 %d 只（库 t_financial_indicator 优先）" % len(fm))
+        from src.data import query as _q
+        fm = _q.fin_metrics_dict()
+        out["C1~C4 财务"] = (("覆盖 %d 只（库 t_financial_indicator）" % len(fm))
                              if fm else "N/A（fin_metrics 空）")
     except Exception as e:  # noqa: BLE001
         out["C1~C4 财务"] = _err(e)
@@ -884,22 +884,33 @@ def build_weekly(date: str = "") -> Dict[str, Any]:
     data: Dict[str, Any] = {"date": date}
     rows: List[Dict[str, Any]] = []
     try:
-        import pandas as pd
-        df = pd.read_csv("data/cache/sentiment_history.csv")
-        for rec in df.tail(5).to_dict("records"):
-            r = {"date": str(rec.get("date") or "")}
-            r["zt"] = _first_num(rec, "zt_count", "zt")
-            r["zb"] = _first_num(rec, "zhaban_count", "zb")
-            r["dt"] = _first_num(rec, "dt_count", "dt")
-            r["lianban"] = _first_num(rec, "lianban_count", "lianban")
+        from src.data import query
+        from src.factors.pool_temp import temperature
+        from src.factors.sentiment import classify_cycle_temperature
+        hist = [h for h in query.pool_history_list("ths")
+                if h.get("date") and h.get("zt") is not None]
+        for d in sorted(h["date"] for h in hist)[-5:]:
+            rec = next((h for h in hist if h["date"] == d), {})
+            t = temperature(hist, d) or {}
+            stage = ""
+            if t and not t.get("error") and t.get("temperature") is not None:
+                stage = classify_cycle_temperature({
+                    "temperature": t.get("temperature"),
+                    "temperature_delta": t.get("temperature_delta"),
+                    "zhaban_rate": t.get("zhaban_rate")}) or ""
+            r = {"date": d}
+            r["zt"] = _first_num(rec, "zt")
+            r["zb"] = _first_num(rec, "zb")
+            r["dt"] = _first_num(rec, "dt")
+            r["lianban"] = _first_num(rec, "lianban")
             r["max_board"] = _first_num(rec, "max_board")
-            r["temperature"] = _first_num(rec, "temperature")
-            r["delta"] = _first_num(rec, "temperature_delta", "delta")
-            zr = _first_num(rec, "zhaban_rate")
+            r["temperature"] = t.get("temperature")
+            r["delta"] = t.get("temperature_delta")
+            zr = t.get("zhaban_rate")
             sr = _first_num(rec, "seal_rate")
             r["seal_rate"] = sr if sr is not None else (
                 (1.0 - zr) if zr is not None else None)   # 封板率 = 1 − 炸板率
-            r["stage"] = rec.get("stage") or ""
+            r["stage"] = stage
             if r["date"]:
                 rows.append(r)
     except Exception as e:  # noqa: BLE001
