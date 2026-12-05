@@ -37,7 +37,15 @@ NAMES_CACHE = os.path.join("data", "cache", "all_a_names.json")
 
 
 def all_a_names(force: bool = False):
-    """新浪 hs_a 全 A 名称（100/页），缓存到 data/cache/all_a_names.json。"""
+    """优先库 t_sec_info；空则缓存 all_a_names.json；再空则新浪抓取。"""
+    if not force:
+        try:
+            from src.data import compat as _compat
+            d = _compat.all_a_names_list()
+            if len(d) > 3000:
+                return [(x[0], x[1]) for x in d]
+        except Exception:  # noqa: BLE001
+            pass
     if not force and os.path.exists(NAMES_CACHE):
         try:
             d = json.load(io.open(NAMES_CACHE, encoding="utf-8"))

@@ -42,10 +42,11 @@ def w(s=""):
 # ---------- ① 每日情绪 ----------
 # v7.12：情绪演进优先用**官方**池历史（limit-up-statistics，与 App 同口径）；
 #        zt_codes（算严格连板）只有抓取序列才有 → 两套并行：数值用官方，代码用抓取。
-_THS = json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8"))
+from src.data import compat as _compat
+_THS = _compat.load_pool_history_list("ths")
 _OFF = []
 try:
-    _OFF = json.load(io.open("data/cache/pool_history_official.json", encoding="utf-8"))
+    _OFF = _compat.load_pool_history_list("official")
 except Exception:  # noqa: BLE001
     _OFF = []
 _offmap = {x["date"]: x for x in _OFF if x.get("zt") is not None}
@@ -76,7 +77,7 @@ try:
     from src.factors.pool_temp import temperature as _temp
 except Exception:  # noqa: BLE001
     _temp = None
-hist_list = json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8"))
+hist_list = _compat.load_pool_history_list("ths")
 # 连板（严格口径）= 当日涨停 ∩ 前一交易日涨停；需 zt_codes（v6.79 起缓存）
 ZT = {x["date"]: set(x.get("zt_codes") or []) for x in hist_list if x.get("date")}
 DTS = sorted(ZT)

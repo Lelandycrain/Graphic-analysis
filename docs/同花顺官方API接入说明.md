@@ -43,7 +43,7 @@
 
 ## 三、本项目怎么接（已完成的骨架）
 
-新增客户端：`src/data/hithink.py`（**只取数、不改变现有 pipeline**）
+新增客户端：`src/data/hithink/`（**只取数、不改变现有 pipeline**）
 
 ```python
 from src.data import hithink as H
@@ -152,7 +152,7 @@ SP.record("涨停池", "ths")
 `source_priority.FIELDS` 里把「仅官方 API 可取」的项单独登记（`涨停统计 / 连板天梯 /
 严重异动监控 / 集合竞价 / 热榜 / 异动原因`），一旦配了 Key 就能直接 `record`。
 `炸板明细 / 跌停明细` 的首选**已从 em 改回 ths**（官方有明细），未配 Key 时如实降级并写理由。
-> 未验证前**不改任何现有取数逻辑**：`hithink.py` 目前是可选用客户端，不影响任何报告。
+> 未验证前**不改任何现有取数逻辑**：`hithink/` 目前是可选用客户端，不影响任何报告。
 
 ## 五、本地研究（可选，但强烈建议）
 
@@ -392,7 +392,7 @@ sha256 相同，接口数均为 **128**（新增 0 / 删除 0）。
 
 1. `py scripts/check_api_docs.py --update` → 更新快照（脚本会打印新增/删除的接口路径）；
 2. `py -m pytest tests/test_hithink_contract.py` → 看哪些契约被打破；
-3. 按差异改 `src/data/hithink.py`（**只改受影响的函数**，不要整体重写）；
+3. 按差异改 `src/data/hithink/`（**只改受影响的函数**，不要整体重写）；
 4. `py run_hithink_probe.py <交易日>` → 用真实响应确认字段名没变；最后更新附录D 修订记录。
 
 > 频率建议：**每月一次**，或官方发布公告后。与「每周一次 `--with-sectors`」分开，都不要塞进每日链路。

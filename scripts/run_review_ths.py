@@ -185,7 +185,8 @@ today_codes = {str(x.get("code")).zfill(6) for x in zt}
 # 最高板：池历史里的 max_board（按 high_days 值）与「当前连板」是两个口径，并列展示
 POOL_MAX = None
 try:
-    for _it in json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8")):
+    from src.data import compat as _compat
+    for _it in _compat.load_pool_history_list("ths"):
         if _it.get("date") == D:
             POOL_MAX = int(_it.get("max_board") or 0) or None
             break
@@ -287,7 +288,8 @@ for x in zb:
 ZT_BY_DATE = {}
 ZBC_BY_DATE = {}
 try:
-    for _it in json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8")):
+    from src.data import compat as _compat
+    for _it in _compat.load_pool_history_list("ths"):
         if _it.get("date") and _it.get("zt_codes"):
             ZT_BY_DATE[_it["date"]] = set(_it["zt_codes"])
 except Exception:  # noqa: BLE001
@@ -442,13 +444,15 @@ try:
         TEMP = None
     if TEMP is None:
         try:
-            _off = json.load(open("data/cache/pool_history_official.json", encoding="utf-8"))
+            from src.data import compat as _compat
+            _off = _compat.load_pool_history_list("official")
             if any(str(x.get("date")) == D and x.get("zt") is not None for x in _off):
                 _hist, _HIST_SRC = _off, "官方"
         except Exception:  # noqa: BLE001
             _hist = None
         if _hist is None:
-            _hist = json.load(open("data/cache/pool_history_ths.json", encoding="utf-8"))
+            from src.data import compat as _compat
+            _hist = _compat.load_pool_history_list("ths")
         TEMP = temperature(_hist, D)
         STAGE = classify_cycle_temperature({"temperature": TEMP.get("temperature"),
                                             "temperature_delta": TEMP.get("temperature_delta"),
@@ -1167,7 +1171,8 @@ SP.record("板块资金流", "ths")     # /funds/gnzjl|hyzjl（field/je 排序�
 SP.record("龙虎榜", "ths")         # /market/longhu/
 _C1SRC = {}
 try:
-    _fm = json.load(io.open("data/cache/fin_metrics.json", encoding="utf-8"))
+    from src.data import compat as _compat
+    _fm = _compat.load_fin_metrics_dict()
     for _v in _fm.values():
         _s = ((_v or {}).get("fin_src") or "unknown")
         _C1SRC[_s] = _C1SRC.get(_s, 0) + 1
@@ -1341,9 +1346,10 @@ except Exception as e:  # noqa: BLE001
 # ③-b 基准率检验：某个字在涨停池里的占比 vs 它在全 A 名称里的占比
 #     只有 观测率≫基准率 且 z≥2.33 才能说「X字辈成立」（名字带"金"本来就有 2.9%）
 try:
-    from run_name_meme_check import all_a_names, scan
+    from run_name_meme_check import scan
 
-    uni = all_a_names()
+    from src.data import compat as _compat
+    uni = _compat.all_a_names_list()
     zt_pairs = [(r["code"], r["name"]) for r in rows]
     zh = scan(uni, zt_pairs, top=5)
     if uni and zt_pairs:

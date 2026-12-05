@@ -40,7 +40,7 @@ DENY = [
 ]
 
 # 允许的下划线文件名（Python 包标记）
-ALLOW_UNDERSCORE = {"__init__.py", "__main__.py"}
+ALLOW_UNDERSCORE = {"__init__.py", "__main__.py", "_client.py"}  # _client.py：包私有基础模块（非临时文件）
 
 
 def check(paths) -> list:

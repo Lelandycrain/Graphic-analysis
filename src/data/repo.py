@@ -1,0 +1,952 @@
+# -*- coding: utf-8 -*-
+"""库优先、接口兜底的统一取数入口 + 取数状态机 + 启动补齐（第 6/7 步）。
+
+用法：
+    from src.data import repo
+    df, src = repo.get_data("limit_up_pool", "20261128")   # 库命中返回 ('db')
+    repo.startup_backfill()                                 # 启动补齐 pending/missing
+新增数据项：用 register(name, table, unique, fetch, transform) 注册即可。
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+from typing import Any, Callable, Dict, List, Optional
+
+import pandas as pd
+from sqlalchemy import text
+
+from . import db, store
+from .hithink import pools, dragon_tiger, hot_anomaly, news as news_mod
+from .hithink import prices, meta as meta_mod, index as index_mod
+from .hithink import financials_batch, adjustment_factors
+from .hithink import ipo_calendar as ipo_cal, application_list as hk_app_list, calendar_list as hk_cal_list
+from .hithink import futures as fut, options as opt
+
+DATA_ITEMS: Dict[str, dict] = {}
+
+
+def register(name: str, table: str, unique: tuple, fetch: Callable,
+             transform: Callable, realtime: bool = False) -> None:
+    DATA_ITEMS[name] = dict(table=table, unique=tuple(unique), fetch=fetch,
+                            transform=transform, realtime=realtime)
+
+
+def _norm_date(d) -> dt.date:
+    if isinstance(d, dt.datetime):
+        return d.date()
+    if isinstance(d, dt.date):
+        return d
+    s = str(d).replace("-", "")
+    return dt.datetime.strptime(s[:8], "%Y%m%d").date()
+
+
+def _code(r: dict) -> str:
+    c = r.get("ticker") or r.get("thscode") or r.get("code") or ""
+    return str(c).split(".")[0].zfill(6)
+
+
+def _pick(r: dict, *keys):
+    for k in keys:
+        if r.get(k) is not None:
+            return r.get(k)
+    return None
+
+
+# ================= 数据项注册（示例：涨停池 / 龙虎榜） =================
+def _t_limit_up_pool(d, rows):
+    out = []
+    for r in rows:
+        out.append({
+            "trade_date": d, "code": _code(r), "name": r.get("name"),
+            "limit_up_time": _pick(r, "limit_up_time", "first_limit_time"),
+            "limit_up_reason": _pick(r, "limit_up_reason", "reason"),
+            "continue_day_cnt": _pick(r, "continue_day_cnt"),
+            "seal_money": _pick(r, "seal_money"), "max_seal_money": _pick(r, "max_seal_money"),
+            "open_times": _pick(r, "open_times"),
+            "is_st": 1 if r.get("is_st") else 0, "is_new": 1 if r.get("is_new") else 0,
+            "turnover_pct": _pick(r, "turnover_ratio_pct", "turnover_pct", "turnover", "turnoverRate"), "source": "ths",
+        })
+    return pd.DataFrame(out)
+
+
+register("limit_up_pool", "t_limit_up_pool", ("trade_date", "code"),
+         lambda d: pools.limit_up_pool(d), _t_limit_up_pool)
+
+
+def _t_dragon_tiger(d, data):
+    items = (data or {}).get("stock_items") or []
+    out = [{
+        "trade_date": d, "code": _code(r), "name": r.get("name"), "board_type": "all",
+        "change_pct": _pick(r, "change_pct", "change_ratio"),
+        "net_buy_amount": _pick(r, "net_buy_amount", "net_amount"),
+        "buy_amount": _pick(r, "buy_amount", "buy"), "sell_amount": _pick(r, "sell_amount", "sell"),
+        "reason": _pick(r, "reason", "explain"), "source": "ths",
+    } for r in items]
+    return pd.DataFrame(out)
+
+
+register("dragon_tiger", "t_dragon_tiger", ("trade_date", "code", "board_type", "reason"),
+         lambda d: dragon_tiger(d), _t_dragon_tiger)
+
+
+def _t_limit_down_pool(d, rows):
+    out = [{
+        "trade_date": d, "code": _code(r), "name": r.get("name"),
+        "first_limit_time": _pick(r, "first_limit_time"),
+        "last_limit_time": _pick(r, "last_limit_time"),
+        "turnover_pct": _pick(r, "turnover_ratio_pct", "turnover_pct"), "source": "ths",
+    } for r in rows]
+    return pd.DataFrame(out)
+
+
+register("limit_down_pool", "t_limit_down_pool", ("trade_date", "code"),
+         lambda d: pools.limit_down_pool(d), _t_limit_down_pool)
+
+
+def _t_limit_break_pool(d, rows):
+    out = [{
+        "trade_date": d, "code": _code(r), "name": r.get("name"),
+        "open_times": _pick(r, "open_times"),
+        "first_seal_time": _pick(r, "first_seal_time"),
+        "turnover_pct": _pick(r, "turnover_ratio_pct", "turnover_pct"), "source": "ths",
+    } for r in rows]
+    return pd.DataFrame(out)
+
+
+register("limit_break_pool", "t_limit_break_pool", ("trade_date", "code"),
+         lambda d: pools.limit_break_pool(d), _t_limit_break_pool)
+
+
+def _t_limit_up_stat(d, data):
+    data = data or {}
+    row = {
+        "trade_date": d,
+        "seal_rate": _pick(data, "seal_rate", "sealRatio"),
+        "open_count": _pick(data, "open_count", "openNum"),
+        "max_board": _pick(data, "max_board", "maxBoard"),
+        "lianban_count": _pick(data, "lianban_count", "lianbanNum"),
+        "zt_count": _pick(data, "limit_up_count", "zt_count"),
+        "dt_count": _pick(data, "limit_down_count", "dt_count"),
+        "zb_count": _pick(data, "open_count", "zb_count"),
+        "detail_json": json.dumps(data, ensure_ascii=False),
+        "source": "ths",
+    }
+    return pd.DataFrame([row])
+
+
+register("limit_up_stat", "t_limit_up_stat", ("trade_date",),
+         lambda d: pools.limit_up_statistics(d), _t_limit_up_stat)
+
+
+# ================= 行情 / 估值（全 A） =================
+def _all_codes():
+    try:
+        df = store.load_df(_engine(), "t_sec_info")
+        if not df.empty:
+            return df["code"].tolist()
+    except Exception:  # noqa: BLE001
+        pass
+    return [c.split(".")[0] for c in meta_mod.all_a_share_codes()]
+
+
+def _t_daily_snapshot(d, items):
+    out = [{
+        "trade_date": d, "code": _code(r),
+        "open": _pick(r, "open", "open_price"), "high": _pick(r, "high", "high_price"),
+        "low": _pick(r, "low", "low_price"), "close": _pick(r, "close", "close_price"),
+        "prev_close": _pick(r, "prev_close", "preClose"),
+        "pct_chg": _pick(r, "pct_chg", "change_pct"),
+        "volume": _pick(r, "volume"), "amount": _pick(r, "amount", "turnover"),
+        "turnover_pct": _pick(r, "turnover_pct", "turnoverRatio"),
+        "float_mktcap": _pick(r, "float_mktcap", "floatMarketValue"),
+        "total_mktcap": _pick(r, "total_mktcap", "totalMarketValue"),
+        "source": "ths",
+    } for r in items]
+    return pd.DataFrame(out)
+
+
+def _fetch_snapshot(d):
+    return list(prices.snapshot(_all_codes()).values())
+
+
+register("daily_snapshot", "t_daily_snapshot", ("trade_date", "code"),
+         _fetch_snapshot, _t_daily_snapshot)
+
+
+def _t_valuation(d, items):
+    out = [{
+        "trade_date": d, "code": _code(r),
+        "pe_ttm": _pick(r, "pe_ttm"), "pe_mrq": _pick(r, "pe_mrq"),
+        "pb_mrq": _pick(r, "pb_mrq"), "ps_ttm": _pick(r, "ps_ttm"),
+        "pcf_ttm": _pick(r, "pcf_ttm"), "source": "ths",
+    } for r in items]
+    return pd.DataFrame(out)
+
+
+def _fetch_valuation(d):
+    return list(prices.valuations(_all_codes()).values())
+
+
+register("valuation_snapshot", "t_valuation_snapshot", ("trade_date", "code"),
+         _fetch_valuation, _t_valuation)
+
+
+# ================= 热榜 / 异动 / 监控 =================
+def _t_hot_rank(d, rows):
+    out = [{
+        "trade_date": d, "code": _code(r), "name": r.get("name"), "rank_type": "hot",
+        "rank_no": _pick(r, "rank", "rank_no", "rankNo"),
+        "heat": _pick(r, "heat", "hot_value", "hotValue"), "source": "ths",
+    } for r in rows]
+    return pd.DataFrame(out)
+
+
+register("hot_rank", "t_hot_rank", ("trade_date", "code", "rank_type"),
+         lambda d: hot_anomaly.hot_stock_history(d), _t_hot_rank)
+
+
+def _t_anomaly(d, rows):
+    out = []
+    for r in rows:
+        kw = _pick(r, "keyword_list", "keywords")
+        out.append({
+            "trade_date": d, "code": _code(r), "name": r.get("name"),
+            "tag_name": _pick(r, "tag_name", "tagName"),
+            "analysis_content": _pick(r, "analysis_content", "content"),
+            "keyword_list": json.dumps(kw, ensure_ascii=False) if kw else None,
+            "source": "ths",
+        })
+    return pd.DataFrame(out)
+
+
+register("anomaly", "t_anomaly", ("trade_date", "code", "tag_name"),
+         lambda d: hot_anomaly.anomaly_analysis_list(), _t_anomaly)
+
+
+def _t_abnormal_monitor(d, rows):
+    out = [{
+        "trade_date": d, "code": _code(r), "name": r.get("name"),
+        "monitor_type": _pick(r, "monitor_type"), "monitor_label": _pick(r, "monitor_label"),
+        "start_date": _pick(r, "start_date"), "end_date": _pick(r, "end_date"), "source": "ths",
+    } for r in rows]
+    return pd.DataFrame(out)
+
+
+register("abnormal_monitor", "t_abnormal_monitor", ("trade_date", "code", "monitor_type"),
+         lambda d: hot_anomaly.abnormal_monitor("current"), _t_abnormal_monitor)
+
+
+# ================= 资讯（快讯，增量） =================
+def _t_news_flash(d, items):
+    out = []
+    for r in items:
+        nid = str(r.get("id") or r.get("seq") or "")
+        if not nid:
+            continue
+        ts = r.get("create_time_ms")
+        tags = r.get("tags") or []
+        out.append({
+            "news_id": nid,
+            "tag_id": tags[0].get("id") if tags else None,
+            "title": r.get("title"), "summary": r.get("summary"),
+            "create_time_ms": ts,
+            "create_time": dt.datetime.fromtimestamp(ts / 1000) if ts else None,
+            "encoded_url": r.get("encoded_url"), "source": "ths",
+        })
+    return pd.DataFrame(out)
+
+
+register("news_flash", "t_news_flash", ("news_id",),
+         lambda d: news_mod.news_flash(21103, "0"), _t_news_flash)
+
+
+# ================= 板块目录（全量） =================
+def _fetch_sector_catalog(d):
+    out = []
+    for tag in ("cn_concept", "industry", "region", "tszs"):
+        try:
+            items = index_mod.index_catalog(tag)
+        except Exception:  # noqa: BLE001
+            continue
+        for r in items:
+            r["_tag"] = tag
+        out += items
+    return out
+
+
+def _t_sector_catalog(d, rows):
+    out = [{
+        "sector_code": _pick(r, "thscode", "code", "index_code"),
+        "name": r.get("name"), "tag": r.get("_tag"), "source": "ths",
+    } for r in rows]
+    return pd.DataFrame(out)
+
+
+register("sector_catalog", "t_sector_catalog", ("sector_code", "tag"),
+         _fetch_sector_catalog, _t_sector_catalog)
+
+
+# ================= 基本面：财务报表三表（全 A，批量） =================
+def _ms_to_date(v):
+    if isinstance(v, (int, float)) and v and v > 1e12:
+        return dt.datetime.fromtimestamp(v / 1000).date()
+    return v
+
+
+def _fetch_financial_statement(d):
+    codes = _all_codes()
+    out = []
+    for kind in ("income", "balance", "cashflow"):
+        try:
+            batch = financials_batch(kind, codes, period="quarterly", limit=1)
+        except Exception:  # noqa: BLE001
+            continue
+        for ticker, rows in batch.items():
+            for r in rows:
+                r = dict(r)
+                r["_kind"] = kind
+                r["_ticker"] = ticker
+                out.append(r)
+    return out
+
+
+def _t_financial_statement(d, rows):
+    out = []
+    for r in rows:
+        out.append({
+            "code": r.get("_ticker") or _code(r),
+            "report_date": _ms_to_date(_pick(r, "report_date_ms", "period_end_ms", "report_date")),
+            "statement_type": r.get("_kind"),
+            "fiscal_year": _pick(r, "fiscal_year"),
+            "fiscal_period": _pick(r, "fiscal_period"),
+            "operating_income": _pick(r, "operating_income"),
+            "net_profit": _pick(r, "net_profit"),
+            "parent_holder_net_profit": _pick(r, "parent_holder_net_profit"),
+            "total_assets": _pick(r, "total_assets"),
+            "total_liabilities": _pick(r, "total_liabilities"),
+            "raw_json": json.dumps({k: v for k, v in r.items() if not k.startswith("_")},
+                                   ensure_ascii=False),
+            "source": "ths",
+        })
+    return pd.DataFrame(out)
+
+
+register("financial_statement", "t_financial_statement",
+         ("code", "report_date", "statement_type"),
+         _fetch_financial_statement, _t_financial_statement)
+
+
+# ================= 基本面：除复权事件流（逐股） =================
+def _fetch_corporate_action(d):
+    out = []
+    for c in _all_codes():
+        try:
+            data = adjustment_factors(c)
+        except Exception:  # noqa: BLE001
+            continue
+        for r in (data or {}).get("item") or []:
+            r = dict(r)
+            r["_code"] = c
+            out.append(r)
+    return out
+
+
+def _t_corporate_action(d, rows):
+    out = []
+    for r in rows:
+        div = _pick(r, "dividend_per_share")
+        bonus = _pick(r, "per_share_bonus")
+        atype = "分红" if div else ("送股" if bonus else "复权")
+        out.append({
+            "code": r.get("_code"), "ex_date": _ms_to_date(_pick(r, "ex_date_ms")),
+            "action_type": atype,
+            "detail_json": json.dumps({k: v for k, v in r.items() if not k.startswith("_")},
+                                      ensure_ascii=False),
+            "source": "ths",
+        })
+    return pd.DataFrame(out)
+
+
+register("corporate_action", "t_corporate_action", ("code", "ex_date", "action_type"),
+         _fetch_corporate_action, _t_corporate_action)
+
+
+# ================= 基础字典：证券代码表 =================
+def _fetch_all_tickers():
+    out, off = [], 0
+    while True:
+        items = meta_mod.tickers_list("a-share", limit=10000, offset=off)
+        if not items:
+            break
+        out += items
+        if len(items) < 10000:
+            break
+        off += 10000
+    return out
+
+
+def _t_sec_info(d, rows):
+    out = []
+    for r in rows:
+        code = _code(r)
+        if not code:
+            continue
+        name = r.get("name") or ""
+        thscode = r.get("thscode") or ""
+        market = thscode.split(".")[-1] if "." in thscode else None
+        out.append({"code": code, "name": name, "market": market, "board": None,
+                    "list_date": None, "is_st": 1 if "ST" in name.upper() else 0,
+                    "delisted": 0, "source": "ths"})
+    return pd.DataFrame(out)
+
+
+register("sec_info", "t_sec_info", ("code",), _fetch_all_tickers, _t_sec_info)
+
+
+# ================= 基础字典：交易日历 =================
+def _fetch_trade_calendar(d):
+    rows = []
+    for x in meta_mod.trading_days() or []:
+        if not x:
+            continue
+        try:
+            td = dt.datetime.strptime(str(x).replace("-", "")[:8], "%Y%m%d").date()
+        except Exception:  # noqa: BLE001
+            continue
+        rows.append({"trade_date": td, "is_open": 1, "source": "ths"})
+    return rows
+
+
+register("trade_calendar", "t_trade_calendar", ("trade_date",),
+         _fetch_trade_calendar, lambda d, rows: pd.DataFrame(rows))
+
+
+# ================= 基础字典：板块成分（每日快照） =================
+def _fetch_sector_constituent(d):
+    sectors = []
+    try:
+        df = store.load_df(_engine(), "t_sector_catalog")
+        if not df.empty:
+            sectors = df["sector_code"].dropna().unique().tolist()
+    except Exception:  # noqa: BLE001
+        pass
+    if not sectors:
+        for tag in ("cn_concept", "industry", "region", "tszs"):
+            try:
+                sectors += [_pick(r, "thscode", "code", "index_code")
+                            for r in index_mod.index_catalog(tag)]
+            except Exception:  # noqa: BLE001
+                continue
+    out = []
+    for sc in [s for s in sectors if s]:
+        try:
+            items = index_mod.index_constituents(sc)
+        except Exception:  # noqa: BLE001
+            continue
+        for r in items:
+            r = dict(r)
+            r["_sector"] = sc
+            out.append(r)
+    return out
+
+
+def _t_sector_constituent(d, rows):
+    out = [{"trade_date": d, "sector_code": r.get("_sector"),
+            "code": _code(r), "source": "ths"} for r in rows if _code(r)]
+    return pd.DataFrame(out)
+
+
+register("sector_constituent", "t_sector_constituent", ("trade_date", "sector_code", "code"),
+         _fetch_sector_constituent, _t_sector_constituent)
+
+
+# ================= 基础字典：个股板块反查 =================
+def _fetch_stock_sector_map(d):
+    memberships = index_mod.sector_memberships(_all_codes())
+    out = []
+    for ticker, idx_list in memberships.items():
+        for it in idx_list:
+            out.append({"code": ticker,
+                        "sector_code": _pick(it, "thscode", "code"),
+                        "type": it.get("type")})
+    return out
+
+
+def _t_stock_sector_map(d, rows):
+    out = [{"code": r.get("code"), "sector_code": r.get("sector_code"),
+            "type": r.get("type"), "source": "ths"} for r in rows if r.get("sector_code")]
+    return pd.DataFrame(out)
+
+
+register("stock_sector_map", "t_stock_sector_map", ("code", "sector_code", "type"),
+         _fetch_stock_sector_map, _t_stock_sector_map)
+
+
+# ================= 指数日K =================
+_INDEX_CODES = ["000001", "399001", "399006", "000300",
+                "000002", "399107", "899050", "399102", "000688"]
+
+
+def _fetch_index_daily(d):
+    out = []
+    for code in _INDEX_CODES:
+        try:
+            rows = prices.index_history(code, d, d, adjust="none")
+        except Exception:  # noqa: BLE001
+            continue
+        for r in rows:
+            r = dict(r)
+            r["_code"] = code
+            out.append(r)
+    return out
+
+
+def _t_index_daily(d, rows):
+    out = []
+    for r in rows:
+        ts = _pick(r, "timestamp", "date_ms")
+        td = _ms_to_date(ts) if ts else d
+        out.append({
+            "trade_date": td, "index_code": r.get("_code"), "adjust": "none",
+            "open": _pick(r, "open_price", "open"), "high": _pick(r, "high_price", "high"),
+            "low": _pick(r, "low_price", "low"), "close": _pick(r, "close_price", "close"),
+            "volume": _pick(r, "volume"), "amount": _pick(r, "turnover", "amount"),
+            "source": "ths",
+        })
+    return pd.DataFrame(out)
+
+
+register("index_daily", "t_index_daily", ("trade_date", "index_code", "adjust"),
+         _fetch_index_daily, _t_index_daily)
+
+
+# ================= 集合竞价快照（实时） =================
+def _fetch_auction_snapshot(d):
+    return hot_anomaly.auction_snapshot(_all_codes(), stage="final")
+
+
+def _t_auction_snapshot(d, rows):
+    out = [{
+        "trade_date": d, "code": _code(r), "stage": "final",
+        "auction_price": _pick(r, "auction_price"), "auction_pct": _pick(r, "auction_pct"),
+        "auction_volume": _pick(r, "auction_volume"), "auction_amount": _pick(r, "auction_amount"),
+        "auction_unmatched": _pick(r, "auction_unmatched"),
+        "auction_turnover_pct": _pick(r, "auction_turnover_pct"),
+        "auction_volume_ratio": _pick(r, "auction_volume_ratio"),
+        "float_mktcap": _pick(r, "float_market_cap", "float_mktcap"), "source": "ths",
+    } for r in rows]
+    return pd.DataFrame(out)
+
+
+register("auction_snapshot", "t_auction_snapshot", ("trade_date", "code", "stage"),
+         _fetch_auction_snapshot, _t_auction_snapshot, realtime=True)
+
+
+# ================= A 股新股日历 =================
+def _fetch_ipo_calendar(d):
+    out = []
+    for market in ("sh_sz", "bj"):
+        for status in ("upcoming", "subscribable", "awaiting_listing"):
+            try:
+                items = ipo_cal(market, status)
+            except Exception:  # noqa: BLE001
+                continue
+            for r in items:
+                r = dict(r)
+                r["_market"] = market
+                r["_status"] = status
+                out.append(r)
+    return out
+
+
+def _t_ipo_calendar(d, rows):
+    out = []
+    for r in rows:
+        out.append({
+            "code": _pick(r, "ticker", "code") or "",
+            "name": r.get("name"), "subscription_code": _pick(r, "subscription_code"),
+            "subscription_date": _ms_to_date(_pick(r, "subscription_date_ms", "subscription_date")),
+            "listing_date": _ms_to_date(_pick(r, "listing_date_ms", "listing_date")),
+            "issue_price": _pick(r, "issue_price"),
+            "market": r.get("_market"), "status": r.get("_status"), "source": "ths",
+        })
+    return pd.DataFrame(out)
+
+
+register("ipo_calendar", "t_ipo_calendar", ("code", "subscription_date", "status"),
+         _fetch_ipo_calendar, _t_ipo_calendar)
+
+
+# ================= 港股新股（递表 + 认购日历） =================
+def _fetch_hk_ipo(d):
+    out = []
+    page = 1
+    while page <= 20:
+        try:
+            data = hk_app_list(page)
+        except Exception:  # noqa: BLE001
+            break
+        items = (data or {}).get("item") or []
+        for r in items:
+            r = dict(r)
+            r["_type"] = "application"
+            out.append(r)
+        if not ((data or {}).get("pagination") or {}).get("has_next"):
+            break
+        page += 1
+    for status in ("subscribable", "awaiting_listing"):
+        try:
+            data = hk_cal_list(status)
+        except Exception:  # noqa: BLE001
+            continue
+        for r in (data or {}).get("item") or []:
+            r = dict(r)
+            r["_type"] = "calendar"
+            r["_status"] = status
+            out.append(r)
+    return out
+
+
+def _t_hk_ipo(d, rows):
+    out = []
+    for r in rows:
+        out.append({
+            "code": _pick(r, "issue_code", "thscode") or "",
+            "name": r.get("name"),
+            "application_date": _ms_to_date(_pick(r, "application_date")),
+            "listing_date": _ms_to_date(_pick(r, "listing_date")),
+            "issue_price": _pick(r, "issue_price"),
+            "status": r.get("_status") or r.get("_type"),
+            "detail_json": json.dumps({k: v for k, v in r.items() if not k.startswith("_")},
+                                      ensure_ascii=False),
+            "source": "ths",
+        })
+    return pd.DataFrame(out)
+
+
+register("hk_ipo", "t_hk_ipo", ("code", "application_date"),
+         _fetch_hk_ipo, _t_hk_ipo)
+
+
+# ================= 衍生品：合约目录（全量分页） =================
+def _paged_all(fn):
+    out, off = [], 0
+    while True:
+        items = fn(limit=1000, offset=off)
+        if not items:
+            break
+        out += items
+        if len(items) < 1000:
+            break
+        off += 1000
+    return out
+
+
+def _t_futures_contract(d, rows):
+    return pd.DataFrame([{
+        "contract_code": _pick(r, "thscode", "ticker"), "variety": _pick(r, "variety_code"),
+        "name": r.get("name"), "exchange": _pick(r, "exchange_code"),
+        "multiplier": None, "trade_unit": None, "ctype": "contract", "source": "ths",
+    } for r in rows if _pick(r, "thscode", "ticker")])
+
+
+register("futures_contract", "t_futures_contract", ("contract_code", "ctype"),
+         lambda d: _paged_all(fut.contracts_list), _t_futures_contract)
+
+
+def _t_option_contract(d, rows):
+    return pd.DataFrame([{
+        "contract_code": _pick(r, "thscode", "ticker"), "variety": _pick(r, "variety_code"),
+        "name": r.get("name"), "opt_type": None, "strike": None,
+        "expiry": _ms_to_date(_pick(r, "end_date_ms", "end_date", "last_trade_date")),
+        "source": "ths",
+    } for r in rows if _pick(r, "thscode", "ticker")])
+
+
+register("option_contract", "t_option_contract", ("contract_code",),
+         lambda d: _paged_all(opt.contracts_list), _t_option_contract)
+
+
+# ================= 衍生品：商品指数日K =================
+def _fetch_futures_daily(d):
+    out = []
+    try:
+        idxs = _paged_all(fut.contracts_commodity_index_list)
+    except Exception:  # noqa: BLE001
+        idxs = []
+    for r in idxs:
+        tc = _pick(r, "thscode", "ticker")
+        if not tc:
+            continue
+        try:
+            rows = fut.prices_daily(tc, d, d)
+        except Exception:  # noqa: BLE001
+            continue
+        for x in rows:
+            x = dict(x)
+            x["_tc"] = tc
+            out.append(x)
+    return out
+
+
+def _t_futures_daily(d, rows):
+    return pd.DataFrame([{
+        "trade_date": _ms_to_date(_pick(r, "timestamp", "date_ms")) or d,
+        "contract_code": r.get("_tc"), "period": "1d",
+        "open": _pick(r, "open_price", "open"), "high": _pick(r, "high_price", "high"),
+        "low": _pick(r, "low_price", "low"), "close": _pick(r, "close_price", "close"),
+        "volume": _pick(r, "volume"), "open_interest": _pick(r, "open_interest"), "source": "ths",
+    } for r in rows])
+
+
+register("futures_daily", "t_futures_daily", ("trade_date", "contract_code", "period"),
+         _fetch_futures_daily, _t_futures_daily)
+
+
+# ================= 衍生品：主连最新基差 =================
+def _fetch_futures_basis(d):
+    out = []
+    try:
+        vars_ = fut.varieties_list()
+    except Exception:  # noqa: BLE001
+        vars_ = []
+    for r in vars_:
+        vc = _pick(r, "variety_code")
+        if not vc:
+            continue
+        try:
+            data = fut.basis_main_continuous_latest(vc)
+        except Exception:  # noqa: BLE001
+            continue
+        if isinstance(data, dict) and data:
+            data = dict(data)
+            data["_variety"] = vc
+            data["_tc"] = _pick(data, "thscode", "contract_code") or vc
+            out.append(data)
+    return out
+
+
+def _t_futures_basis(d, rows):
+    return pd.DataFrame([{
+        "trade_date": d, "contract_code": r.get("_tc") or r.get("_variety"),
+        "spot_price": _pick(r, "spot_price", "spotPrice"),
+        "futures_price": _pick(r, "futures_price", "futuresPrice"),
+        "basis": _pick(r, "basis"), "source": "ths",
+    } for r in rows])
+
+
+register("futures_basis", "t_futures_basis", ("trade_date", "contract_code"),
+         _fetch_futures_basis, _t_futures_basis)
+
+
+# ================= 宏观：QVIX 期权波动率（akshare） =================
+def _fetch_qvix(d):
+    try:
+        import akshare as ak
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    pairs = (("50etf", ak.index_option_50etf_qvix),
+             ("300etf", ak.index_option_300etf_qvix),
+             ("1000etf", ak.index_option_1000etf_qvix))
+    for etf, fn in pairs:
+        try:
+            df = fn()
+        except Exception:  # noqa: BLE001
+            continue
+        for _, row in df.tail(5).iterrows():
+            out.append({"trade_date": row.get("date"), "etf_type": etf,
+                        "close": row.get("close"), "source": "akshare"})
+    return out
+
+
+def _t_qvix(d, rows):
+    out = []
+    for r in rows:
+        td = r.get("trade_date")
+        if hasattr(td, "date"):
+            td = td.date()
+        else:
+            td = _ms_to_date(td)
+        out.append({"trade_date": td, "etf_type": r.get("etf_type"),
+                    "close": r.get("close"), "source": "akshare"})
+    return pd.DataFrame(out)
+
+
+register("qvix", "t_qvix", ("trade_date", "etf_type"), _fetch_qvix, _t_qvix)
+
+
+# ================= 连板天梯（从当日涨停池派生） =================
+def _fetch_lianban_ladder(d):
+    df = store.load_df(_engine(), "t_limit_up_pool", "trade_date = :d", {"d": d})
+    if df.empty:
+        try:
+            get_data("limit_up_pool", d)
+        except Exception:  # noqa: BLE001
+            pass
+        df = store.load_df(_engine(), "t_limit_up_pool", "trade_date = :d", {"d": d})
+    return df.to_dict("records") if not df.empty else []
+
+
+def _t_lianban_ladder(d, rows):
+    out = []
+    for r in rows:
+        cnt = r.get("continue_day_cnt") or 0
+        if cnt and int(cnt) >= 2:
+            out.append({"trade_date": d, "board_cnt": min(int(cnt), 6), "code": r.get("code"),
+                        "name": r.get("name"), "reason": r.get("limit_up_reason"), "source": "ths"})
+    return pd.DataFrame(out)
+
+
+register("lianban_ladder", "t_lianban_ladder", ("trade_date", "board_cnt", "code"),
+         _fetch_lianban_ladder, _t_lianban_ladder)
+
+
+def _to_date(v):
+    if v is None:
+        return None
+    if hasattr(v, "date"):
+        return v.date()
+    try:
+        return dt.datetime.strptime(str(v).replace("-", "")[:8], "%Y%m%d").date()
+    except Exception:  # noqa: BLE001
+        return _ms_to_date(v)
+
+
+# ================= 宏观：利率汇率（akshare） =================
+def _fetch_rate_fx(d):
+    try:
+        import akshare as ak
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    try:
+        df = ak.bond_zh_us_rate(start_date="20220101")
+        c10 = next((c for c in df.columns if "美国" in str(c) and "10" in str(c)), None)
+        dcol = next((c for c in df.columns if "日期" in str(c) or str(c).lower() == "date"), None)
+        if c10 and dcol:
+            for _, row in df.tail(10).iterrows():
+                out.append({"item": "us10y", "trade_date": row.get(dcol),
+                            "value": row.get(c10), "unit": "%", "source": "akshare"})
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _t_rate_fx(d, rows):
+    return pd.DataFrame([{
+        "item": r.get("item"), "trade_date": _to_date(r.get("trade_date")),
+        "value": r.get("value"), "unit": r.get("unit"), "source": "akshare",
+    } for r in rows if _to_date(r.get("trade_date"))])
+
+
+register("rate_fx", "t_rate_fx", ("item", "trade_date"), _fetch_rate_fx, _t_rate_fx)
+
+
+# ================= 宏观：融资融券（akshare） =================
+def _fetch_margin(d):
+    try:
+        import akshare as ak
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for mkt, fn in (("sh", ak.macro_china_market_margin_sh),
+                    ("sz", ak.macro_china_market_margin_sz)):
+        try:
+            df = fn()
+        except Exception:  # noqa: BLE001
+            continue
+        dcol = next((c for c in df.columns if "日期" in str(c) or str(c).lower() == "date"), None)
+        bcol = next((c for c in df.columns if "融资余额" in str(c)), None)
+        for _, row in df.tail(10).iterrows():
+            out.append({"trade_date": row.get(dcol), "market": mkt,
+                        "balance": row.get(bcol), "source": "akshare"})
+    return out
+
+
+def _t_margin(d, rows):
+    return pd.DataFrame([{
+        "trade_date": _to_date(r.get("trade_date")), "market": r.get("market"),
+        "balance": r.get("balance"), "source": "akshare",
+    } for r in rows if _to_date(r.get("trade_date"))])
+
+
+register("margin", "t_margin", ("trade_date", "market"), _fetch_margin, _t_margin)
+
+
+# ================= 状态机 =================
+def _engine():
+    return db.get_engine()
+
+
+def _task_get(d, item):
+    with _engine().connect() as c:
+        r = c.execute(text(
+            "SELECT status FROM t_fetch_task WHERE trade_date=:d AND data_item=:i"),
+            {"d": d, "i": item}).fetchone()
+        return r[0] if r else None
+
+
+def _task_set(d, item, status, source=None, error_code=None):
+    with _engine().begin() as c:
+        c.execute(text(
+            "INSERT INTO t_fetch_task (trade_date, data_item, status, source, error_code, fetched_at) "
+            "VALUES (:d,:i,:s,:src,:ec,:fa) "
+            "ON DUPLICATE KEY UPDATE status=:s, source=:src, error_code=:ec, fetched_at=VALUES(fetched_at)"),
+            {"d": d, "i": item, "s": status, "src": source, "ec": error_code,
+             "fa": dt.datetime.now() if status == "fetched" else None})
+
+
+# ================= 取数 + 入库 + 登记 =================
+def _fetch_and_store(item, d):
+    spec = DATA_ITEMS[item]
+    try:
+        rows = spec["fetch"](d)
+        df = spec["transform"](d, rows)
+        store.upsert_df(_engine(), spec["table"], df, spec["unique"])
+        _task_set(d, item, "fetched", source="ths")
+        return df, "fetched"
+    except Exception as e:  # noqa: BLE001
+        code = getattr(e, "code", None)
+        status = "unavailable" if code in (3001, 1003) else "missing"
+        try:
+            _task_set(d, item, status, error_code=code)
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+
+
+# ================= 统一取数入口 =================
+def get_data(item: str, trade_date, realtime: bool = False):
+    """库优先、接口兜底。返回 (DataFrame, 来源 'db'/'fetched'/'live')。"""
+    spec = DATA_ITEMS.get(item)
+    if not spec:
+        raise KeyError("未注册的数据项：%s（用 repo.register 注册）" % item)
+    d = _norm_date(trade_date)
+    if realtime or spec["realtime"]:
+        return spec["transform"](d, spec["fetch"](d)), "live"
+    if _task_get(d, item) == "fetched":
+        return store.load_df(_engine(), spec["table"], "trade_date = :d", {"d": d}), "db"
+    return _fetch_and_store(item, d)
+
+
+# ================= 启动补齐 =================
+def startup_backfill(max_items: int = 200) -> Dict[str, int]:
+    """扫描 t_fetch_task 里 pending/missing，逐项回补（第 7 步）。"""
+    with _engine().connect() as c:
+        rows = c.execute(text(
+            "SELECT trade_date, data_item FROM t_fetch_task "
+            "WHERE status IN ('pending','missing') ORDER BY trade_date DESC LIMIT :n"),
+            {"n": int(max_items)}).fetchall()
+    summary = {"done": 0, "failed": 0, "skipped": 0}
+    for td, item in rows:
+        if item not in DATA_ITEMS:
+            summary["skipped"] += 1
+            continue
+        try:
+            _fetch_and_store(item, td)
+            summary["done"] += 1
+        except Exception:  # noqa: BLE001
+            summary["failed"] += 1
+    return summary

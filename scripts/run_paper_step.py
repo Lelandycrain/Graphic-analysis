@@ -135,7 +135,8 @@ def main() -> None:
     if enter and not verdict["block_open"]:
         codes = []
         try:
-            hist_pool = json.load(io.open("data/cache/pool_history_ths.json", encoding="utf-8"))
+            from src.data import compat as _compat
+            hist_pool = _compat.load_pool_history_list("ths")
             for it in hist_pool:
                 if str(it.get("date")) == date:
                     codes = [str(c).zfill(6) for c in (it.get("zt_codes") or [])]

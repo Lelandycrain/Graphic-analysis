@@ -23,7 +23,7 @@
 | **数据运维（8 项，电脑端）** | 历史 K 线下补、复盘预取、官方 K 校正、官方全量 dump、板块映射、个股三字段反查、产业链成分、基准指数 |
 | **研究结论（6 项）** | 知识底座、任务映射、官方依据、脚本说明、手机 APP 说明、外网部署 |
 
-**技术栈**：Python 3.10+（pandas / numpy / requests / pyyaml），前端零依赖（原生 HTML/CSS/JS）。
+**技术栈**：Python 3.10+（pandas / numpy / requests / pyyaml / pymysql / sqlalchemy），前端零依赖（原生 HTML/CSS/JS）；数据层用本地 MySQL（见下「数据库层」）。
 数据源按 `src/data/source_priority.py` 分级：**同花顺官方 API > 同花顺网页 > 东财 > 新浪/腾讯/baostock**。
 
 ---
@@ -64,6 +64,22 @@
 ```
 
 > `data/cache/`、`output/`、`dist/`、`.tools/`、`cloudflared.exe` 均**不入库**（体积大或本地环境）。
+
+### 数据库层（v7.54 新增，唯一数据层）
+
+本地 MySQL `Graphic_analysis_data`（**46 表**，utf8mb4）统一管理取数，替代散落的 pkl/json/csv：
+
+- `src/data/schema.sql`（46 表 DDL）｜`scripts/init_db.py` 建库建表（幂等）
+- `src/data/db.py` 连接（密码走 `.db_key` 或 `DB_PASSWORD`，**不入库**）；新增依赖 `pymysql`+`sqlalchemy`
+- `src/data/repo.py`：**库优先、接口兜底** 的 `get_data()`（30 个每日预取型数据项）+ 取数状态机 `t_fetch_task` + `startup_backfill()`
+- `src/data/store.py`：`upsert_df`（业务唯一键幂等写入）
+- `src/data/dispatch.py`：多源降级门面（按 `source_priority.FIELDS`）；`ondemand.py`：按需表取数入库（基金/期货持仓/期权等）
+- `src/data/bootstrap.py`：启动补齐（`app_server.py`/`main.py` 启动时**后台**补 pending/missing，不阻塞）
+- `src/data/compat.py`：报告脚本「库优先、旧文件兜底」兼容层
+- `scripts/migrate_legacy.py`（旧缓存→库）｜`migrate_dump_10y.py`（官方10年日K）｜`backfill_limit_up_pool.py`（涨停池官方回补）
+- 首次部署：`py scripts/init_db.py` 建库；`.db_key` 放 MySQL root 密码（已 gitignore）
+
+> 口径不变：数据仍按 `src/data/source_priority.py` 分级（THS > EM > 新浪/腾讯/baostock）；库只是**缓存与唯一存取层**，取不到时按原降级链回退接口。
 
 ---
 

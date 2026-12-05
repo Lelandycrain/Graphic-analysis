@@ -222,6 +222,14 @@ def fetch_ths_page(code: str, page: str) -> str:
 
 
 def load_cache() -> Dict[str, Any]:
+    # 库优先（t_financial_indicator），库空回退 fin_metrics.json
+    try:
+        from src.data import compat as _compat
+        d = _compat.load_fin_metrics_dict()
+        if d:
+            return d
+    except Exception:  # noqa: BLE001
+        pass
     try:
         return json.load(io.open(CACHE, encoding="utf-8"))
     except Exception:  # noqa: BLE001
@@ -279,7 +287,10 @@ def pe_percentile(value: float, date: str, path: str = PE_HIST,
     try:
         import pandas as pd
 
-        df = pd.read_csv(path, dtype={"date": str})
+        from src.data import compat as _compat
+        df = _compat.load_pe_history()
+        if df is None or df.empty:
+            df = pd.read_csv(path, dtype={"date": str})
     except Exception:  # noqa: BLE001
         return None
     if df.empty or "pe_ttm" not in df:

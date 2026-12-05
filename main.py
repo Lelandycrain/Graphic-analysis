@@ -800,6 +800,12 @@ def _add_universe_args(p, hold_default: int = 3) -> None:
 
 
 def main(argv=None):
+    # 启动第一件事：后台补齐数据库所需数据（第 7 步；不阻塞命令执行）
+    try:
+        from src.data.bootstrap import ensure_data
+        ensure_data(background=True)
+    except Exception:  # noqa: BLE001
+        pass
     parser = argparse.ArgumentParser(description="短线量化交易模型")
     sub = parser.add_subparsers(dest="command")
 

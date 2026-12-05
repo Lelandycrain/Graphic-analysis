@@ -5,9 +5,25 @@
       防止再次凭记忆写错（旧版就写错过 5 处）。
       全部离线运行：monkeypatch `H.get` 捕获 path/params，不需要 API Key。
 """
+import importlib
+
 import pytest
 
 from src.data import hithink as H
+
+# 注意：financials / dragon_tiger 在包里「模块名=函数名」，直接 import 拿到的是函数；
+# 用 importlib 取真正的子模块对象，patch 才能命中。
+_MOD_NAMES = ("_client", "meta", "prices", "index", "pools", "dragon_tiger",
+              "hot_anomaly", "financials", "ipo", "news", "dump", "fund")
+_MODS = [importlib.import_module("src.data.hithink." + n) for n in _MOD_NAMES]
+_client = _MODS[0]
+
+
+def _patch_get(monkeypatch, fake):
+    """拆包后 get 分散到各子模块：逐个 patch（业务函数按定义模块查全局 get）。"""
+    for m in _MODS:
+        if hasattr(m, "get"):
+            monkeypatch.setattr(m, "get", fake)
 
 
 @pytest.fixture
@@ -20,7 +36,7 @@ def cap(monkeypatch):
         calls.append((path, dict(params or {})))
         return box["data"]
 
-    monkeypatch.setattr(H, "get", fake_get)
+    _patch_get(monkeypatch, fake_get)
     return calls, box
 
 
@@ -44,7 +60,7 @@ def test_date_helpers():
 def test_no_key_raises_unavailable(monkeypatch):
     """既没环境变量、也没有 Key 文件 → 抛 HithinkUnavailable（调用方回退抓取）。"""
     monkeypatch.delenv(H.KEY_ENV, raising=False)
-    monkeypatch.setattr(H, "_key_file", lambda: "")
+    monkeypatch.setattr(_client, "_key_file", lambda: "")
     with pytest.raises(H.HithinkUnavailable):
         H.get("/api/a-share/prices/snapshot", {"thscodes": "600519.SH"})
 
@@ -248,7 +264,7 @@ def test_abnormal_monitor_paging_stops_on_has_next(cap, monkeypatch):
         calls.append((path, dict(params or {})))
         return seq[len(calls) - 1]
 
-    monkeypatch.setattr(H, "get", fake_get)
+    _patch_get(monkeypatch, fake_get)
     rows = H.abnormal_monitor("current", 30)
     assert [r["thscode"] for r in rows] == ["600825.SH", "002148.SZ"]
     assert [c[1]["page"] for c in calls] == [1, 2]
@@ -313,7 +329,7 @@ def test_department_history_size_cap_and_paging(monkeypatch):
         calls.append((path, dict(params or {})))
         return seq[len(calls) - 1]
 
-    monkeypatch.setattr(H, "get", fake_get)
+    _patch_get(monkeypatch, fake_get)
     rows = H.dragon_tiger_department_history(
         "Q1", size=99, max_pages=5, min_net_buy_amount=5_000_000)
     assert [r["thscode"] for r in rows] == ["600408.SH", "600409.SH"]

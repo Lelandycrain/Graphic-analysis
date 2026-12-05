@@ -65,7 +65,8 @@ def pick_date(arg: str | None) -> tuple[str, str]:
         return arg, "命令行指定"
     cache_days = set()
     try:
-        cache_days = {x["date"] for x in json.load(io.open(HIST, encoding="utf-8"))}
+        from src.data import compat as _compat
+        cache_days = {x["date"] for x in _compat.load_pool_history_list("ths")}
     except Exception:  # noqa: BLE001
         pass
     today = dt.date.today()

@@ -417,6 +417,12 @@ def main() -> None:
         print("  公网：用 run_server.bat wan（菜单选 2）或 cloudflared tunnel --url http://localhost:%d" % port)
         print("        把 https://xxx.trycloudflare.com 填到网页端「服务器地址」")
     print("=" * 56, flush=True)
+    # 启动第一件事：后台补齐数据库所需数据（第 7 步；不阻塞服务启动）
+    try:
+        from src.data.bootstrap import ensure_data
+        ensure_data(background=True)
+    except Exception:  # noqa: BLE001
+        pass
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
