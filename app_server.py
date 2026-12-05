@@ -38,6 +38,9 @@ from src.web.tasks import KINDS, MANAGER  # noqa: E402
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
+
+# 自动补齐状态（打开网页/App 只触发一次；手动补齐复用 /api/backfill）
+_BACKFILL_STATE = {"started": False, "last": None}
 TOKEN = os.environ.get("APP_TOKEN", "").strip()
 CT = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
       ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -177,9 +180,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _ensure_backfill_once(self):
+        """打开网页 / App 时自动补齐数据（只触发一次）。
+
+        该补什么由**原子层** repo._PREFETCH_SEGMENTS + 当前 11 段决定，功能层不判断。
+        """
+        if _BACKFILL_STATE["started"]:
+            return
+        _BACKFILL_STATE["started"] = True
+        try:
+            from src.data.bootstrap import ensure_data
+            ensure_data(background=True, log=lambda *a, **k: None)
+        except Exception:  # noqa: BLE001
+            pass
+
     def do_GET(self):
         path, _, raw = self.path.partition("?")
         qs = urllib.parse.parse_qs(raw)
+        self._ensure_backfill_once()
         if path == "/api/health":
             return self._json({"ok": True, "python": sys.version.split()[0], "root": ROOT,
                                "token": bool(TOKEN)})
@@ -224,6 +242,28 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "token 无效"}, 401)
         if path == "/api/kinds":
             return self._json({k: v["label"] for k, v in KINDS.items()})
+        if path == "/api/backfill":
+            # 手动补齐（保留手动入口）：?segment=auto|pre|am|...&days=2
+            # 不传 segment 则按当前时段自动判定（与"打开即自动补齐"同一实现）
+            import threading as _th
+
+            from src.data import repo as _repo
+            seg = (qs.get("segment") or ["auto"])[0].strip().lower()
+            seg = None if seg in ("", "auto") else seg
+            try:
+                days = int((qs.get("days") or ["1"])[0])
+            except ValueError:
+                days = 1
+
+            def _job():
+                try:
+                    _BACKFILL_STATE["last"] = _repo.startup_backfill(days=days, segment=seg)
+                except Exception as e:  # noqa: BLE001
+                    _BACKFILL_STATE["last"] = {"error": "%s: %s" % (type(e).__name__, e)}
+
+            _th.Thread(target=_job, daemon=True).start()
+            return self._json({"ok": True, "queued": True, "segment": seg or "auto",
+                               "days": days, "last": _BACKFILL_STATE.get("last")})
         if path == "/api/features":
             # 全量功能清单（手机端「功能介绍」唯一来源；含最近交易日用于日期步进）
             try:

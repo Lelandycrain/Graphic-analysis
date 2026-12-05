@@ -18,6 +18,20 @@ const META = {
   dryrun:      {ico:'🧪', nm:'连通测试',  ds:'不抓数据，只验证链路',       est:'约 5 秒'}
 };
 const ORDER = ['review','review_fast','hist','weekly','intraday','dryrun'];
+/* 11 时段（与后端 src/data/timeframe.SEGMENTS 一致）：[key, 图标+名称] */
+const SEGS = [
+  ['pre','🌅 盘前'],
+  ['auction_live','⏱ 竞价·撮合'],
+  ['auction_final','⏱ 竞价·定盘'],
+  ['am','☀️ 上午'],
+  ['midday','🍱 午间'],
+  ['pm','🌤 下午'],
+  ['tail','🔔 尾盘'],
+  ['close','🌙 收盘定稿'],
+  ['after','📊 盘后'],
+  ['overnight','🌜 隔夜'],
+  ['weekly','📅 周复盘']
+];
 const WD = ['周日','周一','周二','周三','周四','周五','周六'];
 
 let KINDS = {}, FEATURES = [], TRADING = [];
@@ -325,6 +339,17 @@ function renderFeatures(){
   $('#featBody').innerHTML = html;
 }
 
+/* ---------------- 11 时段芯片（用户选定；与「一键(按时段)」同一实现） ---------------- */
+function renderSegs(){
+  const w = $('#segChips');
+  if (!w) return;
+  w.innerHTML = SEGS.map(([k, t]) =>
+    `<button class="chip" data-seg="${k}">${t}</button>`).join('');
+  w.querySelectorAll('[data-seg]').forEach(b => {
+    b.onclick = () => openReport(b.dataset.seg);
+  });
+}
+
 /* ---------------- 启动 ---------------- */
 /** 功能清单：优先 /api/features（含交易日历）；离线（如 GitHub Pages）退静态 features.json */
 async function loadFeatures(){
@@ -355,6 +380,7 @@ async function boot(skipPing){
   renderFeatures();
   buildChips();
   renderTiles();
+  renderSegs();
   renderLastReport();            // 返回主界面后可直接秒开上次报告
   loadHoldings();                // 手动持仓（网页/手机可编辑）
 }
@@ -755,6 +781,17 @@ document.querySelectorAll('[data-report]').forEach(b => {
 const pfb = $('#prefetchBtn');
 if (pfb){
   pfb.onclick = () => submit('prefetch_days');    // 后台生成近 5 日，切日即可秒开
+}
+const bfb = $('#backfillBtn');
+if (bfb){
+  bfb.onclick = async () => {
+    if (!ONLINE){ toast('未连接服务器，先点右上角「连接」'); return; }
+    try{
+      const r = await api('/api/backfill?days=1', null, 10000);
+      toast('已开始补数（按当前时段' + ((r && r.segment) ? '：' + r.segment : '') +
+            '）· 后台执行，不影响浏览');
+    }catch(e){ toast('补数失败：' + e.message); }
+  };
 }
 
 const hAddBtn = $('#hAdd');

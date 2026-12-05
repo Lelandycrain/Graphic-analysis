@@ -948,8 +948,43 @@ def get_data(item: str, trade_date, realtime: bool = False):
 
 # ================= 启动补齐 =================
 # 启动补齐跳过的「全A/逐股」重型项（由 query 库缺时现场补 _ensure / 定期任务跑）
-_HEAVY = {"daily_snapshot", "financial_statement", "corporate_action",
+_HEAVY = {"daily_snapshot", "valuation_snapshot", "financial_statement", "corporate_action",
           "stock_sector_map", "sector_constituent"}
+
+# ---- 原子层「预取就绪时段」规则（11 段）----
+# 某项数据在哪些时段可预取；不在表里的项 = 全时段（含周末）。
+# 功能层只负责「打开网页/App 时调用一次 startup_backfill()」，不需要判断该补什么。
+_PREFETCH_SEGMENTS: Dict[str, tuple] = {
+    # 竞价实时（realtime，通常不预取，这里仅表达"就绪于竞价两个时段"）
+    "auction_snapshot": ("auction_live", "auction_final"),
+    # 行情/特色数据：收盘定稿后才可靠
+    "limit_up_pool": ("close", "after", "overnight", "weekly"),
+    "limit_down_pool": ("close", "after", "overnight", "weekly"),
+    "limit_break_pool": ("close", "after", "overnight", "weekly"),
+    "limit_up_stat": ("close", "after", "overnight", "weekly"),
+    "lianban_ladder": ("close", "after", "overnight", "weekly"),
+    "index_daily": ("close", "after", "overnight", "weekly"),
+    # 陆续定稿（探测式）：盘后 / 隔夜 / 周末
+    "dragon_tiger": ("after", "overnight", "weekly"),
+    "hot_rank": ("after", "overnight", "weekly"),
+    "anomaly": ("after", "overnight", "weekly"),
+    "abnormal_monitor": ("after", "overnight", "weekly"),
+    # 盘前就要用的：日历 / 新股 / 静态字典
+    "ipo_calendar": ("pre", "after", "overnight", "weekly"),
+    "hk_ipo": ("pre", "after", "overnight", "weekly"),
+    "trade_calendar": ("pre", "after", "overnight", "weekly"),
+    "sec_info": ("pre", "after", "overnight", "weekly"),
+    "sector_catalog": ("pre", "after", "overnight", "weekly"),
+    # 隔夜宏观 / 衍生品定稿
+    "rate_fx": ("overnight", "pre", "weekly"),
+    "margin": ("overnight", "pre", "weekly"),
+    "qvix": ("overnight", "pre", "weekly"),
+    "futures_daily": ("overnight", "pre", "weekly"),
+    "futures_basis": ("overnight", "pre", "weekly"),
+    "futures_contract": ("overnight", "pre", "weekly"),
+    "option_contract": ("overnight", "pre", "weekly"),
+    # 资讯（news_flash）等：不设限制 → 全时段（含周末）都可入库
+}
 
 
 def _recent_trade_days(n: int = 1) -> list:
@@ -968,16 +1003,31 @@ def _recent_trade_days(n: int = 1) -> list:
     return [dt.date.today()]
 
 
-def startup_backfill(max_items: int = 200, days: int = 1) -> Dict[str, int]:
-    """启动补齐（第 7 步）：
-    ① 对最近 days 个交易日的**轻量预取型数据项**，库缺则取数入库（不阻塞，后台跑）；
-    ② 再补 t_fetch_task 里 pending/missing（历史漏的）。
+def startup_backfill(max_items: int = 200, days: int = 1,
+                     segment: Optional[str] = None) -> Dict[str, Any]:
+    """启动补齐（**原子层预取规则在此判定**）：
+
+    ① 按**当前时段**（11 段；周末=weekly）补最近 days 个交易日的可预取项；
+    ② 再补 t_fetch_task 里 pending/missing（历史漏的，不受时段限制）。
+
+    功能层只需在「打开网页 / 打开 App」时调用一次本函数，无需判断该补什么；
+    手动补齐也复用它（`segment=...` / 前端按钮）。
     重型全A项（日快照/财报/除复权/成分）不进①，由 query 库缺时 _ensure 现场补。
     """
-    summary = {"done": 0, "failed": 0, "skipped": 0, "items": 0}
+    from . import timeframe as tf
+
+    seg = (segment or "").strip().lower() or tf.detect_segment()
+    if seg not in tf.SEGMENTS:
+        seg = tf.detect_segment()
+    summary: Dict[str, Any] = {"segment": seg, "done": 0, "failed": 0,
+                               "skipped": 0, "items": 0}
     for d in _recent_trade_days(days):
         for item, spec in DATA_ITEMS.items():
             if spec.get("realtime") or item in _HEAVY:
+                continue
+            allowed = _PREFETCH_SEGMENTS.get(item)
+            if allowed is not None and seg not in allowed:
+                summary["skipped"] += 1
                 continue
             summary["items"] += 1
             if _task_get(d, item) == "fetched":

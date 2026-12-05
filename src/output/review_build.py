@@ -142,6 +142,21 @@ def sec_I(date: str = "") -> Dict[str, Any]:
             out["I1/I2 行业"] = "（无涨停池）"
     except Exception as e:  # noqa: BLE001
         out["I1/I2 行业"] = _err(e)
+    # I1 产业景气：大宗商品（期货日K，库内定稿）——黑色/有色/能化领涨往往对应上游景气
+    try:
+        from src.data import db as _db, store as _store
+        fu = _store.load_df(_db.get_engine(), "t_futures_daily")
+        if fu is not None and not fu.empty and "change_pct" in fu.columns:
+            fu2 = fu.dropna(subset=["change_pct"])
+            top = (fu2 if not fu2.empty else fu).sort_values("change_pct", ascending=False).head(5)
+            out["I1 大宗期货(涨幅前5)"] = " ｜ ".join(
+                "%s %s %+.2f%%" % (r.get("contract_code"), r.get("trade_date"),
+                                   float(r.get("change_pct") or 0))
+                for _, r in top.iterrows())
+        else:
+            out["I1 大宗期货"] = "（库内暂无：期货日K定稿后可用）"
+    except Exception as e:  # noqa: BLE001
+        out["I1 大宗期货"] = _err(e)
     out["I3/I6"] = "N/A（估值分位、北向·ETF 未取）"
     try:
         from src.paper import store as _PS
@@ -740,14 +755,44 @@ def summarise(data: Dict[str, Any]) -> tuple:
 
 
 def build_pre(date: str = "") -> Dict[str, Any]:
-    """盘前：隔夜外围 + 竞价（竞价需 9:15–9:25 且官方 Key，否则标未取）。"""
+    """盘前：隔夜外围 + 汇率利率 + 大宗（期货）+ 波动率 + 竞价提示。"""
     data: Dict[str, Any] = {"date": date}
     try:
         from src.data.market_flow import fetch_overseas
         data["盘前-隔夜外围"] = fetch_overseas()
     except Exception as e:  # noqa: BLE001
         data["盘前-隔夜外围"] = _err(e)
-    data["盘前-竞价"] = "（未取：需 9:15–9:25 且官方 Key，本次未调用）"
+    # 以下三项优先用**已入库的原子数据**（盘前/隔夜由 startup_backfill 补齐，无需实时打接口）
+    try:
+        from src.data import db, store
+        rf = store.load_df(db.get_engine(), "t_rate_fx")
+        if rf is not None and not rf.empty:
+            data["盘前-汇率利率(近5条)"] = rf.tail(5).to_dict("records")
+        else:
+            data["盘前-汇率利率(近5条)"] = "（库内暂无：隔夜补齐后可用）"
+    except Exception as e:  # noqa: BLE001
+        data["盘前-汇率利率(近5条)"] = _err(e)
+    try:
+        from src.data import db, store
+        fu = store.load_df(db.get_engine(), "t_futures_daily")
+        if fu is not None and not fu.empty:
+            cols = [c for c in ("contract_code", "trade_date", "close", "change_pct")
+                    if c in fu.columns]
+            data["盘前-大宗期货(近5条)"] = fu[cols].tail(5).to_dict("records")
+        else:
+            data["盘前-大宗期货(近5条)"] = "（库内暂无：期货日K定稿后可用）"
+    except Exception as e:  # noqa: BLE001
+        data["盘前-大宗期货(近5条)"] = _err(e)
+    try:
+        from src.data import db, store
+        qv = store.load_df(db.get_engine(), "t_qvix")
+        if qv is not None and not qv.empty:
+            data["盘前-期权波动率QVIX(近5条)"] = qv.tail(5).to_dict("records")
+        else:
+            data["盘前-期权波动率QVIX(近5条)"] = "（库内暂无）"
+    except Exception as e:  # noqa: BLE001
+        data["盘前-期权波动率QVIX(近5条)"] = _err(e)
+    data["盘前-竞价"] = "（竞价数据见「开盘竞价·撮合 / 定盘」两段）"
     data["key_info"] = ["盘前只做校准：确认今日走哪个剧本（延续/反转）"]
     data["conclusion"] = "（盘前结论：以 9:25 竞价与开盘 5 分钟为准）"
     return data
@@ -1039,24 +1084,9 @@ def recent_days(date: str, n: int = 5) -> List[str]:
     return sorted((d for d in days if d0 and d <= d0), reverse=True)[:max(1, n)]
 
 
-# ---------------- 时段模型（10 段 + 周）与产物前缀 ----------------
-# 10 段（按本地时钟，口径写死便于复算）：见 detect_segment()
-SEGMENTS = ("pre", "auction_live", "auction_final", "am", "midday",
-            "pm", "tail", "close", "after", "overnight", "weekly")
-
-SEGMENT_LABEL: Dict[str, str] = {
-    "pre": "盘前（05:00–09:15）",
-    "auction_live": "开盘竞价·撮合（09:15–09:25）",
-    "auction_final": "开盘竞价·定盘（09:25–09:30）",
-    "am": "上午盘中（09:30–11:30）",
-    "midday": "午间（11:30–13:00）",
-    "pm": "下午盘中（13:00–14:57）",
-    "tail": "尾盘竞价（14:57–15:00）",
-    "close": "收盘定稿（15:00–15:30）",
-    "after": "盘后数据（15:30–19:00）",
-    "overnight": "隔夜（19:00–次日05:00）",
-    "weekly": "周复盘（周末）",
-}
+# ---------------- 时段模型（11 段：10 交易时段 + 周末）与产物前缀 ----------------
+# 时段定义唯一事实来源：src/data/timeframe.py（原子层与视图层共用同一口径）
+from src.data.timeframe import SEGMENTS, SEGMENT_LABEL, detect_segment  # noqa: F401,E402
 
 # 产物前缀：每段一个，避免互相覆盖；close 沿用历史名 review_template（兼容旧文件）
 SEGMENT_PREFIX: Dict[str, str] = {
@@ -1089,50 +1119,7 @@ _SEG2PHASE = {
     "close": "post", "after": "post", "overnight": "post", "weekly": "weekly",
 }
 
-
-def detect_segment(now: Optional[Any] = None) -> str:
-    """按本地时间判定当前时段（10 段；周末→weekly）。
-
-    口径（写死便于复算）：
-        05:00 前                → overnight（隔夜）
-        05:00–09:15             → pre（盘前）
-        09:15–09:25             → auction_live（竞价·撮合）
-        09:25–09:30             → auction_final（竞价·定盘）
-        09:30–11:30             → am（上午盘中）
-        11:30–13:00             → midday（午间）
-        13:00–14:57             → pm（下午盘中）
-        14:57–15:00             → tail（尾盘竞价）
-        15:00–15:30             → close（收盘定稿）
-        15:30–19:00             → after（盘后数据）
-        19:00 后                → overnight（隔夜）
-    """
-    import datetime as dt
-
-    t = now or dt.datetime.now()
-    if t.weekday() >= 5:
-        return "weekly"
-    m = t.hour * 60 + t.minute
-    if m < 5 * 60:
-        return "overnight"
-    if m < 9 * 60 + 15:
-        return "pre"
-    if m < 9 * 60 + 25:
-        return "auction_live"
-    if m < 9 * 60 + 30:
-        return "auction_final"
-    if m < 11 * 60 + 30:
-        return "am"
-    if m < 13 * 60:
-        return "midday"
-    if m < 14 * 60 + 57:
-        return "pm"
-    if m < 15 * 60:
-        return "tail"
-    if m < 15 * 60 + 30:
-        return "close"
-    if m < 19 * 60:
-        return "after"
-    return "overnight"
+# 注意：detect_segment 由 src/data/timeframe.py 提供（原子层与视图层共用同一口径）
 
 
 def detect_phase(now: Optional[Any] = None) -> str:
@@ -1380,13 +1367,27 @@ def build_overnight(date: str = "") -> Dict[str, Any]:
 
 
 # 段 → builder（build_segment 唯一入口用；未定义段的兜底见 build_segment）
+def build_am(date: str = "", **kw: Any) -> Dict[str, Any]:
+    """上午盘中（09:30–11:30）：盘中模板 + 上午标注。"""
+    d = build_intra(date)
+    d["时段"] = "上午盘中（09:30–11:30）：午后 13:00 可能变盘，注意午间消息"
+    return d
+
+
+def build_pm(date: str = "", **kw: Any) -> Dict[str, Any]:
+    """下午盘中（13:00–14:57）：盘中模板 + 下午标注。"""
+    d = build_intra(date)
+    d["时段"] = "下午盘中（13:00–14:57）：14:57 起深/创/科/北进入尾盘竞价"
+    return d
+
+
 SEGMENT_BUILDERS = {
     "pre": build_pre,
     "auction_live": build_auction_live,
     "auction_final": build_auction_final,
-    "am": build_intra,
+    "am": build_am,
     "midday": build_midday,
-    "pm": build_intra,
+    "pm": build_pm,
     "tail": build_tail,
     "close": build_post,
     "after": build_after,
