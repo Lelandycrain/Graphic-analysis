@@ -782,14 +782,42 @@ const pfb = $('#prefetchBtn');
 if (pfb){
   pfb.onclick = () => submit('prefetch_days');    // 后台生成近 5 日，切日即可秒开
 }
+/* 补数进度：轮询 /api/backfill?status=1；按钮显示"补数中…Ns"，完成后 toast 汇总 */
+async function pollBackfill(btn){
+  const old = btn.textContent;
+  btn.disabled = true;
+  for (let i = 0; i < 150; i++){                 // 最多约 5 分钟
+    let s = null;
+    try { s = await api('/api/backfill?status=1', null, 8000); } catch (e) { }
+    if (s){
+      if (s.running){
+        btn.textContent = '⏳ 补数中…' + (i * 2) + 's';
+      } else {
+        const l = s.last || {};
+        const msg = s.error ? ('补数失败：' + s.error)
+          : ('补数完成 · done ' + (l.done || 0) + ' / skipped ' + (l.skipped || 0) +
+             ' / failed ' + (l.failed || 0) + (l.segment ? '（' + l.segment + '）' : ''));
+        toast(msg);
+        btn.textContent = old; btn.disabled = false;
+        return;
+      }
+    }
+    await new Promise(r => setTimeout(r, 2000));
+  }
+  btn.textContent = old; btn.disabled = false;
+  toast('补数仍在进行，稍后再点「手动补数」可查看进度');
+}
+
 const bfb = $('#backfillBtn');
 if (bfb){
   bfb.onclick = async () => {
     if (!ONLINE){ toast('未连接服务器，先点右上角「连接」'); return; }
     try{
       const r = await api('/api/backfill?days=1', null, 10000);
-      toast('已开始补数（按当前时段' + ((r && r.segment) ? '：' + r.segment : '') +
-            '）· 后台执行，不影响浏览');
+      toast(r && r.running
+        ? ('补数进行中（' + (r.segment || 'auto') + '）…')
+        : '已开始补数（按当前时段）…');
+      pollBackfill(bfb);
     }catch(e){ toast('补数失败：' + e.message); }
   };
 }

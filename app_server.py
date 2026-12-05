@@ -40,7 +40,27 @@ ROOT = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(ROOT, "web")
 
 # 自动补齐状态（打开网页/App 只触发一次；手动补齐复用 /api/backfill）
-_BACKFILL_STATE = {"started": False, "last": None}
+_BACKFILL_STATE = {"started": False, "running": False, "last": None,
+                   "segment": None, "days": 1,
+                   "started_at": None, "finished_at": None, "error": None}
+
+
+def _run_backfill(segment=None, days=1):
+    """执行一次补齐并记录进度状态（自动/手动共用；后台线程调用）。"""
+    import datetime as dt
+
+    from src.data import repo
+
+    _BACKFILL_STATE.update(running=True, segment=(segment or "auto"), days=days,
+                           started_at=dt.datetime.now().isoformat(timespec="seconds"),
+                           finished_at=None, error=None)
+    try:
+        _BACKFILL_STATE["last"] = repo.startup_backfill(days=days, segment=segment)
+    except Exception as e:  # noqa: BLE001
+        _BACKFILL_STATE["error"] = "%s: %s" % (type(e).__name__, e)
+    finally:
+        _BACKFILL_STATE["running"] = False
+        _BACKFILL_STATE["finished_at"] = dt.datetime.now().isoformat(timespec="seconds")
 TOKEN = os.environ.get("APP_TOKEN", "").strip()
 CT = {".html": "text/html; charset=utf-8", ".js": "application/javascript; charset=utf-8",
       ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
@@ -189,8 +209,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         _BACKFILL_STATE["started"] = True
         try:
-            from src.data.bootstrap import ensure_data
-            ensure_data(background=True, log=lambda *a, **k: None)
+            import threading as _th
+            _th.Thread(target=_run_backfill, args=(None, 1), daemon=True).start()
         except Exception:  # noqa: BLE001
             pass
 
@@ -243,27 +263,26 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/kinds":
             return self._json({k: v["label"] for k, v in KINDS.items()})
         if path == "/api/backfill":
-            # 手动补齐（保留手动入口）：?segment=auto|pre|am|...&days=2
-            # 不传 segment 则按当前时段自动判定（与"打开即自动补齐"同一实现）
-            import threading as _th
-
-            from src.data import repo as _repo
+            # ?status=1 → 只查进度（running / last / started_at / finished_at）
+            # 否则触发一次补齐（后台线程）；已在下则直接返回 running
+            if (qs.get("status") or ["0"])[0] not in ("0", "", "false", "False"):
+                return self._json({"ok": True, **_BACKFILL_STATE})
             seg = (qs.get("segment") or ["auto"])[0].strip().lower()
             seg = None if seg in ("", "auto") else seg
             try:
                 days = int((qs.get("days") or ["1"])[0])
             except ValueError:
                 days = 1
-
-            def _job():
-                try:
-                    _BACKFILL_STATE["last"] = _repo.startup_backfill(days=days, segment=seg)
-                except Exception as e:  # noqa: BLE001
-                    _BACKFILL_STATE["last"] = {"error": "%s: %s" % (type(e).__name__, e)}
-
-            _th.Thread(target=_job, daemon=True).start()
-            return self._json({"ok": True, "queued": True, "segment": seg or "auto",
-                               "days": days, "last": _BACKFILL_STATE.get("last")})
+            if _BACKFILL_STATE.get("running"):
+                return self._json({"ok": True, "queued": False, "running": True,
+                                   "segment": _BACKFILL_STATE.get("segment"),
+                                   "days": _BACKFILL_STATE.get("days"),
+                                   "last": _BACKFILL_STATE.get("last")})
+            import threading as _th
+            _th.Thread(target=_run_backfill, args=(seg, days), daemon=True).start()
+            return self._json({"ok": True, "queued": True, "running": True,
+                               "segment": seg or "auto", "days": days,
+                               "last": _BACKFILL_STATE.get("last")})
         if path == "/api/features":
             # 全量功能清单（手机端「功能介绍」唯一来源；含最近交易日用于日期步进）
             try:
