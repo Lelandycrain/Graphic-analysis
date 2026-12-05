@@ -24,10 +24,10 @@ PY = sys.executable or "py"
 # kind → 脚本 / 参数模板 / 预期产物 / 超时 / 显示名
 KINDS: Dict[str, Dict[str, Any]] = {
     "review": {"script": "run_review_auto.py", "args": ["{date}"],
-               "out": "output/review_{date}_ths.txt", "timeout": 1800, "label": "每日复盘（一键）"},
+               "out": "output/review_template_{date}.html", "timeout": 1800, "label": "每日复盘（一键）"},
     "review_fast": {"script": "run_review_auto.py",
                     "args": ["{date}", "--skip-fin", "--skip-prefetch", "--fast"],
-                    "out": "output/review_{date}_ths.txt", "timeout": 900, "label": "每日复盘（快速）"},
+                    "out": "output/review_template_{date}.html", "timeout": 900, "label": "每日复盘（快速）"},
     "hist": {"script": "run_review_hist.py", "args": ["{date}"],
              "out": "output/review_{date}_hist.txt", "timeout": 900, "label": "历史日复盘"},
     "weekly": {"script": "run_weekly_review.py", "args": [],

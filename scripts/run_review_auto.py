@@ -150,8 +150,10 @@ def main() -> None:
                       "2c 官方快讯入库（与涨停原因交叉）"))
     if not skip_fin:
         steps.append(([sys.executable, "run.py", "fin_metrics", "--date", date], "③ C1~C4 + PE 快照"))
-    _rv = [sys.executable, "run.py", "review_ths", date, "--no-fetch"] + (["--fast"] if fast else [])
-    steps.append((_rv, "④ 主复盘（数据已备好）"))
+    # v7.56：统一走 run_review.py（review_build → 单文件 HTML），主引擎 run_review_ths 已归档 legacy
+    _rv = ([sys.executable, "run.py", "review", date, "--phase", "post", "--deep", "--quiet"]
+           + (["--fast"] if fast else []))
+    steps.append((_rv, "④ 主复盘（数据已备好 → 图文 HTML）"))
     # v7.2x（开发计划「阶段 9」）：--weekly 追加周复盘（周涨幅榜 + 本周复盘）
     if "--weekly" in args:
         steps.append(([sys.executable, "run.py", "weekly_rank", date],
