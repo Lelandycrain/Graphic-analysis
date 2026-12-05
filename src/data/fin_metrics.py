@@ -259,6 +259,15 @@ def append_pe_snapshot(date: str, val: Dict[str, Dict[str, Any]],
 
     pes = sorted(pe for _, pe, _ in rows if pe is not None and pe > 0)
     pbs = sorted(pb for _, _, pb in rows if pb is not None)
+    stat = {"n": len(rows), "pe_median": statistics.median(pes) if pes else None,
+            "pb_median": statistics.median(pbs) if pbs else None,
+            "pe_pos": len(pes)}
+    # 库优先：写 t_valuation_snapshot（trade_date, code）；DB 不可用才回退 CSV
+    try:
+        if _upsert_val_db(date, rows):
+            return stat
+    except Exception:  # noqa: BLE001
+        pass
     header = "date,code,pe_ttm,pb\n"
     lines = ["%s,%s,%s,%s" % (date, c, "" if pe is None else pe,
                               "" if pb is None else pb) for c, pe, pb in rows]
@@ -273,9 +282,23 @@ def append_pe_snapshot(date: str, val: Dict[str, Dict[str, Any]],
     os.makedirs(os.path.dirname(path), exist_ok=True)
     io.open(path, "w", encoding="utf-8").write(
         header + "\n".join(sorted(old) + lines) + "\n")
-    return {"n": len(rows), "pe_median": statistics.median(pes) if pes else None,
-            "pb_median": statistics.median(pbs) if pbs else None,
-            "pe_pos": len(pes)}
+    return stat
+
+
+def _upsert_val_db(date: str, rows) -> int:
+    """(date, code, pe, pb) → t_valuation_snapshot（唯一键 trade_date+code）。"""
+    import pandas as pd
+
+    from src.data import db as _db
+    from src.data import store as _store
+
+    d = str(date or "").replace("-", "")
+    if len(d) == 8:
+        d = "%s-%s-%s" % (d[:4], d[4:6], d[6:8])
+    recs = [{"trade_date": d, "code": str(c).zfill(6),
+             "pe_ttm": pe, "pb_mrq": pb, "source": "ths"} for c, pe, pb in rows]
+    return int(_store.upsert_df(_db.get_engine(), "t_valuation_snapshot",
+                                pd.DataFrame(recs), ("trade_date", "code")) or 0)
 
 
 def pe_percentile(value: float, date: str, path: str = PE_HIST,
@@ -309,5 +332,40 @@ def pe_percentile(value: float, date: str, path: str = PE_HIST,
 
 
 def save_cache(data: Dict[str, Any]) -> None:
+    """写入**数据库** `t_financial_indicator`（库优先；DB 不可用时才回退旧 JSON）。"""
+    try:
+        n = _upsert_fin_db(data)
+        if n >= 0:
+            return
+    except Exception:  # noqa: BLE001
+        pass
     os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     io.open(CACHE, "w", encoding="utf-8").write(json.dumps(data, ensure_ascii=False))
+
+
+def _upsert_fin_db(data: Dict[str, Any]) -> int:
+    """{code:{fin:{period,指标:值}}} → t_financial_indicator（ability='fin'）。"""
+    import pandas as pd
+
+    from src.data import db as _db
+    from src.data import store as _store
+
+    rows = []
+    for code, rec in (data or {}).items():
+        fin = (rec or {}).get("fin") or {}
+        period = str(fin.get("period") or "")
+        for k, v in fin.items():
+            if k == "period" or v is None:
+                continue
+            try:
+                num = float(v)
+            except (TypeError, ValueError):
+                num = None
+            rows.append({"code": str(code).zfill(6), "report": period, "ability": "fin",
+                         "indicator": str(k), "value_num": num,
+                         "value_str": str(v)[:64], "source": "ths"})
+    if not rows:
+        return 0
+    return int(_store.upsert_df(_db.get_engine(), "t_financial_indicator",
+                                pd.DataFrame(rows),
+                                ("code", "report", "ability", "indicator")) or 0)

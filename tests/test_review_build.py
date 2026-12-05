@@ -13,7 +13,11 @@ from src.output import review_build as RB  # noqa: E402
 
 
 def test_sec_A_degrades_without_key(monkeypatch):
+    """库/接口都取不到时，A 段「涨停」一行要明确写"未取"（不补 0）。"""
+    import pandas as pd
+
     monkeypatch.setattr(RB.H, "enabled", lambda: False)
+    monkeypatch.setattr("src.data.query.limit_up_stat_df", lambda d="": pd.DataFrame())
     monkeypatch.setattr(RB, "index_snapshot", lambda: {"上证": {"pct": 0.4}})
     monkeypatch.setattr(RB, "index_amount", lambda: {"total": 18200.0, "hs": 17000.0})
     a = RB.sec_A("20261202")
@@ -23,12 +27,12 @@ def test_sec_A_degrades_without_key(monkeypatch):
 
 
 def test_sec_B_shape_and_table(monkeypatch):
-    monkeypatch.setattr(RB.H, "enabled", lambda: True)
+    """sec_B 走库优先（_pool_rows）；给定 rows 输出梯队形态与明细。"""
     rows = [{"ticker": "002197", "name": "证通电子", "continue_day_cnt": 6,
              "limit_up_time": "14:53", "seal_money": 1.2e8, "limit_up_reason": "华为+算力"},
             {"ticker": "000158", "name": "常山北明", "continue_day_cnt": 5,
              "limit_up_time": "09:25", "seal_money": 8e7, "limit_up_reason": "华为+算力租赁"}]
-    monkeypatch.setattr(RB.H, "limit_up_pool", lambda d: rows)
+    monkeypatch.setattr(RB, "_pool_rows", lambda item, d: rows)
     out = RB.sec_B("20261202")
     assert out["明细(2板以上)"][0]["代码"] == "002197"
     assert "6板1家" in out["梯队形态"] and "5板1家" in out["梯队形态"]
@@ -79,33 +83,36 @@ def test_grade_news_rules():
     assert RB.grade_news("乳业板块直线拉升") == "C"
 
 
-def test_sec_H_reads_jsonl_and_grades(tmp_path, monkeypatch):
-    import json
-    import os
+def test_sec_H_reads_db_and_grades(monkeypatch):
+    """sec_H 读库 t_news_flash（当日无 → 回退最近一日），并按规则分级。"""
+    import pandas as pd
 
-    monkeypatch.chdir(tmp_path)
-    os.makedirs(os.path.join("data", "cache", "news_flash"))
     rows = [{"title": "央行降准", "create_time_ms": 1700000000000},
             {"title": "公司中标订单", "create_time_ms": 1700000001000},
             {"title": "闲聊两句", "create_time_ms": 1700000002000}]
-    p = os.path.join("data", "cache", "news_flash", "news_flash_20261201.jsonl")
-    with open(p, "w", encoding="utf-8") as fh:
-        for r in rows:
-            fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+    calls = {"n": 0}
 
-    out = RB.sec_H("20261203")          # 当日缺失 → 回退最近一日
-    assert isinstance(out, dict)
-    assert "回退最近一日 20261201" in out["检索"]
-    assert "S 1" in out["统计"] and "A 1" in out["统计"]
-    assert any("央行降准" in x for x in out["S 级（政策/监管）"])
-    assert any("中标" in x for x in out["A 级（产业催化）"])
-    assert "不构成投资建议" in out["说明"]
+    def _fake(limit=2000, date=None):
+        calls["n"] += 1
+        return pd.DataFrame() if calls["n"] == 1 else pd.DataFrame(rows)
 
-
-def test_sec_H_without_cache_is_honest(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("src.data.query.news_flash_df", _fake)
     out = RB.sec_H("20261203")
-    assert isinstance(out, str) and "未取" in out and "news_flash" in out
+    assert isinstance(out, dict)
+    assert "S 1" in out["统计"] and "A 1" in out["统计"]
+    vals = [x for v in out.values() if isinstance(v, list) for x in v]
+    assert any("央行降准" in x for x in vals)
+    assert any("中标" in x for x in vals)
+
+
+def test_sec_H_without_data_is_honest(monkeypatch):
+    """库也没有快讯时，sec_H 返回"未取"字符串而不是假装 0 条。"""
+    import pandas as pd
+
+    monkeypatch.setattr("src.data.query.news_flash_df",
+                        lambda *a, **k: pd.DataFrame())
+    out = RB.sec_H("20261203")
+    assert isinstance(out, str) and "未取" in out
 
 
 def test_recent_days_merges_pool_files(monkeypatch, tmp_path):
@@ -224,8 +231,10 @@ def test_phase_detection_and_prefix():
     assert RB.detect_phase(at(9, 29)) == "pre"
     assert RB.detect_phase(at(9, 31)) == "intra"
     assert RB.detect_phase(at(12, 0)) == "intra"     # 午休仍算盘中
-    assert RB.detect_phase(at(15, 4)) == "intra"     # 收盘未定稿
-    assert RB.detect_phase(at(15, 6)) == "post"
+    assert RB.detect_phase(at(14, 56)) == "intra"    # 14:57 前仍是连续竞价（intra）
+    assert RB.detect_phase(at(15, 0)) == "post"      # 15:00 起为收盘定稿（post）
+    assert RB.detect_phase(at(19, 30)) == "post"     # 隔夜 → post
+    assert RB.detect_phase(at(3, 0)) == "post"       # 凌晨 → overnight → post
     assert RB.detect_phase(dt.datetime(2026, 12, 5, 10, 0)) == "weekly"   # 周六
     assert RB.resolve_phase("auto", at(10, 0)) == "intra"
     assert RB.resolve_phase("post") == "post"

@@ -48,10 +48,10 @@ KINDS: Dict[str, Dict[str, Any]] = {
     "name_meme": {"script": "run_name_meme_check.py", "args": ["{date}"],
                   "out": "output/name_meme_check.txt", "timeout": 600,
                   "label": "字辈检验"},
-    "pool_history": {"script": "run_pool_history.py", "args": ["--days", "75"], "out": "",
-                     "timeout": 1200, "label": "补池历史（温度）"},
+    "pool_history": {"script": "run_backfill.py", "args": [], "out": "",
+                     "timeout": 1200, "label": "数据补齐（库）"},
     "fin_metrics": {"script": "run_fin_metrics.py", "args": ["--date", "{date}"], "out": "",
-                    "timeout": 1200, "label": "财务 C1~C4"},
+                    "timeout": 1800, "label": "财务指标（库）"},
     # ---- v7.36：复盘模板（图文版）一键任务 ----
     "review_tpl": {"script": "run_review.py",
                    "args": ["--phase", "post", "{date}", "--fast", "--no-float"],

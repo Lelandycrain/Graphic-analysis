@@ -6,7 +6,8 @@
     py run_fin_metrics.py --codes 002579,600467
     py run_fin_metrics.py --date 20261125 --limit 60
     py run_fin_metrics.py --date 20261127 --force-fin   # 强制重取财务（切换 THS 来源时用）
-产物：data/cache/fin_metrics.json   {code: {fin:{...}, val:{...}, unlock:[...], events:[...], ts:...}}
+产物：数据库 `t_financial_indicator`（ability='fin'）+ `t_valuation_snapshot`（PE/PB 快照）；
+      DB 不可用时才回退 data/cache/fin_metrics.json
 """
 from __future__ import annotations
 

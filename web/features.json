@@ -97,23 +97,23 @@
     },
     {
      "key": "pool_history",
-     "name": "补池历史",
-     "desc": "补齐涨停池（温度 T/ΔT 依赖它）",
-     "entry": "scripts/run_pool_history.py --days 75",
-     "est": "3~8 分钟",
-     "cli": "py run.py run_pool_history --days 75",
+     "name": "数据补齐（库）",
+     "desc": "按 11 段预取规则补齐数据库（不再写 JSON）",
+     "entry": "scripts/run_backfill.py",
+     "est": "1~5 分钟",
+     "cli": "py run.py backfill",
      "app": true,
-     "label": "补池历史（温度）"
+     "label": "数据补齐（库）"
     },
     {
      "key": "fin_metrics",
-     "name": "财务 C1~C4",
-     "desc": "ROE/现金流/负债/增速 + PE 快照",
+     "name": "财务指标（库）",
+     "desc": "C1~C4 + PE 快照直写数据库（t_financial_indicator/t_valuation_snapshot）",
      "entry": "scripts/run_fin_metrics.py",
      "est": "2~6 分钟",
-     "cli": "py run.py run_fin_metrics --date {date}",
+     "cli": "py run.py fin_metrics --date {date}",
      "app": true,
-     "label": "财务 C1~C4"
+     "label": "财务指标（库）"
     },
     {
      "key": "dryrun",

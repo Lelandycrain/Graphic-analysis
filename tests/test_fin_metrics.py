@@ -62,7 +62,13 @@ def test_parse_ths_unlock_sorted_and_units():
     assert rows[1]["shares_wan"] == 4231.03
 
 
-def test_pe_snapshot_append_and_override(tmp_path):
+def test_pe_snapshot_append_and_override(tmp_path, monkeypatch):
+    import src.data.fin_metrics as FM
+
+    def _boom(*a, **k):
+        raise RuntimeError("db off")
+
+    monkeypatch.setattr(FM, "_upsert_val_db", _boom)   # 强制走 CSV 回退分支
     p = str(tmp_path / "pe.csv")
     val1 = {"000001": {"pe_ttm": 10.0, "pb": 1.0}, "000002": {"pe_ttm": 20.0, "pb": 2.0}}
     s1 = append_pe_snapshot("20261124", val1, path=p)
@@ -77,7 +83,16 @@ def test_pe_snapshot_append_and_override(tmp_path):
     assert not any("13.0" in ln and ln.startswith("20261124") for ln in txt)
 
 
-def test_pe_percentile_needs_history(tmp_path):
+def test_pe_percentile_needs_history(tmp_path, monkeypatch):
+    import pandas as pd
+
+    import src.data.fin_metrics as FM
+
+    def _boom(*a, **k):
+        raise RuntimeError("db off")
+
+    monkeypatch.setattr(FM, "_upsert_val_db", _boom)
+    monkeypatch.setattr("src.data.query.pe_history_df", lambda: pd.DataFrame())
     p = str(tmp_path / "pe.csv")
     for d in ("20261120", "20261121", "20261124"):
         append_pe_snapshot(d, {"000001": {"pe_ttm": 10.0 + int(d[-1]), "pb": 1.0}}, path=p)
