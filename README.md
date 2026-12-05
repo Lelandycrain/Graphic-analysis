@@ -75,7 +75,7 @@
 - `src/data/store.py`：`upsert_df`（业务唯一键幂等写入）
 - `src/data/dispatch.py`：多源降级门面（按 `source_priority.FIELDS`）；`ondemand.py`：按需表取数入库（基金/期货持仓/期权等）
 - `src/data/bootstrap.py`：启动补齐（`app_server.py`/`main.py` 启动时**后台**补 pending/missing，不阻塞）
-- `src/data/compat.py`：报告脚本「库优先、旧文件兜底」兼容层
+- `src/data/query.py`：**库优先查询层**（纯库；报告/功能函数统一从这里读，库缺时经 repo 现场补取）
 - `scripts/migrate_legacy.py`（旧缓存→库）｜`migrate_dump_10y.py`（官方10年日K）｜`backfill_limit_up_pool.py`（涨停池官方回补）
 - 首次部署：`py scripts/init_db.py` 建库；`.db_key` 放 MySQL root 密码（已 gitignore）
 
