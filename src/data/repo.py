@@ -933,14 +933,17 @@ def _task_get(d, item):
         return r[0] if r else None
 
 
-def _task_set(d, item, status, source=None, error_code=None):
+def _task_set(d, item, status, source=None, error_code=None, next_probe_at=None):
     with _engine().begin() as c:
         c.execute(text(
-            "INSERT INTO t_fetch_task (trade_date, data_item, status, source, error_code, fetched_at) "
-            "VALUES (:d,:i,:s,:src,:ec,:fa) "
-            "ON DUPLICATE KEY UPDATE status=:s, source=:src, error_code=:ec, fetched_at=VALUES(fetched_at)"),
+            "INSERT INTO t_fetch_task (trade_date, data_item, status, source, error_code, "
+            "fetched_at, next_probe_at) "
+            "VALUES (:d,:i,:s,:src,:ec,:fa,:np) "
+            "ON DUPLICATE KEY UPDATE status=:s, source=:src, error_code=:ec, "
+            "fetched_at=VALUES(fetched_at), next_probe_at=VALUES(next_probe_at)"),
             {"d": d, "i": item, "s": status, "src": source, "ec": error_code,
-             "fa": dt.datetime.now() if status == "fetched" else None})
+             "fa": dt.datetime.now() if status == "fetched" else None,
+             "np": next_probe_at})
 
 
 # ================= 取数 + 入库 + 登记 =================
@@ -954,14 +957,18 @@ def _fetch_and_store(item, d):
             store.upsert_df(_engine(), spec["table"], df, spec["unique"])
             _task_set(d, item, "fetched", source="ths")
             return df, "fetched"
-        # 空结果：多为「数据未就绪 / 上游暂不可用」——标 missing（下次再试），不伪装成已取
-        _task_set(d, item, "missing")
+        # 空结果：多为「数据未就绪 / 上游暂不可用」——标 missing 并**退避 30 分钟**，
+        # 避免每次启动都把这批空结果全重试一遍（曾经把"0 行"误标 fetched 掩盖了问题）
+        _task_set(d, item, "missing",
+                  next_probe_at=dt.datetime.now() + dt.timedelta(minutes=30))
         return (df if df is not None else pd.DataFrame()), "empty"
     except Exception as e:  # noqa: BLE001
         code = getattr(e, "code", None)
         status = "unavailable" if code in (3001, 1003) else "missing"
         try:
-            _task_set(d, item, status, error_code=code)
+            _task_set(d, item, status, error_code=code,
+                      next_probe_at=(None if status == "unavailable"
+                                     else dt.datetime.now() + dt.timedelta(minutes=15)))
         except Exception:  # noqa: BLE001
             pass
         raise
@@ -1097,7 +1104,9 @@ def startup_backfill(max_items: int = 200, days: int = 1,
     with _engine().connect() as c:
         rows = c.execute(text(
             "SELECT trade_date, data_item FROM t_fetch_task "
-            "WHERE status IN ('pending','missing') ORDER BY trade_date DESC LIMIT :n"),
+            "WHERE status IN ('pending','missing') "
+            "AND (next_probe_at IS NULL OR next_probe_at <= NOW()) "
+            "ORDER BY trade_date DESC LIMIT :n"),
             {"n": int(max_items)}).fetchall()
     for td, item in rows:
         if item not in DATA_ITEMS:

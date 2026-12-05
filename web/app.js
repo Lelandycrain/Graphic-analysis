@@ -339,6 +339,35 @@ function renderFeatures(){
   $('#featBody').innerHTML = html;
 }
 
+/* 重型数据项（HEAVY）：按当前日期单独补（全A/全板块，较慢，量力而行） */
+const HEAVY_ITEMS = [
+  ['daily_snapshot', '收盘快照'],
+  ['valuation_snapshot', '估值快照'],
+  ['financial_statement', '财报三表'],
+  ['corporate_action', '除复权'],
+  ['stock_sector_map', '个股板块'],
+  ['sector_constituent', '板块成分']
+];
+
+function renderItemChips(){
+  const w = $('#itemChips');
+  if (!w) return;
+  w.innerHTML = HEAVY_ITEMS.map(([k, t]) =>
+    `<button class="chip" data-item="${k}" style="font-size:11.5px">${t}</button>`).join('');
+  w.querySelectorAll('[data-item]').forEach(b => {
+    b.onclick = async () => {
+      if (!ONLINE){ toast('未连接服务器，先点右上角「连接」'); return; }
+      const k = b.dataset.item;
+      if (!confirm('补「' + b.textContent + '」（全A/全板块，可能几分钟）？\n日期：' + dateState.value)) return;
+      try{
+        await api('/api/backfill?items=' + encodeURIComponent(k) + '&date=' + dateArg(), null, 15000);
+        toast('已开始补「' + b.textContent + '」…');
+        pollBackfill(b);
+      }catch(e){ toast('失败：' + e.message); }
+    };
+  });
+}
+
 /* ---------------- 11 时段芯片（用户选定；与「一键(按时段)」同一实现） ---------------- */
 function renderSegs(){
   const w = $('#segChips');
@@ -381,6 +410,7 @@ async function boot(skipPing){
   buildChips();
   renderTiles();
   renderSegs();
+  renderItemChips();
   renderLastReport();            // 返回主界面后可直接秒开上次报告
   loadHoldings();                // 手动持仓（网页/手机可编辑）
 }

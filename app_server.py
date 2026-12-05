@@ -41,25 +41,57 @@ WEB = os.path.join(ROOT, "web")
 
 # 自动补齐状态（打开网页/App 只触发一次；手动补齐复用 /api/backfill）
 _BACKFILL_STATE = {"started": False, "running": False, "last": None,
+                   "mode": "segment", "items": None,
                    "segment": None, "days": 1,
                    "started_at": None, "finished_at": None, "error": None}
 
 # 定时触发时刻（本地时间）：收盘定稿 / 隔夜 / 周末资讯
+# 收盘档额外补「板块成分每日快照」（HEAVY，但量中等且必须每日一份才能回溯成分变化）
 _SCHEDULE = ((15, 35, "close"), (19, 30, "overnight"), (9, 0, "weekly"))
 _SCHEDULER_STARTED = {"v": False}
 
 
 def _run_backfill(segment=None, days=1):
-    """执行一次补齐并记录进度状态（自动/手动共用；后台线程调用）。"""
+    """执行一次「按时段」补齐并记录进度（自动/手动共用；后台线程调用）。"""
     import datetime as dt
 
     from src.data import repo
 
-    _BACKFILL_STATE.update(running=True, segment=(segment or "auto"), days=days,
+    _BACKFILL_STATE.update(running=True, mode="segment", items=None,
+                           segment=(segment or "auto"), days=days,
                            started_at=dt.datetime.now().isoformat(timespec="seconds"),
                            finished_at=None, error=None)
     try:
         _BACKFILL_STATE["last"] = repo.startup_backfill(days=days, segment=segment)
+    except Exception as e:  # noqa: BLE001
+        _BACKFILL_STATE["error"] = "%s: %s" % (type(e).__name__, e)
+    finally:
+        _BACKFILL_STATE["running"] = False
+        _BACKFILL_STATE["finished_at"] = dt.datetime.now().isoformat(timespec="seconds")
+
+
+def _run_items_backfill(items, date=None):
+    """按**指定数据项**补数（A）：可补 HEAVY 表；逐项记录行数/错误。"""
+    import datetime as dt
+
+    from src.data import repo
+
+    d = str(date or "").strip() or dt.datetime.now().strftime("%Y%m%d")
+    wanted = [i for i in (items or []) if i in repo.DATA_ITEMS]
+    _BACKFILL_STATE.update(running=True, mode="items", items={},
+                           segment=None, days=0,
+                           started_at=dt.datetime.now().isoformat(timespec="seconds"),
+                           finished_at=None, error=None)
+    res = {}
+    try:
+        for it in wanted:
+            try:
+                df, src = repo.get_data(it, d)
+                res[it] = {"rows": 0 if df is None else len(df), "src": src}
+            except Exception as e:  # noqa: BLE001
+                res[it] = {"error": "%s: %s" % (type(e).__name__, e)}
+            _BACKFILL_STATE["items"] = dict(res)      # 逐项可见
+        _BACKFILL_STATE["last"] = {"date": d, "items": res}
     except Exception as e:  # noqa: BLE001
         _BACKFILL_STATE["error"] = "%s: %s" % (type(e).__name__, e)
     finally:
@@ -281,6 +313,28 @@ class Handler(BaseHTTPRequestHandler):
                     return self._json({"ok": False, "error": str(e)})
             if (qs.get("status") or ["0"])[0] not in ("0", "", "false", "False"):
                 return self._json({"ok": True, **_BACKFILL_STATE})
+            items_raw = (qs.get("items") or [""])[0].strip()
+            if items_raw:
+                from src.data import repo as _r
+                if items_raw in ("list", "__list__"):
+                    return self._json({"ok": True, "items": sorted(_r.DATA_ITEMS),
+                                       "heavy": sorted(_r._HEAVY)})
+                names = [x.strip() for x in items_raw.split(",") if x.strip()]
+                bad = [x for x in names if x not in _r.DATA_ITEMS]
+                if bad:
+                    return self._json({"ok": False, "error": "未知数据项：%s" % ",".join(bad),
+                                       "allowed": sorted(_r.DATA_ITEMS)}, 400)
+                if _BACKFILL_STATE.get("running"):
+                    return self._json({"ok": True, "queued": False, "running": True,
+                                       "mode": _BACKFILL_STATE.get("mode"),
+                                       "items": _BACKFILL_STATE.get("items")})
+                import threading as _th
+                _th.Thread(target=_run_items_backfill,
+                           args=(names, (qs.get("date") or [""])[0].strip()),
+                           daemon=True).start()
+                return self._json({"ok": True, "queued": True, "running": True,
+                                   "mode": "items", "items": names,
+                                   "date": (qs.get("date") or [""])[0].strip() or "today"})
             seg = (qs.get("segment") or ["auto"])[0].strip().lower()
             seg = None if seg in ("", "auto") else seg
             try:
@@ -479,6 +533,20 @@ def _next_run(now=None):
     return min(cands)
 
 
+def _scheduled_job(seg, days=1):
+    """定时任务（A/B）：按时段补齐；**收盘档额外补板块成分每日快照**。"""
+    _run_backfill(seg, days)
+    if seg != "close":
+        return
+    try:
+        from src.data import repo
+        d = repo._recent_trade_days(1)[0]
+        d = d.strftime("%Y%m%d") if hasattr(d, "strftime") else str(d).replace("-", "")
+        _run_items_backfill(["sector_constituent"], d)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _scheduler_loop():
     import datetime as dt
     import time as _t
@@ -493,7 +561,7 @@ def _scheduler_loop():
                 _t.sleep(min(remain, 600))     # 分段睡：防休眠/改系统时间后错过
             if not _BACKFILL_STATE.get("running"):
                 import threading as _th
-                _th.Thread(target=_run_backfill, args=(seg, 1), daemon=True).start()
+                _th.Thread(target=_scheduled_job, args=(seg, 1), daemon=True).start()
             _t.sleep(90)
         except Exception:  # noqa: BLE001
             _t.sleep(60)

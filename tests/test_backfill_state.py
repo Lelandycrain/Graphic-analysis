@@ -87,3 +87,43 @@ def test_anomaly_is_realtime_not_prefetched():
     # realtime 项会被 startup_backfill 跳过（这里只校验标记，不触发取数）
     assert tf.SEGMENTS  # 段定义可用
 
+
+def test_run_items_backfill(monkeypatch):
+    """A：按指定数据项补数 —— 过滤未知项、逐项记录行数、状态复位。"""
+    import pandas as pd
+
+    calls = []
+
+    def fake_get(item, date, realtime=False):
+        calls.append((item, date))
+        return pd.DataFrame([{"x": 1}]), "fetched"
+
+    monkeypatch.setattr(repo, "get_data", fake_get)
+    _reset()
+    A._run_items_backfill(["limit_up_pool", "no_such_item"], "20261204")
+    st = A._BACKFILL_STATE
+    assert st["running"] is False
+    assert st["mode"] == "items"
+    assert st["last"]["date"] == "20261204"
+    assert st["last"]["items"]["limit_up_pool"]["rows"] == 1
+    assert calls == [("limit_up_pool", "20261204")]      # 未知项被过滤掉
+
+
+def test_scheduled_job_close_also_sector_constituent(monkeypatch):
+    """B：收盘档在按时段补齐后，额外补「板块成分每日快照」；其它档不补。"""
+    import datetime as dt
+
+    got = []
+    monkeypatch.setattr(A, "_run_backfill", lambda seg, days=1: got.append(("seg", seg)))
+    monkeypatch.setattr(A, "_run_items_backfill",
+                        lambda items, date=None: got.append(("items", tuple(items), date)))
+    monkeypatch.setattr(repo, "_recent_trade_days", lambda n=1: [dt.date(2026, 12, 4)])
+
+    A._scheduled_job("close", 1)
+    assert ("seg", "close") in got
+    assert ("items", ("sector_constituent",), "20261204") in got
+
+    got.clear()
+    A._scheduled_job("overnight", 1)
+    assert got == [("seg", "overnight")]
+
