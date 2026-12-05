@@ -30,13 +30,22 @@ if ($Message) {
 }
 
 $listening = (Get-NetTCPConnection -LocalPort $ProxyPort -State Listen -ErrorAction SilentlyContinue | Measure-Object).Count
-if ($listening -gt 0) {
-  $px = "http://${ProxyHost}:${ProxyPort}"
-  Write-Host "[push] 检测到本地代理 $px（端口监听中），通过代理推送 $Remote/$Branch"
-  & git -c "http.proxy=$px" -c "https.proxy=$px" push $Remote $Branch
+$px = "http://${ProxyHost}:${ProxyPort}"
+
+# 先直连（通常更快更稳）；失败且代理在监听时再走代理
+Write-Host "[push] 尝试直连推送 $Remote/$Branch ..."
+$env:GIT_TERMINAL_PROMPT = '0'
+& git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=20 push $Remote $Branch
+if ($LASTEXITCODE -ne 0) {
+  if ($listening -gt 0) {
+    Write-Host "[push] 直连失败，改用本地代理 $px 重试 ..."
+    & git -c "http.proxy=$px" -c "https.proxy=$px" push $Remote $Branch
+    if ($LASTEXITCODE -ne 0) { Write-Host "[push] 代理推送仍失败（请检查 Clash 是否可用/网络）" }
+  } else {
+    Write-Host "[push] 直连失败；本机 $ProxyPort 端口无监听（Clash 未运行）→ 请打开 Clash 后重试"
+  }
 } else {
-  Write-Host "[push] 未检测到代理端口 $ProxyPort，直连推送 $Remote/$Branch"
-  & git push $Remote $Branch
+  Write-Host "[push] 直连推送成功"
 }
 
 & git status -sb
