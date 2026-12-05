@@ -1039,25 +1039,72 @@ def recent_days(date: str, n: int = 5) -> List[str]:
     return sorted((d for d in days if d0 and d <= d0), reverse=True)[:max(1, n)]
 
 
-# ---------------- 时段判定与产物前缀（一键入口用，**不猜数据、只按本地时钟**） ----------------
+# ---------------- 时段模型（10 段 + 周）与产物前缀 ----------------
+# 10 段（按本地时钟，口径写死便于复算）：见 detect_segment()
+SEGMENTS = ("pre", "auction_live", "auction_final", "am", "midday",
+            "pm", "tail", "close", "after", "overnight", "weekly")
+
+SEGMENT_LABEL: Dict[str, str] = {
+    "pre": "盘前（05:00–09:15）",
+    "auction_live": "开盘竞价·撮合（09:15–09:25）",
+    "auction_final": "开盘竞价·定盘（09:25–09:30）",
+    "am": "上午盘中（09:30–11:30）",
+    "midday": "午间（11:30–13:00）",
+    "pm": "下午盘中（13:00–14:57）",
+    "tail": "尾盘竞价（14:57–15:00）",
+    "close": "收盘定稿（15:00–15:30）",
+    "after": "盘后数据（15:30–19:00）",
+    "overnight": "隔夜（19:00–次日05:00）",
+    "weekly": "周复盘（周末）",
+}
+
+# 产物前缀：每段一个，避免互相覆盖；close 沿用历史名 review_template（兼容旧文件）
+SEGMENT_PREFIX: Dict[str, str] = {
+    "pre": "review_pre",
+    "auction_live": "review_auction_live",
+    "auction_final": "review_auction_final",
+    "am": "review_am",
+    "midday": "review_midday",
+    "pm": "review_pm",
+    "tail": "review_tail",
+    "close": "review_template",
+    "after": "review_after",
+    "overnight": "review_overnight",
+    "weekly": "review_weekly",
+}
+
+# ---- 向后兼容：旧 4 段（/report?phase=post 等仍可用）----
 PHASES = ("pre", "intra", "post", "weekly")
 
-# 产物前缀：post 沿用历史名 `review_template`，其余按 phase 区分，避免互相覆盖
 PREFIX: Dict[str, str] = {"post": "review_template", "pre": "review_pre",
                           "intra": "review_intra", "weekly": "review_weekly"}
 
 PHASE_LABEL: Dict[str, str] = {"pre": "盘前", "intra": "盘中", "post": "盘后",
                                "weekly": "周复盘"}
 
+# 段 → 旧 phase（兼容）
+_SEG2PHASE = {
+    "pre": "pre", "auction_live": "pre", "auction_final": "pre",
+    "am": "intra", "midday": "intra", "pm": "intra", "tail": "intra",
+    "close": "post", "after": "post", "overnight": "post", "weekly": "weekly",
+}
 
-def detect_phase(now: Optional[Any] = None) -> str:
-    """按本地时间判定该跑哪个时段（周末→weekly）。
 
-    口径（写死，便于复算）：
-        09:30 前        → pre（盘前/集合竞价）
-        09:30~15:05     → intra（含午休；15:05 前收盘数据未定稿）
-        15:05 后        → post
-        周六/周日       → weekly
+def detect_segment(now: Optional[Any] = None) -> str:
+    """按本地时间判定当前时段（10 段；周末→weekly）。
+
+    口径（写死便于复算）：
+        05:00 前                → overnight（隔夜）
+        05:00–09:15             → pre（盘前）
+        09:15–09:25             → auction_live（竞价·撮合）
+        09:25–09:30             → auction_final（竞价·定盘）
+        09:30–11:30             → am（上午盘中）
+        11:30–13:00             → midday（午间）
+        13:00–14:57             → pm（下午盘中）
+        14:57–15:00             → tail（尾盘竞价）
+        15:00–15:30             → close（收盘定稿）
+        15:30–19:00             → after（盘后数据）
+        19:00 后                → overnight（隔夜）
     """
     import datetime as dt
 
@@ -1065,18 +1112,285 @@ def detect_phase(now: Optional[Any] = None) -> str:
     if t.weekday() >= 5:
         return "weekly"
     m = t.hour * 60 + t.minute
-    if m < 9 * 60 + 30:
+    if m < 5 * 60:
+        return "overnight"
+    if m < 9 * 60 + 15:
         return "pre"
-    if m <= 15 * 60 + 5:
-        return "intra"
-    return "post"
+    if m < 9 * 60 + 25:
+        return "auction_live"
+    if m < 9 * 60 + 30:
+        return "auction_final"
+    if m < 11 * 60 + 30:
+        return "am"
+    if m < 13 * 60:
+        return "midday"
+    if m < 14 * 60 + 57:
+        return "pm"
+    if m < 15 * 60:
+        return "tail"
+    if m < 15 * 60 + 30:
+        return "close"
+    if m < 19 * 60:
+        return "after"
+    return "overnight"
+
+
+def detect_phase(now: Optional[Any] = None) -> str:
+    """向后兼容：10 段 → 旧 4 段（pre / intra / post / weekly）。"""
+    return _SEG2PHASE[detect_segment(now)]
 
 
 def resolve_phase(phase: str = "auto", now: Optional[Any] = None) -> str:
-    """`auto` → 按当前时间判定；其余必须落在 PHASES 内。"""
+    """`auto` → 按当前时间判定；其余必须落在 PHASES 内（旧 4 段接口）。"""
     p = (phase or "auto").strip().lower()
     if p in ("auto", ""):
         return detect_phase(now)
     if p not in PHASES:
         raise ValueError("phase ∈ %s 或 auto" % (PHASES,))
     return p
+
+
+def resolve_segment(phase: str = "auto", now: Optional[Any] = None) -> str:
+    """`auto` → 按当前时间判定 10 段；也可直接传段名或旧 phase（intra→am/post→close）。"""
+    p = (phase or "auto").strip().lower()
+    if p in ("auto", ""):
+        return detect_segment(now)
+    if p in SEGMENTS:
+        return p
+    if p in PHASES:                        # 旧 4 段兼容
+        return {"intra": "am", "post": "close"}.get(p, p)
+    raise ValueError("phase ∈ %s 或 auto" % (SEGMENTS,))
+
+
+def segment_prefix(segment: str) -> str:
+    """段 → 产物文件名前缀（未知段兜底 review_<seg>）。"""
+    return SEGMENT_PREFIX.get(segment, "review_" + str(segment))
+
+
+def build_segment(segment: str = "auto", date: str = "", **kw: Any) -> Dict[str, Any]:
+    """**统一取数入口**：按时段取该时段应有的数据（唯一实现）。
+
+    - `segment="auto"` → detect_segment(now) 自动判定（默认，按键时刻决定）
+    - `segment="<段名>"` → 用户选定该段（如 am / close / after）
+    两者调用同一个 builder，返回结构一致。
+    """
+    seg = resolve_segment(segment)
+    builders = globals().get("SEGMENT_BUILDERS") or {}
+    fn = builders.get(seg) or BUILDERS.get(_SEG2PHASE.get(seg, "post"))
+    if fn is None:
+        raise ValueError("未知时段：%s（可选 %s）" % (segment, SEGMENTS))
+    data = fn(date, **kw)
+    data.setdefault("generated_at", _stamp())
+    data["segment"] = seg
+    data["segment_label"] = SEGMENT_LABEL.get(seg, seg)
+    data.setdefault("phase", _SEG2PHASE.get(seg, "post"))
+    return data
+
+
+# ---------------- 时段视图（新增 6 段：竞价×2 / 午间 / 尾盘 / 盘后数据 / 隔夜） ----------------
+def _prev_pool_codes(date: str, limit: int = 40):
+    """上一交易日涨停股代码（竞价观察对象）——纯库。"""
+    try:
+        from src.data import query
+        hist = [h for h in query.pool_history_list("ths") if h.get("date")]
+        ds = sorted({h["date"] for h in hist if h["date"] < (date or "99999999")})
+        if not ds:
+            return "", []
+        prev = ds[-1]
+        codes = next((h.get("zt_codes") or [] for h in hist if h["date"] == prev), [])
+        return prev, [str(c).zfill(6) for c in list(codes)[:limit]]
+    except Exception:  # noqa: BLE001
+        return "", []
+
+
+def _auction_view(date: str, stage: str) -> Dict[str, Any]:
+    """竞价视图（stage=live 撮合 / final 定盘）：监测昨日涨停股的竞价溢价。"""
+    data: Dict[str, Any] = {"date": date}
+    prev, codes = _prev_pool_codes(date)
+    data["竞价·观察对象"] = (
+        "上一交易日 %s 涨停 %d 只（取前 %d 只做竞价监测）" % (prev or "—", len(codes), len(codes))
+        if codes else "（无上一交易日涨停池）")
+    try:
+        if H.enabled() and codes:
+            rows = H.auction_snapshot(codes, stage=stage) or []
+            data["竞价·快照"] = [{
+                "代码": r.get("code"), "名称": r.get("name"),
+                "竞价涨幅%": r.get("change_pct") if r.get("change_pct") is not None else r.get("pct"),
+                "竞价金额": r.get("amount") or r.get("money"),
+                "未匹配量": r.get("unmatched") or r.get("unmatched_volume"),
+            } for r in rows][:40]
+        else:
+            data["竞价·快照"] = "（未取：官方 Key 未启用或无观察对象）"
+    except Exception as e:  # noqa: BLE001
+        data["竞价·快照"] = _err(e)
+    try:
+        data["竞价·基准"] = H.auction_benchmark() if H.enabled() else "（未取：官方 Key 未启用）"
+    except Exception as e:  # noqa: BLE001
+        data["竞价·基准"] = _err(e)
+    if stage == "final":
+        try:
+            data["竞价·机会筛选"] = H.auction_opportunities(date) if H.enabled() else "（未取）"
+        except Exception as e:  # noqa: BLE001
+            data["竞价·机会筛选"] = _err(e)
+    data["key_info"] = ["竞价看「昨日涨停股溢价」：高开抢筹/低开分歧，决定当日剧本"]
+    data["conclusion"] = "（%s竞价：以 9:25 定盘价与昨日涨停股溢价方向为准）" % (
+        "撮合" if stage == "live" else "定盘")
+    return data
+
+
+def build_auction_live(date: str = "") -> Dict[str, Any]:
+    """09:15–09:25 竞价撮合（stage=live）。"""
+    return _auction_view(date, "live")
+
+
+def build_auction_final(date: str = "") -> Dict[str, Any]:
+    """09:25–09:30 竞价定盘（stage=final）+ 官方竞价机会筛选。"""
+    return _auction_view(date, "final")
+
+
+def build_midday(date: str = "") -> Dict[str, Any]:
+    """午间：上午定稿（池口径家数）+ 连板梯队 + 亏钱效应，给半日小结。"""
+    import datetime as dt
+
+    d = date or dt.datetime.now().strftime("%Y%m%d")
+    data: Dict[str, Any] = {"date": d}
+    pools = None
+    try:
+        if H.enabled():
+            pools = (H.limit_up_pool(d) or [], H.limit_break_pool(d) or [],
+                     H.limit_down_pool(d) or [])
+    except Exception:  # noqa: BLE001  取不到让各段自降级
+        pools = None
+    data["A"] = sec_A_intra(d, pools)
+    data["B"] = sec_B(d, cap=15)
+    e = sec_E(d, pools=pools)
+    if isinstance(e, dict):
+        data["E"] = e
+    data["午间·小结"] = ("上午已收：重点看「涨停家数 / 封板率」是否较昨日同期抬升；"
+                        "13:00 开盘 5 分钟再确认是否延续。")
+    data["key_info"] = _intra_key_info(data)
+    data["conclusion"] = "（午间：以上午定稿家数为主，下午开盘 5 分钟验证方向）"
+    return data
+
+
+def build_tail(date: str = "") -> Dict[str, Any]:
+    """尾盘竞价（仅深市/创业板/科创板/北交所 14:57–15:00；沪市主板无尾盘竞价）。"""
+    import datetime as dt
+
+    d = date or dt.datetime.now().strftime("%Y%m%d")
+    data: Dict[str, Any] = {"date": d}
+    data["尾盘·说明"] = ("尾盘集合竞价仅适用于深市/创业板/科创板/北交所（14:57–15:00，不可撤单）；"
+                        "沪市主板此段仍为连续竞价，收盘价 = 最后一笔连续竞价成交。")
+    try:
+        if H.enabled():
+            rows = H.auction_snapshot([], stage="final") or []
+            data["尾盘·竞价快照"] = rows[:40] if rows else "（该接口按代码查询；可传观察对象后再取）"
+        else:
+            data["尾盘·竞价快照"] = "（未取：官方 Key 未启用）"
+    except Exception as e:  # noqa: BLE001
+        data["尾盘·竞价快照"] = _err(e)
+    try:
+        if H.enabled():
+            up = H.limit_up_pool(d) or []
+            br = H.limit_break_pool(d) or []
+            data["尾盘·涨停/炸板(实时)"] = "涨停 %d 家 ｜ 炸板 %d 家" % (len(up), len(br))
+        else:
+            data["尾盘·涨停/炸板(实时)"] = "（未取）"
+    except Exception as e:  # noqa: BLE001
+        data["尾盘·涨停/炸板(实时)"] = _err(e)
+    data["key_info"] = ["尾盘 3 分钟看「抢筹/砸盘」：收盘价与 14:57 价差反映资金意愿"]
+    data["conclusion"] = "（尾盘：15:00 收盘定稿后再看涨停/炸板定稿数据）"
+    return data
+
+
+def build_after(date: str = "") -> Dict[str, Any]:
+    """盘后数据期：龙虎榜 / 异动解读 / 公告（探测式：未就绪时明确提示）。"""
+    import datetime as dt
+
+    d = date or dt.datetime.now().strftime("%Y%m%d")
+    data: Dict[str, Any] = {"date": d}
+    try:
+        from src.data import query
+        df = query.dragon_tiger_df(d)
+        if df is not None and not df.empty:
+            cols = [c for c in ("code", "name", "reason", "net_buy", "amount")
+                    if c in df.columns]
+            data["盘后·龙虎榜"] = df[cols].head(40).to_dict("records")
+        else:
+            data["盘后·龙虎榜"] = "（未就绪：龙虎榜通常 17:00–19:00 陆续公示，可稍后重开本页）"
+    except Exception as e:  # noqa: BLE001
+        data["盘后·龙虎榜"] = _err(e)
+    try:
+        if H.enabled():
+            rows = H.anomaly_analysis_list() or []
+            data["盘后·异动解读"] = [{
+                "代码": r.get("code"), "名称": r.get("name"),
+                "解读": r.get("reason") or r.get("analysis") or r.get("title"),
+            } for r in rows][:30]
+        else:
+            data["盘后·异动解读"] = "（未取：官方 Key 未启用）"
+    except Exception as e:  # noqa: BLE001
+        data["盘后·异动解读"] = _err(e)
+    data["key_info"] = ["盘后看龙虎榜「机构/游资席位」与公告，判断明日承接力"]
+    data["conclusion"] = "（盘后数据期：龙虎榜/公告陆续定稿，缺失项下次启动会自动回补）"
+    return data
+
+
+def build_overnight(date: str = "") -> Dict[str, Any]:
+    """隔夜：外盘 / 两融 / 基金净值 / 次日交易日。"""
+    import datetime as dt
+
+    d = date or dt.datetime.now().strftime("%Y%m%d")
+    data: Dict[str, Any] = {"date": d}
+    try:
+        from src.data.market_flow import fetch_overseas
+        data["隔夜·外盘"] = fetch_overseas()
+    except Exception as e:  # noqa: BLE001
+        data["隔夜·外盘"] = _err(e)
+    try:
+        from src.data import db, store
+        m = store.load_df(db.get_engine(), "t_margin")
+        if m is not None and not m.empty:
+            data["隔夜·融资融券(近5条)"] = m.tail(5).to_dict("records")
+        else:
+            data["隔夜·融资融券(近5条)"] = "（库内暂无：run_backfill / 20:00 后补齐）"
+    except Exception as e:  # noqa: BLE001
+        data["隔夜·融资融券(近5条)"] = _err(e)
+    try:
+        from src.data import db, store
+        f = store.load_df(db.get_engine(), "t_fund_nav")
+        if f is not None and not f.empty:
+            cols = [c for c in ("fund_code", "nav_date", "unit_nav", "acc_nav")
+                    if c in f.columns]
+            data["隔夜·基金净值(近5条)"] = f[cols].tail(5).to_dict("records")
+        else:
+            data["隔夜·基金净值(近5条)"] = "（库内暂无：净值 20:00 后陆续定稿）"
+    except Exception as e:  # noqa: BLE001
+        data["隔夜·基金净值(近5条)"] = _err(e)
+    try:
+        from src.data import query
+        hist = [h for h in query.pool_history_list("ths") if h.get("date")]
+        nxt = sorted({h["date"] for h in hist if h["date"] > d})
+        data["隔夜·下一交易日"] = (nxt[0] if nxt else "（库内无更晚交易日）")
+    except Exception as e:  # noqa: BLE001
+        data["隔夜·下一交易日"] = _err(e)
+    data["key_info"] = ["隔夜要点：美股/大宗与汇率，决定次日开盘情绪与受益板块"]
+    data["conclusion"] = "（隔夜：20:00 后基金净值/两融陆续定稿，次日 05:00 前外盘收盘）"
+    return data
+
+
+# 段 → builder（build_segment 唯一入口用；未定义段的兜底见 build_segment）
+SEGMENT_BUILDERS = {
+    "pre": build_pre,
+    "auction_live": build_auction_live,
+    "auction_final": build_auction_final,
+    "am": build_intra,
+    "midday": build_midday,
+    "pm": build_intra,
+    "tail": build_tail,
+    "close": build_post,
+    "after": build_after,
+    "overnight": build_overnight,
+    "weekly": build_weekly,
+}
+

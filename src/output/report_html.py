@@ -544,6 +544,7 @@ def _sec_h(h: Any) -> str:
 
 
 _KNOWN = {"date", "key_info", "conclusion", "generated_at", "phase",
+          "segment", "segment_label",
           "recent_days", "recent_ready", "A", "B", "C", "D", "E", "F", "G", "H"}
 
 

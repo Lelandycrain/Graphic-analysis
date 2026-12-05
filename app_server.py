@@ -124,34 +124,34 @@ class Handler(BaseHTTPRequestHandler):
         fresh = (qs.get("fresh") or ["0"])[0] not in ("0", "", "false", "False")
         cached = (qs.get("cached") or ["0"])[0] not in ("0", "", "false", "False")
         try:
-            phase = RB.resolve_phase((qs.get("phase") or ["auto"])[0])
+            seg = RB.resolve_segment((qs.get("phase") or ["auto"])[0])
         except ValueError as e:
             return self._send(400, ("<meta charset='utf-8'><h1>400</h1><p>%s</p>" % e)
                               .encode("utf-8"), "text/html; charset=utf-8")
         out_dir = os.path.join(ROOT, "output")
-        out = os.path.join(out_dir, "%s_%s.html" % (RB.PREFIX[phase], date))
+        prefix = RB.segment_prefix(seg)
+        out = os.path.join(out_dir, "%s_%s.html" % (prefix, date))
         if not fresh and os.path.exists(out) and self._report_is_current(out, REPORT_VERSION):
             age = time.time() - os.path.getmtime(out)
             if cached or age < self.REPORT_TTL:
                 with open(out, "rb") as fh:
                     return self._send(200, fh.read(), "text/html; charset=utf-8")
         kw = {}
-        if phase == "post":
+        if seg == "close":      # 收盘定稿（原 post）
             kw = dict(fast=(qs.get("full") or ["0"])[0] in ("0", "", "false", "False"),
                       with_float=False, max_candidates=20)
         try:
-            data = RB.build(phase, date, **kw)
-            data["phase"] = phase
+            data = RB.build_segment(seg, date, **kw)
             data["recent_days"] = self._recent_days(date)
             # 标出哪些日期已有现成报告（点开秒开），其余会现场生成（30~60 秒）
             data["recent_ready"] = [
                 d for d in data["recent_days"]
                 if self._report_is_current(
-                    os.path.join(out_dir, "%s_%s.html" % (RB.PREFIX[phase], d)),
+                    os.path.join(out_dir, "%s_%s.html" % (prefix, d)),
                     REPORT_VERSION)]
-            RT.save(data, date=date, out_dir=out_dir, prefix=RB.PREFIX[phase])
-            # v7.50：盘后且未禁用时，**后台**把近 5 日都生成好（不阻塞本次响应）
-            if phase == "post" and (qs.get("prefetch") or ["1"])[0] not in ("0", "false", "False"):
+            RT.save(data, date=date, out_dir=out_dir, prefix=prefix)
+            # 收盘定稿且未禁用时，**后台**把近 5 日都生成好（不阻塞本次响应）
+            if seg == "close" and (qs.get("prefetch") or ["1"])[0] not in ("0", "false", "False"):
                 try:
                     import src.web.tasks as _T
                     _T.MANAGER.submit("prefetch_days", date)
