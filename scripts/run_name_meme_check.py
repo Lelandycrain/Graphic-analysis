@@ -40,8 +40,8 @@ def all_a_names(force: bool = False):
     """优先库 t_sec_info；空则缓存 all_a_names.json；再空则新浪抓取。"""
     if not force:
         try:
-            from src.data import compat as _compat
-            d = _compat.all_a_names_list()
+            from src.data import query as _q
+            d = _q.all_a_names_list()
             if len(d) > 3000:
                 return [(x[0], x[1]) for x in d]
         except Exception:  # noqa: BLE001

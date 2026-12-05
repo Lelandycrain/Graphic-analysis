@@ -72,8 +72,8 @@ except H.HithinkError as e:
     try:
         import json
 
-        from src.data import compat as _compat
-        rows = _compat.load_pool_history_list("ths")
+        from src.data import query as _q
+        rows = _q.pool_history_list("ths")
         cur = next((x for x in rows if str(x.get("date")) == D), None)
         pool_n = (cur or {}).get("zt") or 0
     except Exception:  # noqa: BLE001

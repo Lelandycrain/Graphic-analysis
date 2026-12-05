@@ -932,14 +932,52 @@ def get_data(item: str, trade_date, realtime: bool = False):
 
 
 # ================= 启动补齐 =================
-def startup_backfill(max_items: int = 200) -> Dict[str, int]:
-    """扫描 t_fetch_task 里 pending/missing，逐项回补（第 7 步）。"""
+# 启动补齐跳过的「全A/逐股」重型项（由 query 库缺时现场补 _ensure / 定期任务跑）
+_HEAVY = {"daily_snapshot", "financial_statement", "corporate_action",
+          "stock_sector_map", "sector_constituent"}
+
+
+def _recent_trade_days(n: int = 1) -> list:
+    """最近 n 个交易日（来自 t_trade_calendar，<= 今天）；无则用今天。"""
+    try:
+        with _engine().connect() as c:
+            rows = c.execute(text(
+                "SELECT trade_date FROM t_trade_calendar WHERE trade_date <= :t "
+                "ORDER BY trade_date DESC LIMIT :n"),
+                {"t": dt.date.today(), "n": int(max(n, 1))}).fetchall()
+        ds = [r[0] for r in rows]
+        if ds:
+            return ds
+    except Exception:  # noqa: BLE001
+        pass
+    return [dt.date.today()]
+
+
+def startup_backfill(max_items: int = 200, days: int = 1) -> Dict[str, int]:
+    """启动补齐（第 7 步）：
+    ① 对最近 days 个交易日的**轻量预取型数据项**，库缺则取数入库（不阻塞，后台跑）；
+    ② 再补 t_fetch_task 里 pending/missing（历史漏的）。
+    重型全A项（日快照/财报/除复权/成分）不进①，由 query 库缺时 _ensure 现场补。
+    """
+    summary = {"done": 0, "failed": 0, "skipped": 0, "items": 0}
+    for d in _recent_trade_days(days):
+        for item, spec in DATA_ITEMS.items():
+            if spec.get("realtime") or item in _HEAVY:
+                continue
+            summary["items"] += 1
+            if _task_get(d, item) == "fetched":
+                summary["skipped"] += 1
+                continue
+            try:
+                _fetch_and_store(item, d)
+                summary["done"] += 1
+            except Exception:  # noqa: BLE001
+                summary["failed"] += 1
     with _engine().connect() as c:
         rows = c.execute(text(
             "SELECT trade_date, data_item FROM t_fetch_task "
             "WHERE status IN ('pending','missing') ORDER BY trade_date DESC LIMIT :n"),
             {"n": int(max_items)}).fetchall()
-    summary = {"done": 0, "failed": 0, "skipped": 0}
     for td, item in rows:
         if item not in DATA_ITEMS:
             summary["skipped"] += 1

@@ -123,6 +123,32 @@ def main():
     out = "output/news_red_%s.txt" % datetime.now().strftime("%Y%m%d_%H%M")
     io.open(out, "w", encoding="utf-8").write("\n".join(L))
     print("\n".join(L))
+    # 入库（v7.55）：红字→t_news_flash / 财联社→t_cls_telegraph，不再只是 txt 中间产物
+    try:
+        import pandas as pd
+        from src.data import db, store
+        nf, cl = [], []
+        for x in uniq:
+            ms = int(x["ts"]) * 1000
+            dtv = datetime.fromtimestamp(x["ts"])
+            if x["src"] == "同花顺":
+                nid = ((x.get("url") or "").rstrip("/").rsplit("/", 1)[-1].split(".")[0]
+                       or ("ths_%d" % x["ts"]))
+                nf.append({"news_id": nid, "tag_id": None, "title": x["title"], "summary": None,
+                           "create_time_ms": ms, "create_time": dtv,
+                           "encoded_url": x.get("url"), "source": "ths"})
+            else:
+                cid = (x.get("url") or "").rstrip("/").rsplit("/", 1)[-1] or ("cls_%d" % x["ts"])
+                lv = (x.get("tags") or "").split("=")[-1] if "=" in (x.get("tags") or "") else ""
+                cl.append({"cls_id": cid, "level": lv, "title": x["title"], "content": None,
+                           "ts": dtv, "url": x.get("url"), "recommend": None, "source": "cls"})
+        if nf:
+            store.upsert_df(db.get_engine(), "t_news_flash", pd.DataFrame(nf), ("news_id",))
+        if cl:
+            store.upsert_df(db.get_engine(), "t_cls_telegraph", pd.DataFrame(cl), ("cls_id",))
+        print("[入库] 同花顺红字 %d｜财联社 %d" % (len(nf), len(cl)))
+    except Exception as e:  # noqa: BLE001
+        print("[入库跳过] %s" % e)
 
 
 if __name__ == "__main__":

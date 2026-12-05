@@ -105,24 +105,28 @@ def render(data: Mapping[str, Any], fmt: str = "txt") -> str:
 
 
 def save(data: Mapping[str, Any], date: str = "", out_dir: str = "output",
-         prefix: str = "review_template") -> Dict[str, str]:
-    """同时写 `.txt` / `.md` / `.html`，返回 {"txt":..., "md":..., "html":...}。"""
+         prefix: str = "review_template", txt: bool = False) -> Dict[str, str]:
+    """只写 `.html`（默认）；`txt=True` 时额外写 .txt/.md 供调试。返回路径 dict。
+
+    说明：v7.55 起**不再默认产生 txt/md 中间产物**——报告最终载体是单文件 HTML。
+    """
     d = str(date or data.get("date") or "")
     if not d:
         raise ValueError("缺少 date")
     os.makedirs(out_dir, exist_ok=True)
     paths: Dict[str, str] = {}
-    for fmt, ext in (("txt", ".txt"), ("md", ".md")):
-        p = os.path.join(out_dir, "%s_%s%s" % (prefix, d, ext))
-        with io.open(p, "w", encoding="utf-8", newline="") as fh:
-            fh.write(render(dict(data, date=d), fmt=fmt))
-        paths[fmt] = p
+    if txt:  # 仅调试：额外落 txt/md
+        for fmt, ext in (("txt", ".txt"), ("md", ".md")):
+            p = os.path.join(out_dir, "%s_%s%s" % (prefix, d, ext))
+            with io.open(p, "w", encoding="utf-8", newline="") as fh:
+                fh.write(render(dict(data, date=d), fmt=fmt))
+            paths[fmt] = p
     try:
         from src.output.report_html import render_html
         p_html = os.path.join(out_dir, "%s_%s.html" % (prefix, d))
         with io.open(p_html, "w", encoding="utf-8", newline="") as fh:
             fh.write(render_html(dict(data, date=d)))
         paths["html"] = p_html
-    except Exception:  # noqa: BLE001  HTML 失败不影响 txt/md
+    except Exception:  # noqa: BLE001
         pass
     return paths

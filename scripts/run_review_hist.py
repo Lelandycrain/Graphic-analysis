@@ -243,8 +243,8 @@ else:
 try:
     from src.factors.pool_temp import temperature as _temp
 
-    from src.data import compat as _compat
-    _hist = _compat.load_pool_history_list("ths")
+    from src.data import query as _q
+    _hist = _q.pool_history_list("ths")
     if any(x.get("date") == D for x in _hist):
         _r = _temp(_hist, D)
         _parts = _r.get("parts") or {}
