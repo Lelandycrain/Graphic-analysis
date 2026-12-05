@@ -41,8 +41,10 @@ switch ($Mode) {
   }
   'Off' {
     Set-ItemProperty -Path $key -Name ProxyEnable -Value 0
+    Set-ItemProperty -Path $key -Name ProxyServer -Value ''
     _refresh
     Write-Host "[OFF] 系统代理已关闭（恢复直连）"
+    Write-Host "      提示：若浏览器/VS Code/AI 仍报 127.0.0.1:7897，请在 VS Code 里 Ctrl+Shift+P -> Reload Window 重载窗口（客户端会缓存旧代理）。"
   }
   'Status' {
     $p = Get-ItemProperty -Path $key
