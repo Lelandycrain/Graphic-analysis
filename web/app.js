@@ -810,6 +810,20 @@ async function pollBackfill(btn){
   toast('补数仍在进行，稍后再点「手动补数」可查看进度');
 }
 
+const hb = $('#historyBtn');
+if (hb){
+  hb.onclick = async () => {
+    if (!ONLINE){ toast('未连接服务器，先点右上角「连接」'); return; }
+    const v = prompt('补最近几个交易日的数据？（1~120，建议 5~30）', '5');
+    if (v === null) return;
+    const n = Math.max(1, Math.min(120, parseInt(v, 10) || 5));
+    try{
+      await api('/api/backfill?days=' + n, null, 12000);
+      toast('已开始补历史 ' + n + ' 个交易日（后台，可能较久）…');
+      pollBackfill(hb);
+    }catch(e){ toast('补历史失败：' + e.message); }
+  };
+}
 const bfb = $('#backfillBtn');
 if (bfb){
   bfb.onclick = async () => {

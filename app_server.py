@@ -44,6 +44,10 @@ _BACKFILL_STATE = {"started": False, "running": False, "last": None,
                    "segment": None, "days": 1,
                    "started_at": None, "finished_at": None, "error": None}
 
+# 定时触发时刻（本地时间）：收盘定稿 / 隔夜 / 周末资讯
+_SCHEDULE = ((15, 35, "close"), (19, 30, "overnight"), (9, 0, "weekly"))
+_SCHEDULER_STARTED = {"v": False}
+
 
 def _run_backfill(segment=None, days=1):
     """执行一次补齐并记录进度状态（自动/手动共用；后台线程调用）。"""
@@ -263,8 +267,18 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/kinds":
             return self._json({k: v["label"] for k, v in KINDS.items()})
         if path == "/api/backfill":
-            # ?status=1 → 只查进度（running / last / started_at / finished_at）
-            # 否则触发一次补齐（后台线程）；已在下则直接返回 running
+            # ?status=1 → 只查进度；?plan=1 → 看定时计划；否则触发一次补齐
+            if (qs.get("plan") or ["0"])[0] not in ("0", "", "false", "False"):
+                try:
+                    nxt, seg = _next_run()
+                    return self._json({
+                        "ok": True, "scheduler_on": _SCHEDULER_STARTED["v"],
+                        "next_run": nxt.isoformat(timespec="minutes"),
+                        "next_segment": seg,
+                        "schedule": [{"at": "%02d:%02d" % (h, m), "segment": s}
+                                     for h, m, s in _SCHEDULE]})
+                except Exception as e:  # noqa: BLE001
+                    return self._json({"ok": False, "error": str(e)})
             if (qs.get("status") or ["0"])[0] not in ("0", "", "false", "False"):
                 return self._json({"ok": True, **_BACKFILL_STATE})
             seg = (qs.get("segment") or ["auto"])[0].strip().lower()
@@ -429,6 +443,62 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, f.read(), CT.get(ext, "application/octet-stream"))
 
 
+def start_scheduler():
+    """启动**定时补齐**（A）：15:35 收盘定稿 / 19:30 隔夜 / 周六 09:00 周末资讯。
+
+    纯标准库（threading + time），不依赖 cron/依赖包；进程存活期间常驻。
+    """
+    if _SCHEDULER_STARTED["v"]:
+        return
+    _SCHEDULER_STARTED["v"] = True
+    import threading as _th
+    _th.Thread(target=_scheduler_loop, daemon=True).start()
+
+
+def _next_run(now=None):
+    """返回下一次要跑的时间与目标段（交易时段自动跳过周末）。"""
+    import datetime as dt
+
+    now = now or dt.datetime.now()
+    cands = []
+    for h, m, seg in _SCHEDULE:
+        if seg == "weekly":
+            for i in range(0, 8):
+                c = (now + dt.timedelta(days=i)).replace(hour=h, minute=m, second=0,
+                                                        microsecond=0)
+                if c > now and c.weekday() == 5:
+                    cands.append((c, seg))
+                    break
+        else:
+            c = now.replace(hour=h, minute=m, second=0, microsecond=0)
+            if c <= now:
+                c += dt.timedelta(days=1)
+            while c.weekday() >= 5:
+                c += dt.timedelta(days=1)
+            cands.append((c, seg))
+    return min(cands)
+
+
+def _scheduler_loop():
+    import datetime as dt
+    import time as _t
+
+    while True:
+        try:
+            nxt, seg = _next_run()
+            while True:
+                remain = (nxt - dt.datetime.now()).total_seconds()
+                if remain <= 0:
+                    break
+                _t.sleep(min(remain, 600))     # 分段睡：防休眠/改系统时间后错过
+            if not _BACKFILL_STATE.get("running"):
+                import threading as _th
+                _th.Thread(target=_run_backfill, args=(seg, 1), daemon=True).start()
+            _t.sleep(90)
+        except Exception:  # noqa: BLE001
+            _t.sleep(60)
+
+
 def port_in_use(port: int) -> bool:
     """端口是否已有服务在监听（Windows 下 SO_REUSEADDR 会允许双绑，必须先探测）。"""
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -482,6 +552,7 @@ def main() -> None:
         ensure_data(background=True)
     except Exception:  # noqa: BLE001
         pass
+    start_scheduler()          # 定时补齐：15:35 收盘 / 19:30 隔夜 / 周六 09:00
     try:
         srv.serve_forever()
     except KeyboardInterrupt:

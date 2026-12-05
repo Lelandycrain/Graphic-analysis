@@ -236,7 +236,7 @@ def _t_anomaly(d, rows):
 
 
 register("anomaly", "t_anomaly", ("trade_date", "code", "tag_name"),
-         lambda d: hot_anomaly.anomaly_analysis_list(), _t_anomaly)
+         lambda d: hot_anomaly.anomaly_analysis_list(), _t_anomaly, realtime=True)
 
 
 def _t_abnormal_monitor(d, rows):
@@ -756,23 +756,53 @@ register("futures_basis", "t_futures_basis", ("trade_date", "contract_code"),
 
 
 # ================= 宏观：QVIX 期权波动率（akshare） =================
+def _call_with_timeout(fn, timeout: float = 8.0):
+    """在 daemon 线程里调用 fn，最多等 timeout 秒（akshare 内部无超时，容易挂住）。"""
+    import threading as _th
+
+    box: Dict[str, Any] = {}
+
+    def _run():
+        try:
+            box["v"] = fn()
+        except Exception as e:  # noqa: BLE001
+            box["e"] = e
+
+    t = _th.Thread(target=_run, daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        return None                      # 超时：放弃这次（线程为 daemon，不阻塞退出）
+    if "e" in box:
+        raise box["e"]
+    return box.get("v")
+
+
 def _fetch_qvix(d):
+    """QVIX 波动率（akshare）。按函数是否存在逐个尝试；缺函数/超时/上游 502 都跳过。"""
     try:
         import akshare as ak
     except Exception:  # noqa: BLE001
         return []
     out = []
-    pairs = (("50etf", ak.index_option_50etf_qvix),
-             ("300etf", ak.index_option_300etf_qvix),
-             ("1000etf", ak.index_option_1000etf_qvix))
-    for etf, fn in pairs:
+    for name in ("index_option_50etf_qvix", "index_option_300etf_qvix",
+                 "index_option_1000etf_qvix", "index_option_500etf_qvix"):
+        fn = getattr(ak, name, None)
+        if not callable(fn):
+            continue                      # 当前 akshare 版本没这个函数（如 1000etf）
+        etf = name.replace("index_option_", "").replace("_qvix", "")
         try:
-            df = fn()
-        except Exception:  # noqa: BLE001
+            df = _call_with_timeout(fn, timeout=8.0)
+        except Exception:  # noqa: BLE001  上游 502/超时：跳过，下次再试
             continue
+        if df is None or len(df) == 0:
+            continue
+        cols = list(df.columns)
+        c_date = ("date" if "date" in cols else cols[0])
+        c_close = ("close" if "close" in cols else (cols[1] if len(cols) > 1 else None))
         for _, row in df.tail(5).iterrows():
-            out.append({"trade_date": row.get("date"), "etf_type": etf,
-                        "close": row.get("close"), "source": "akshare"})
+            out.append({"trade_date": row.get(c_date), "etf_type": etf,
+                        "close": row.get(c_close), "source": "akshare"})
     return out
 
 
@@ -919,9 +949,14 @@ def _fetch_and_store(item, d):
     try:
         rows = spec["fetch"](d)
         df = spec["transform"](d, rows)
-        store.upsert_df(_engine(), spec["table"], df, spec["unique"])
-        _task_set(d, item, "fetched", source="ths")
-        return df, "fetched"
+        n = 0 if df is None else len(df)
+        if n:
+            store.upsert_df(_engine(), spec["table"], df, spec["unique"])
+            _task_set(d, item, "fetched", source="ths")
+            return df, "fetched"
+        # 空结果：多为「数据未就绪 / 上游暂不可用」——标 missing（下次再试），不伪装成已取
+        _task_set(d, item, "missing")
+        return (df if df is not None else pd.DataFrame()), "empty"
     except Exception as e:  # noqa: BLE001
         code = getattr(e, "code", None)
         status = "unavailable" if code in (3001, 1003) else "missing"
@@ -930,6 +965,27 @@ def _fetch_and_store(item, d):
         except Exception:  # noqa: BLE001
             pass
         raise
+
+
+def save_live(item: str, rows, trade_date) -> int:
+    """把**实时**取到的数据顺手入库（realtime 项不参与预取，但看到就存一份）。
+
+    返回入库行数；非 realtime 项 / 空数据 / 异常都返回 0（不影响调用方）。
+    """
+    spec = DATA_ITEMS.get(item)
+    if not spec or not spec.get("realtime"):
+        return 0
+    try:
+        d = _norm_date(trade_date)
+        df = spec["transform"](d, rows or [])
+        n = 0 if df is None else len(df)
+        if not n:
+            return 0
+        store.upsert_df(_engine(), spec["table"], df, spec["unique"])
+        _task_set(d, item, "fetched", source="live")
+        return n
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 # ================= 统一取数入口 =================

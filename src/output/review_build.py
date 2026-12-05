@@ -1308,14 +1308,35 @@ def build_after(date: str = "") -> Dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         data["盘后·龙虎榜"] = _err(e)
     try:
+        rows = []
         if H.enabled():
-            rows = H.anomaly_analysis_list() or []
+            rows = H.anomaly_analysis_list("LIMIT_UP,SHARP_FALL") or []
+            if not rows:
+                rows = H.anomaly_analysis_list() or []
+            if rows:
+                try:
+                    from src.data import repo as _repo
+                    _repo.save_live("anomaly", rows, d)      # 实时看到就入库（realtime 项）
+                except Exception:  # noqa: BLE001
+                    pass
+        if rows:
             data["盘后·异动解读"] = [{
                 "代码": r.get("code"), "名称": r.get("name"),
                 "解读": r.get("reason") or r.get("analysis") or r.get("title"),
             } for r in rows][:30]
         else:
-            data["盘后·异动解读"] = "（未取：官方 Key 未启用）"
+            # 该接口只给「当日」异动：非当日就读库里已有的 live 快照
+            from src.data import db as _db
+            from src.data import store as _st
+            d_iso = "%s-%s-%s" % (d[:4], d[4:6], d[6:8]) if len(str(d)) == 8 else d
+            df = _st.load_df(_db.get_engine(), "t_anomaly",
+                             "trade_date = :d", {"d": d_iso})
+            if df is not None and not df.empty:
+                cols = [c for c in ("code", "name", "tag_name", "analysis_content")
+                        if c in df.columns]
+                data["盘后·异动解读(库)"] = df[cols].head(30).to_dict("records")
+            else:
+                data["盘后·异动解读"] = "（未取：异动接口只提供「当日」数据；可在交易日盘中/盘后再看）"
     except Exception as e:  # noqa: BLE001
         data["盘后·异动解读"] = _err(e)
     data["key_info"] = ["盘后看龙虎榜「机构/游资席位」与公告，判断明日承接力"]

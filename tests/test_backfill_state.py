@@ -51,3 +51,39 @@ def test_run_backfill_records_error(monkeypatch):
     assert A._BACKFILL_STATE["running"] is False
     assert "db down" in (A._BACKFILL_STATE["error"] or "")
     assert A._BACKFILL_STATE["finished_at"]
+
+
+def test_next_run_slots():
+    """定时触发点：15:35 收盘 / 19:30 隔夜 / 周六 09:00 周末（交易时段跳过周末）。"""
+    import datetime as dt
+
+    # 周五 10:00 → 当天 15:35 close（比 19:30、周六 09:00 都近）
+    nxt, seg = A._next_run(dt.datetime(2026, 12, 4, 10, 0))
+    assert (seg, nxt.hour, nxt.minute, nxt.weekday()) == ("close", 15, 35, 4)
+
+    # 周五 16:00 → 当天 19:30 overnight
+    nxt, seg = A._next_run(dt.datetime(2026, 12, 4, 16, 0))
+    assert (seg, nxt.hour, nxt.minute) == ("overnight", 19, 30)
+
+    # 周五 20:00 → 次日（周六）09:00 weekly 最近
+    nxt, seg = A._next_run(dt.datetime(2026, 12, 4, 20, 0))
+    assert (seg, nxt.weekday(), nxt.hour) == ("weekly", 5, 9)
+
+    # 周日 12:00 → 下周一 15:35 close（跳过周末）
+    nxt, seg = A._next_run(dt.datetime(2026, 12, 6, 12, 0))
+    assert (seg, nxt.weekday(), nxt.hour) == ("close", 0, 15)
+
+    # 周一 10:00 → 当天 15:35 close
+    nxt, seg = A._next_run(dt.datetime(2026, 12, 7, 10, 0))
+    assert (seg, nxt.weekday(), nxt.hour) == ("close", 0, 15)
+
+
+def test_anomaly_is_realtime_not_prefetched():
+    """异动接口只提供「当日」数据 → 注册为 realtime（不参与预取）。"""
+    from src.data import timeframe as tf
+
+    spec = repo.DATA_ITEMS["anomaly"]
+    assert spec.get("realtime") is True
+    # realtime 项会被 startup_backfill 跳过（这里只校验标记，不触发取数）
+    assert tf.SEGMENTS  # 段定义可用
+
