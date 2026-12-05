@@ -303,8 +303,11 @@
   </div>
 </details>
 
-<section class="card" id="holdingsCard">
-  <h2>持仓（手动）</h2>
+<details class="card collapse" id="holdingsCard">
+  <summary>
+    <span>持仓（手动）</span>
+    <span class="tag" id="hSummary">点开编辑</span>
+  </summary>
   <div class="muted" style="font-size:12px;margin-bottom:8px">
     没有纸面成交记录时，在这里录入 <b>你自己的持仓</b>：复盘报告 F 段会用它，同代码以手动为准
     （只影响展示，不动纸面账本）。
@@ -322,7 +325,7 @@
     <button class="ghost" id="hClear" style="flex:1">清空手动</button>
   </div>
   <div class="muted" id="hHint" style="margin-top:8px"></div>
-</section>
+</details>
 
 <section class="card" id="reportCard">
   <h2>复盘报告 · 图文版</h2>

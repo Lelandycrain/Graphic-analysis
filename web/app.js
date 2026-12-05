@@ -672,6 +672,8 @@ function holdHint(extra){
   const hid = holdItems.length - vis;
   el.textContent = `纸面 ${holdPaper.length} 只 ｜ 显示 ${vis} 只` +
     (hid ? ` ｜ 隐藏 ${hid} 只` : '') + (extra ? ' ｜ ' + extra : '');
+  const s = $('#hSummary');
+  if (s) s.textContent = vis ? ('显示 ' + vis + ' 只') : '点开编辑';
 }
 
 async function loadHoldings(){
