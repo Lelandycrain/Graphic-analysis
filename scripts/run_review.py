@@ -39,6 +39,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     ap.add_argument("--prefetch-days", type=int, default=5,
                     help="盘后顺带预生成近 N 日报告（默认 5；0=关闭）")
     ap.add_argument("--skip-days", action="store_true", help="等价 --prefetch-days 0")
+    ap.add_argument("--deep", action="store_true", help="含 M/I/X/FIN 深度段（宏观/产业/执行/财务）")
     ap.add_argument("--open", action="store_true", help="生成后打开 HTML")
     ap.add_argument("--dry-run", action="store_true", help="只打印计划")
     ap.add_argument("--quiet", action="store_true", help="只打印产物路径")
@@ -60,6 +61,8 @@ def run(a: argparse.Namespace) -> int:
     kw = {}
     if phase == "post":
         kw = dict(fast=a.fast, with_float=not a.no_float, max_candidates=a.max_candidates)
+        if a.deep:
+            kw["deep"] = True
     data = RB.build(phase, date, **kw)
     paths = RT.save(data, date=date, out_dir=a.out_dir, prefix=prefix)
 

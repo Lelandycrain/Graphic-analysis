@@ -59,6 +59,161 @@ def _pool_rows(item: str, date: str):
     return df.to_dict("records")
 
 
+def sec_M(date: str = "") -> Dict[str, Any]:
+    """M 层（宏观 M1~M6）：复现主引擎口径 —— M1/M2/M4 占位 N/A、M3 硬约束、M5 日历、M6 外围。
+
+    与旧引擎差异仅：M5 用**动态月末**（旧引擎写死 2026-11-30，属遗留）。
+    """
+    import datetime as _dt
+
+    import pandas as _pd
+    D = date or _dt.datetime.now().strftime("%Y%m%d")
+    out: Dict[str, Any] = {
+        "M1 货币/流动性": "N/A（THS 无公开 M2/DR007 接口）",
+        "M2 信用/社融": "N/A（同上）",
+        "M3 交易制度": "[硬约束] 主板±10%/创业板·科创板±20%/北交所±30%（2026 修订已取消 ST 5%）",
+        "M4 经济周期": "N/A（PMI/PPI 需统计局，本轮未取）",
+    }
+    try:
+        last = (_pd.Timestamp(D) + _pd.offsets.MonthEnd(0)).strftime("%Y%m%d")
+        wd = ("周一", "周二", "周三", "周四", "周五", "周六", "周日")[_pd.Timestamp(D).weekday()]
+        n = len(_pd.bdate_range(D, last)) - 1
+        out["M5 时间日历"] = "%s；距月末 %d 个交易日" % (wd, max(n, 0))
+    except Exception as e:  # noqa: BLE001
+        out["M5 时间日历"] = _err(e)
+    try:
+        from src.data.market_flow import fetch_overseas, format_overseas_line
+        ov = fetch_overseas() or {}
+        line = format_overseas_line(ov) if ov else "（外围无数据）"
+        neg = [v for v in ov.values() if (v.get("pct") or 0) < 0]
+        pref = ("—" if not ov else ("外围偏空" if len(neg) == len(ov)
+                else ("外围偏多" if len(neg) == 0 else "外围分化")))
+        out["M6 外围"] = {"行情": line, "风险偏好": "%d/%d 下跌 → %s" % (len(neg), len(ov), pref)}
+    except Exception as e:  # noqa: BLE001
+        out["M6 外围"] = _err(e)
+    return out
+
+
+def sec_I(date: str = "") -> Dict[str, Any]:
+    """I 层（中观）：I4 指数风格 / I1·I2 行业涨停家数 / I5 概念集中度 / I7 组合体检；I3·I6 N/A。
+
+    数据源：sina index_snapshot（I4）+ query 涨停池 & t_stock_sector_map（I1/I2/I5）+ paper（I7）。
+    注：t_stock_sector_map 的 industry 为 h1/h2/h3 混合（迁移未分层级），行业分布按名称计。
+    """
+    import pandas as pd
+    from collections import Counter
+    out: Dict[str, Any] = {}
+    try:
+        from src.data.sina_quotes import index_snapshot
+        idx = index_snapshot() or {}
+        if idx:
+            strong = sorted(((k, float(v.get("pct") or 0)) for k, v in idx.items()),
+                            key=lambda x: -x[1])
+            out["I4 指数风格"] = " ｜ ".join("%s %+.2f%%" % (k, p) for k, p in strong) + \
+                "（最强 %s）" % (strong[0][0] if strong else "—")
+    except Exception as e:  # noqa: BLE001
+        out["I4 指数风格"] = _err(e)
+    try:
+        from src.data import query
+        pool = query.limit_up_pool_df(date) if date else pd.DataFrame()
+        codes = set(pool["code"].astype(str).str.zfill(6)) if not pool.empty else set()
+        if codes:
+            smap = query.sector_map_df()
+            ind, conc = {}, {}
+            for _, r in smap.iterrows():
+                c = str(r["code"]).zfill(6)
+                if r["type"] == "industry":
+                    ind.setdefault(c, []).append(r["sector_code"])
+                elif r["type"] == "concept":
+                    conc.setdefault(r["sector_code"], set()).add(c)
+            cnt = Counter()
+            for c in codes:
+                for n in ind.get(c, ["未分类"]):
+                    cnt[n] += 1
+            out["I1/I2 行业（涨停家数）"] = "、".join("%s %d" % (k, v) for k, v in cnt.most_common(6))
+            ch = sorted(((n, len(codes & cs), len(cs)) for n, cs in conc.items()),
+                        key=lambda x: -x[1])[:8]
+            out["I5 概念集中度"] = " ｜ ".join(
+                "%s 涨停%d/成分%d=%.0f%%" % (n, h, t, 100 * h / t if t else 0) for n, h, t in ch)
+        else:
+            out["I1/I2 行业"] = "（无涨停池）"
+    except Exception as e:  # noqa: BLE001
+        out["I1/I2 行业"] = _err(e)
+    out["I3/I6"] = "N/A（估值分位、北向·ETF 未取）"
+    try:
+        from src.paper import store as _PS
+        from src.risk.post_attribution import format_report as _fmt
+        closed = _PS.load_closed()
+        eq = _PS.load_equity()
+        if closed or (not eq.empty):
+            out["I7 组合体检"] = " ｜ ".join(
+                x for x in _fmt(closed=closed, equity_curve=(eq if not eq.empty else None)).split("\n")
+                if x.strip())
+        else:
+            out["I7 组合体检"] = "N/A（未建立纸面账户）"
+    except Exception as e:  # noqa: BLE001
+        out["I7 组合体检"] = "N/A（%s）" % type(e).__name__
+    return out
+
+
+def sec_X(date: str = "") -> Dict[str, Any]:
+    """X 层（执行）：X1 情绪/温度 + X4 仓位（复用 pool_temp.temperature + sentiment.classify + config）。"""
+    out: Dict[str, Any] = {}
+    try:
+        from src.data import query
+        pool = query.limit_up_pool_df(date) if date else None
+        if pool is not None and not pool.empty:
+            c = pool["continue_day_cnt"] if "continue_day_cnt" in pool.columns else None
+            lb = int((c >= 2).sum()) if c is not None else 0
+            mb = int(c.max()) if c is not None and c.notna().any() else 0
+            out["X1 情绪"] = "涨停 %d｜连板 %d｜最高 %d 板" % (len(pool), lb, mb)
+    except Exception as e:  # noqa: BLE001
+        out["X1 情绪"] = _err(e)
+    try:
+        from src.config import CONFIG
+        from src.data import query
+        from src.factors.pool_temp import temperature
+        from src.factors.sentiment import classify_cycle_temperature
+        hist = query.pool_history_list("ths")
+        t = temperature(hist, date) if date else {}
+        if t and not t.get("error") and t.get("temperature") is not None:
+            stage = classify_cycle_temperature({
+                "temperature": t.get("temperature"),
+                "temperature_delta": t.get("temperature_delta"),
+                "zhaban_rate": t.get("zhaban_rate")})
+            cap = float(((CONFIG.get("position") or {}).get("cycle_cap") or {}).get(stage, 0) or 0)
+            out["X1 温度"] = "T=%.1f（%s日分位）｜ΔT=%+.1f｜阶段 %s" % (
+                t.get("temperature") or 0, t.get("window") or "?",
+                t.get("temperature_delta") or 0, stage)
+            out["X4 仓位"] = "阶段 %s → cycle_cap %.0f%%（单票≤30%%、单笔风险≤1%%）" % (stage, 100 * cap)
+        else:
+            out["X1 温度"] = "N/A（缺池历史）"
+            out["X4 仓位"] = "阶段 N/A → 仅硬约束：单票≤30%、单笔风险≤1%"
+    except Exception as e:  # noqa: BLE001
+        out["X1 温度"] = _err(e)
+    return out
+
+
+def sec_FIN(date: str = "") -> Dict[str, Any]:
+    """C1~C4 财务/估值（库优先）：fin_metrics（t_financial_indicator）+ 估值快照（t_valuation_snapshot）。"""
+    out: Dict[str, Any] = {}
+    try:
+        from src.data.fin_metrics import load_cache
+        fm = load_cache()
+        out["C1~C4 财务"] = (("覆盖 %d 只（库 t_financial_indicator 优先）" % len(fm))
+                             if fm else "N/A（fin_metrics 空）")
+    except Exception as e:  # noqa: BLE001
+        out["C1~C4 财务"] = _err(e)
+    try:
+        from src.data import db, store
+        pe = store.load_df(db.get_engine(), "t_valuation_snapshot")
+        out["C3 估值"] = (("估值快照 %d 行（t_valuation_snapshot）" % len(pe))
+                          if not pe.empty else "N/A（无估值快照）")
+    except Exception as e:  # noqa: BLE001
+        out["C3 估值"] = _err(e)
+    return out
+
+
 def sec_A(date: str = "") -> Dict[str, Any]:
     """大盘与情绪：指数 / 成交额 / 涨停-封板率-连板（官方 statistics）。"""
     out: Dict[str, Any] = {}
@@ -425,8 +580,8 @@ def sec_H(date: str = "", top: int = 3) -> Any:
 
 
 def build_post(date: str = "", fast: bool = False, with_float: bool = True,
-               max_candidates: int = 60) -> Dict[str, Any]:
-    """盘后：A → H 全量（关键信息/结论由 `summarise` 规则生成）。"""
+               max_candidates: int = 60, deep: bool = False) -> Dict[str, Any]:
+    """盘后：A → H 全量；deep=True 追加 M/I/X/FIN 深度段（关键信息/结论由 summarise 生成）。"""
     data: Dict[str, Any] = {"date": date}
     data["A"] = sec_A(date)
     data["B"] = sec_B(date)
@@ -448,6 +603,11 @@ def build_post(date: str = "", fast: bool = False, with_float: bool = True,
         data["H"] = sec_H(date)
     except Exception as e:  # noqa: BLE001
         data["H"] = _err(e)
+    if deep:
+        data["M"] = sec_M(date)
+        data["I"] = sec_I(date)
+        data["X"] = sec_X(date)
+        data["FIN"] = sec_FIN(date)
     data["key_info"], data["conclusion"] = summarise(data)
     return data
 

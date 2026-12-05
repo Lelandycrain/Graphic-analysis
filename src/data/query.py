@@ -142,6 +142,18 @@ def daily_bar_df(code: str, start: str = "", end: str = "", adjust: str = "forwa
     return df.sort_values("trade_date").reset_index(drop=True)
 
 
+def sector_map_df(type_: str = "") -> pd.DataFrame:
+    """个股→板块映射（type_ 留空=全部；industry/concept/region）。库：t_stock_sector_map。"""
+    where = "type = :t" if type_ else ""
+    return store.load_df(_eng(), "t_stock_sector_map", where, {"t": type_} if type_ else {})
+
+
+def sector_constituent_df(sector_code: str = "") -> pd.DataFrame:
+    """板块成分股（sector_code 留空=全部）。库：t_sector_constituent。"""
+    where = "sector_code = :s" if sector_code else ""
+    return store.load_df(_eng(), "t_sector_constituent", where, {"s": sector_code} if sector_code else {})
+
+
 def news_flash_df(limit: int = 200, date=None) -> pd.DataFrame:
     df = store.load_df(_eng(), "t_news_flash")
     if df.empty:
