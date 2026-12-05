@@ -214,6 +214,56 @@ def sec_FIN(date: str = "") -> Dict[str, Any]:
     return out
 
 
+def sec_TARGET(date: str = "") -> Dict[str, Any]:
+    """C 层标的（逐票）：C6 连板高度/近20日涨停次数 + C5 60日位置分布（库：涨停池+日线+池历史）。
+
+    dev10/dev30 偏离值需基准指数逐票重算，暂 N/A。
+    """
+    import pandas as pd
+    from collections import Counter
+    out: Dict[str, Any] = {}
+    try:
+        from src.data import query
+        pool = query.limit_up_pool_df(date) if date else None
+        if pool is None or pool.empty:
+            return {"C5/C6 标的": "（无涨停池）"}
+        codes = [str(c).zfill(6) for c in pool["code"]]
+        if "continue_day_cnt" in pool.columns:
+            c = pool["continue_day_cnt"].fillna(1).astype(int)
+            out["C6 连板高度分布"] = " ｜ ".join(
+                "%d板 %d" % (k, v) for k, v in sorted(Counter(c).items(), reverse=True))
+            out["C6 连板家数(≥2)"] = int((c >= 2).sum())
+        hist = query.pool_history_list("ths")
+        zt_by_date = {x["date"]: set(x.get("zt_codes") or []) for x in hist if x.get("date")}
+        d = str(date).replace("-", "")[:8]
+        prev = [x for x in sorted(zt_by_date) if x < d][-20:]
+        lu = Counter()
+        for code in codes:
+            n = sum(1 for dd in prev if code in zt_by_date.get(dd, ()))
+            lu["0次" if n == 0 else "1~2次" if n < 3 else "3~4次" if n < 5 else "≥5次"] += 1
+        out["C6 近20日涨停次数"] = " ｜ ".join("%s %d" % (k, v) for k, v in lu.items())
+        pos = []
+        for code in codes:
+            try:
+                df = query.daily_bar_df(code, adjust="forward")
+                if df is not None and len(df) >= 5:
+                    w = df.tail(60)
+                    lo, hi = float(w["low"].min()), float(w["high"].max())
+                    close = float(w["close"].iloc[-1])
+                    pos.append(round(0.0 if hi <= lo else 100 * (close - lo) / (hi - lo), 1))
+            except Exception:  # noqa: BLE001
+                continue
+        if pos:
+            sp = sorted(pos)
+            out["C5 位置(60日)"] = "覆盖 %d｜≥80%% %d｜50~80%% %d｜<20%% %d｜中位 %.0f%%" % (
+                len(pos), sum(1 for x in pos if x >= 80), sum(1 for x in pos if 50 <= x < 80),
+                sum(1 for x in pos if x < 20), sp[len(sp) // 2])
+        out["C5/C6 dev10·dev30"] = "N/A（偏离值需基准指数逐票重算，后续）"
+    except Exception as e:  # noqa: BLE001
+        out["C5/C6 标的"] = _err(e)
+    return out
+
+
 def sec_A(date: str = "") -> Dict[str, Any]:
     """大盘与情绪：指数 / 成交额 / 涨停-封板率-连板（官方 statistics）。"""
     out: Dict[str, Any] = {}
@@ -608,6 +658,7 @@ def build_post(date: str = "", fast: bool = False, with_float: bool = True,
         data["I"] = sec_I(date)
         data["X"] = sec_X(date)
         data["FIN"] = sec_FIN(date)
+        data["TARGET"] = sec_TARGET(date)
     data["key_info"], data["conclusion"] = summarise(data)
     return data
 
