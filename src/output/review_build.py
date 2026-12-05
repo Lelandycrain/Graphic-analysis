@@ -119,18 +119,21 @@ def sec_I(date: str = "") -> Dict[str, Any]:
         codes = set(pool["code"].astype(str).str.zfill(6)) if not pool.empty else set()
         if codes:
             smap = query.sector_map_df()
-            ind, conc = {}, {}
+            h1, h3, conc = {}, {}, {}
             for _, r in smap.iterrows():
                 c = str(r["code"]).zfill(6)
+                lv = r.get("level")
                 if r["type"] == "industry":
-                    ind.setdefault(c, []).append(r["sector_code"])
+                    if lv == "h1":
+                        h1[c] = r["sector_code"]
+                    elif lv == "h3":
+                        h3[c] = r["sector_code"]
                 elif r["type"] == "concept":
                     conc.setdefault(r["sector_code"], set()).add(c)
-            cnt = Counter()
-            for c in codes:
-                for n in ind.get(c, ["未分类"]):
-                    cnt[n] += 1
-            out["I1/I2 行业（涨停家数）"] = "、".join("%s %d" % (k, v) for k, v in cnt.most_common(6))
+            cnt3 = Counter(h3.get(c, "未分类") for c in codes)
+            out["I1/I2 行业(三级 h3)"] = "、".join("%s %d" % (k, v) for k, v in cnt3.most_common(6))
+            cnt1 = Counter(h1.get(c, "未分类") for c in codes)
+            out["I5 一级行业分布(h1)"] = "、".join("%s %d" % (k, v) for k, v in cnt1.most_common(5))
             ch = sorted(((n, len(codes & cs), len(cs)) for n, cs in conc.items()),
                         key=lambda x: -x[1])[:8]
             out["I5 概念集中度"] = " ｜ ".join(
@@ -258,7 +261,47 @@ def sec_TARGET(date: str = "") -> Dict[str, Any]:
             out["C5 位置(60日)"] = "覆盖 %d｜≥80%% %d｜50~80%% %d｜<20%% %d｜中位 %.0f%%" % (
                 len(pos), sum(1 for x in pos if x >= 80), sum(1 for x in pos if 50 <= x < 80),
                 sum(1 for x in pos if x < 20), sp[len(sp) // 2])
-        out["C5/C6 dev10·dev30"] = "N/A（偏离值需基准指数逐票重算，后续）"
+        # dev10/dev30（个股区间涨幅 − 板块基准区间涨幅；截至个股日线库最新日）
+        try:
+            from src.data import db as _db
+            from src.data import store as _store
+            idx_df = _store.load_df(_db.get_engine(), "t_index_daily")
+
+            def _bench(cc):
+                p2, p3 = cc[:2], cc[:3]
+                if p3 in ("600", "601", "603", "605", "688", "689"):
+                    return "000688" if p3 in ("688", "689") else "000002"
+                if p3 in ("300", "301"):
+                    return "399102"
+                if p2 in ("43", "82", "83", "87", "88", "89", "92"):
+                    return "899050"
+                return "399107"
+
+            d10s, d30s = [], []
+            for code in codes:
+                try:
+                    df = query.daily_bar_df(code, adjust="forward")
+                    if df is None or len(df) < 31:
+                        continue
+                    close = df["close"].astype(float).values
+                    bx = idx_df[idx_df["index_code"] == _bench(code)].sort_values("trade_date")
+                    if len(bx) < 31:
+                        continue
+                    bc = bx["close"].astype(float).values
+                    d10s.append(close[-1] / close[-11] - 1 - (bc[-1] / bc[-11] - 1))
+                    d30s.append(close[-1] / close[-31] - 1 - (bc[-1] / bc[-31] - 1))
+                except Exception:  # noqa: BLE001
+                    continue
+            if d10s:
+                s10, s30 = sorted(d10s), sorted(d30s)
+                out["C5/6 dev10 中位(≥100%红线)"] = "%.1f%%（≥100%% %d 家）" % (
+                    100 * s10[len(s10) // 2], sum(1 for x in d10s if x >= 1.0))
+                out["C5/6 dev30 中位(≥200%红线)"] = "%.1f%%（≥200%% %d 家）" % (
+                    100 * s30[len(s30) // 2], sum(1 for x in d30s if x >= 2.0))
+            else:
+                out["C5/6 dev10·dev30"] = "（个股日线不足 31 日，暂无）"
+        except Exception as e:  # noqa: BLE001
+            out["C5/6 dev10·dev30"] = _err(e)
     except Exception as e:  # noqa: BLE001
         out["C5/C6 标的"] = _err(e)
     return out

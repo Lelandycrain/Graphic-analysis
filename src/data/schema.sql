@@ -60,9 +60,10 @@ CREATE TABLE IF NOT EXISTS t_stock_sector_map (
   code        VARCHAR(10) NOT NULL,
   sector_code VARCHAR(16) NOT NULL,
   type        VARCHAR(16) NULL,
+  level       VARCHAR(8)  NULL COMMENT 'industry 层级 h1/h2/h3；concept/region 为空',
   source      VARCHAR(16) NOT NULL DEFAULT 'ths',
   created_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  UNIQUE KEY uk_map (code, sector_code, type)
+  UNIQUE KEY uk_map (code, sector_code, type, level)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
 -- ===================== B. 行情（SC 定稿） =====================
 CREATE TABLE IF NOT EXISTS t_daily_bar (

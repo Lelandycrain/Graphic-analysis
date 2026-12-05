@@ -124,17 +124,20 @@ def mig_concepts():
     rows = []
     for code, v in d.items():
         for c in (v.get("c") or []):
-            rows.append({"code": code, "sector_code": str(c)[:16], "type": "concept", "source": "legacy"})
+            rows.append({"code": code, "sector_code": str(c)[:16], "type": "concept",
+                         "level": None, "source": "legacy"})
         r = v.get("r")
         if r:
-            rows.append({"code": code, "sector_code": str(r)[:16], "type": "region", "source": "legacy"})
+            rows.append({"code": code, "sector_code": str(r)[:16], "type": "region",
+                         "level": None, "source": "legacy"})
         for hk in ("h1", "h2", "h3"):
             h = v.get(hk)
             if h:
-                rows.append({"code": code, "sector_code": str(h)[:16], "type": "industry", "source": "legacy"})
+                rows.append({"code": code, "sector_code": str(h)[:16], "type": "industry",
+                             "level": hk, "source": "legacy"})
     if rows:
         print("concepts:", store.upsert_df(ENG, "t_stock_sector_map", pd.DataFrame(rows),
-                                           ("code", "sector_code", "type")))
+                                           ("code", "sector_code", "type", "level")))
 
 
 def mig_pool_zt():
