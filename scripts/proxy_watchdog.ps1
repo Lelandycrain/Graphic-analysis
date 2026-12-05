@@ -19,6 +19,8 @@
 #>
 param(
   [int]$ProxyPort = 0,
+  [int]$HubPort = 18080,
+  [switch]$NoPreferHub,
   [switch]$DryRun,
   [string]$LogFile = "$env:LOCALAPPDATA\GraphicAnalysis\proxy_watchdog.log"
 )
@@ -27,6 +29,37 @@ $ErrorActionPreference = 'SilentlyContinue'
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
 $p = Get-ItemProperty -Path $key
 if ($null -eq $p) { exit 0 }
+
+# 策略 A（优先）：本地 hub(18080) 存活 → 强制系统代理指向 hub。
+# 这样即使 Clash 的「系统代理」自动开关把它改成 7897，30 秒内也会被纠回；
+# 而 hub 永不掉线（Clash 开→走 Clash，Clash 关→直连），因此不会再出现 ECONNREFUSED。
+$hubAlive = (Get-NetTCPConnection -LocalPort $HubPort -State Listen -ErrorAction SilentlyContinue |
+             Measure-Object).Count -gt 0
+if ($hubAlive -and -not $NoPreferHub) {
+  $want = "127.0.0.1:$HubPort"
+  if ([int]$p.ProxyEnable -ne 1 -or [string]$p.ProxyServer -ne $want) {
+    $stamp = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+    $msg = "[$stamp] hub(18080) 存活 → 系统代理修正为 $want（原 ProxyEnable=$($p.ProxyEnable) ProxyServer=$($p.ProxyServer)）"
+    if ($DryRun) { Write-Host "[DRYRUN] $msg"; exit 0 }
+    Set-ItemProperty -Path $key -Name ProxyEnable -Value 1
+    Set-ItemProperty -Path $key -Name ProxyServer -Value $want
+    try {
+      $sig = '[DllImport("wininet.dll", SetLastError=true)] public static extern bool InternetSetOption(IntPtr h, int o, IntPtr b, int l);'
+      $t = Add-Type -MemberDefinition $sig -Name WinINetHub -Namespace Native -PassThru -ErrorAction Stop
+      if ($t) {
+        [Native.WinINetHub]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null
+        [Native.WinINetHub]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null
+      }
+    } catch { }
+    try {
+      $dir = Split-Path -Parent $LogFile
+      if ($dir -and -not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+      Add-Content -Path $LogFile -Value $msg -Encoding UTF8
+    } catch { }
+    Write-Host $msg
+  }
+  exit 0
+}
 
 # 系统代理未开启 → 无需处理
 if ([int]$p.ProxyEnable -ne 1) { exit 0 }

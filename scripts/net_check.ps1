@@ -20,6 +20,8 @@ Write-Host ("{0,-24}{1}" -f '系统代理 ProxyEnable', $p.ProxyEnable)
 Write-Host ("{0,-24}{1}" -f 'ProxyServer(残留值)', $p.ProxyServer)
 Write-Host ("{0,-24}{1}" -f ("端口 $port 监听"), $alive)
 Write-Host ("{0,-24}{1}" -f 'Clash 相关进程数', $clash)
+$hub = (Get-NetTCPConnection -LocalPort 18080 -State Listen -ErrorAction SilentlyContinue | Measure-Object).Count
+Write-Host ("{0,-24}{1}" -f 'hub 18080 监听', $hub)
 Write-Host ("{0,-24}{1}" -f 'HTTP_PROXY(User)', [Environment]::GetEnvironmentVariable('HTTP_PROXY', 'User'))
 Write-Host ("{0,-24}{1}" -f 'HTTPS_PROXY(User)', [Environment]::GetEnvironmentVariable('HTTPS_PROXY', 'User'))
 Write-Host ("{0,-24}{1}" -f 'HTTP_PROXY(进程)', $env:HTTP_PROXY)
@@ -31,7 +33,11 @@ if (Test-Path $vs) {
 }
 Write-Host ''
 
-if ([int]$p.ProxyEnable -eq 1 -and $alive -eq 0) {
+if ($hub -gt 0 -and [int]$p.ProxyEnable -eq 1 -and [string]$p.ProxyServer -eq '127.0.0.1:18080') {
+  Write-Host '[最佳] 系统代理指向本地 hub(18080)：Clash 开/关都能上网，不会再 ECONNREFUSED' -ForegroundColor Green
+} elseif ($hub -gt 0) {
+  Write-Host '[建议] hub(18080) 在运行，但系统代理未指向它 -> 执行 scripts\proxy_watchdog.ps1（或重启看门狗）' -ForegroundColor Yellow
+} elseif ([int]$p.ProxyEnable -eq 1 -and $alive -eq 0) {
   Write-Host '[问题] 系统代理开着但代理端口无监听 -> 会整体断网' -ForegroundColor Red
   Write-Host '       修复：scripts\net_proxy.ps1 -Off（或双击 proxy_off.bat）' -ForegroundColor Red
 } elseif ([int]$p.ProxyEnable -eq 0 -and $alive -eq 0) {
