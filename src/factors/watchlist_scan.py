@@ -19,11 +19,17 @@ HIST_DIR = os.path.join("data", "cache", "bulk_hist")
 
 
 def load_bars(code: str, hist_dir: str = HIST_DIR):
-    """读本地日线：**优先 `review_bars.load_bars`（只取 `_THS` 前复权）**，再退化到 plain pkl。
+    """读日线：**库优先（t_daily_bar 前复权）** → review_bars（THS 前复权）→ plain pkl。
 
-    背景：`bulk_hist` 里有两代文件 —— `{code}.pkl`（2019-2023 旧）与
-    `{code}_THS{YYYYMMDD}.pkl`（同花顺前复权，较新）。直接读 plain 会把「当前」算成 2023 年。
+    库优先：与「库唯一数据层」一致；库缺时回退 review_bars / bulk_hist pkl。
     """
+    try:
+        from src.data import query as _q
+        df = _q.daily_bar_df(str(code).zfill(6), adjust="forward")
+        if df is not None and len(df) and "trade_date" in df.columns:
+            return df.rename(columns={"trade_date": "date"})
+    except Exception:  # noqa: BLE001
+        pass
     try:
         from src.data.review_bars import load_bars as _rb
         df = _rb(code)

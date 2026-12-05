@@ -142,8 +142,12 @@ def daily_bar_df(code: str, start: str = "", end: str = "", adjust: str = "forwa
     return df.sort_values("trade_date").reset_index(drop=True)
 
 
-def news_flash_df(limit: int = 200) -> pd.DataFrame:
+def news_flash_df(limit: int = 200, date=None) -> pd.DataFrame:
     df = store.load_df(_eng(), "t_news_flash")
     if df.empty:
         return df
-    return df.sort_values("create_time", ascending=False).head(limit).reset_index(drop=True)
+    df = df.sort_values("create_time", ascending=False).reset_index(drop=True)
+    if date is not None:
+        d = _iso(date)
+        df = df[df["create_time"].astype(str).str[:10] == d].reset_index(drop=True)
+    return df.head(limit)

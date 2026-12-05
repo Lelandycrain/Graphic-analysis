@@ -41,6 +41,24 @@ def _pct(x: Any) -> Optional[float]:
         return None
 
 
+def _pool_rows(item: str, date: str):
+    """库优先取池 rows（list[dict]，code→ticker 对齐官方字段）；库缺 query 内自动 repo 补取。"""
+    from src.data import query
+    fn = {"limit_up_pool": query.limit_up_pool_df,
+          "limit_down_pool": query.limit_down_pool_df,
+          "limit_break_pool": query.limit_break_pool_df}.get(item)
+    if fn is None:
+        return []
+    try:
+        df = fn(date)
+    except Exception:  # noqa: BLE001
+        return []
+    if df is None or df.empty:
+        return []
+    df = df.rename(columns={"code": "ticker"})
+    return df.to_dict("records")
+
+
 def sec_A(date: str = "") -> Dict[str, Any]:
     """大盘与情绪：指数 / 成交额 / 涨停-封板率-连板（官方 statistics）。"""
     out: Dict[str, Any] = {}
@@ -58,21 +76,43 @@ def sec_A(date: str = "") -> Dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         out["成交额"] = _err(e)
     try:
-        if not H.enabled():
-            out["涨停/封板率/连板"] = "（未取：未配置官方 API Key）"
-        else:
-            st = H.limit_up_statistics(date) or {}
+        st = None
+        try:  # 库优先：t_limit_up_stat（表列），炸板家数用 zb_count 兜底
+            from src.data import query as _q
+            _sdf = _q.limit_up_stat_df(date)
+            if _sdf is not None and not _sdf.empty:
+                _r = _sdf.iloc[0]
+                _oc = _r.get("open_count")
+                if _oc is None:
+                    _oc = _r.get("zb_count")
+                st = {"limit_up_stock_count": _r.get("zt_count"),
+                      "seal_rate": _r.get("seal_rate"), "open_stock_count": _oc,
+                      "max_board": _r.get("max_board"), "lianban_count": _r.get("lianban_count")}
+        except Exception:  # noqa: BLE001
+            st = None
+        if not st:
+            if not H.enabled():
+                out["涨停/封板率/连板"] = "（未取：库无统计且未配置官方 API Key）"
+                st = {}
+            else:
+                st = H.limit_up_statistics(date) or {}
+        if st:
             zt = st.get("limit_up_stock_count")
             sr = _pct(st.get("seal_rate"))
-            cnt = {x.get("board_level"): int(x.get("stock_count") or 0)
-                   for x in (st.get("page_boards") or [])}
-            lb = sum(cnt.get(k, 0) for k in ("two", "three", "four", "five_plus"))
-            ex = [int(x.get("board_num") or 0) for x in (st.get("exact_boards") or [])]
+            lb = st.get("lianban_count")
+            if lb is None:
+                cnt = {x.get("board_level"): int(x.get("stock_count") or 0)
+                       for x in (st.get("page_boards") or [])}
+                lb = sum(cnt.get(k, 0) for k in ("two", "three", "four", "five_plus"))
+            mb = st.get("max_board")
+            if mb is None:
+                ex = [int(x.get("board_num") or 0) for x in (st.get("exact_boards") or [])]
+                mb = max(ex) if ex else None
             out["涨停/封板率/连板"] = "涨停 %s ｜ 炸板 %s ｜ 封板率 %s ｜ 连板 %s ｜ 最高 %s 板" % (
                 zt if zt is not None else "—",
                 st.get("open_stock_count") if st.get("open_stock_count") is not None else "—",
-                ("%.1f%%" % (sr * 100)) if sr is not None else "—", lb or "—",
-                max(ex) if ex else "—")
+                ("%.1f%%" % (sr * 100)) if sr is not None else "—",
+                lb if lb is not None else "—", mb if mb is not None else "—")
     except Exception as e:  # noqa: BLE001
         out["涨停/封板率/连板"] = _err(e)
     return out
@@ -80,12 +120,14 @@ def sec_A(date: str = "") -> Dict[str, Any]:
 
 def sec_B(date: str = "", cap: int = 30) -> Any:
     """连板梯队：按板数降序、同板按首封时间升序；并给梯队形态。"""
-    if not H.enabled():
-        return "（未取：未配置官方 API Key）"
-    try:
-        rows = H.limit_up_pool(date) or []
-    except Exception as e:  # noqa: BLE001
-        return _err(e)
+    rows = _pool_rows("limit_up_pool", date)   # 库优先（query→repo 现取）
+    if not rows:
+        if not H.enabled():
+            return "（未取：无库数据且未配置官方 API Key）"
+        try:
+            rows = H.limit_up_pool(date) or []
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
     if not rows:
         return "（无数据）"
     rows.sort(key=lambda r: (-int(r.get("continue_day_cnt") or 0),
@@ -150,16 +192,19 @@ def sec_D(fast: bool = False, top: int = 5) -> Dict[str, Any]:
 
 def sec_E(date: str = "", cap: int = 10, pools: Optional[Any] = None) -> Any:
     """亏钱效应：跌停/炸板家数 + 炸板集中题材 + 明细（官方池）。"""
-    if not H.enabled():
-        return "（未取：未配置官方 API Key）"
-    try:
-        if pools:
-            dn, zb = pools[2], pools[1]
-        else:
-            dn = H.limit_down_pool(date) or []
-            zb = H.limit_break_pool(date) or []
-    except Exception as e:  # noqa: BLE001
-        return _err(e)
+    if pools:
+        dn, zb = pools[2], pools[1]
+    else:
+        dn = _pool_rows("limit_down_pool", date)   # 库优先
+        zb = _pool_rows("limit_break_pool", date)
+        if not dn and not zb:
+            if not H.enabled():
+                return "（未取：无库数据且未配置官方 API Key）"
+            try:
+                dn = H.limit_down_pool(date) or []
+                zb = H.limit_break_pool(date) or []
+            except Exception as e:  # noqa: BLE001
+                return _err(e)
     out: Dict[str, Any] = {"跌停": "%d 只" % len(dn), "炸板": "%d 只" % len(zb)}
     reasons: Dict[str, int] = {}
     for r in zb:
@@ -331,34 +376,25 @@ def sec_H(date: str = "", top: int = 3) -> Any:
     import io
     import json
 
-    path = os.path.join("data", "cache", "news_flash", "news_flash_%s.jsonl" % date)
-    used, fallback = date, False
-    if not os.path.exists(path):
-        cands = sorted(glob.glob(os.path.join("data", "cache", "news_flash",
-                                              "news_flash_*.jsonl")), reverse=True)
-        if not cands:
-            return ("（未取：无快讯缓存；先运行 py run.py news_flash %s "
-                    "或 py run.py news_red 24）" % (date or "<date>"))
-        path = cands[0]
-        used = os.path.basename(path)[len("news_flash_"):-len(".jsonl")]
-        fallback = True
+    from src.data import query as _q
     rows = []
+    used, fallback = date, False
     try:
-        with io.open(path, encoding="utf-8") as fh:
-            for ln in fh:
-                ln = ln.strip()
-                if not ln:
-                    continue
-                try:
-                    x = json.loads(ln)
-                except Exception:  # noqa: BLE001
-                    continue
-                t = (x.get("title") or "").strip()
-                if t:
-                    ms = x.get("time_ms") or x.get("create_time_ms") or 0
-                    rows.append((int(ms), t))
+        df = _q.news_flash_df(2000, date) if date else _q.news_flash_df(2000)
     except Exception as e:  # noqa: BLE001
         return _err(e)
+    if df is None or df.empty:      # 当日无 → 回退最近（库最新）
+        try:
+            df = _q.news_flash_df(2000)
+            fallback = bool(date)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+    if df is None or df.empty:
+        return "（未取：库无快讯；先运行 py run.py news_red 24）"
+    for _, r in df.iterrows():
+        t = str(r.get("title") or "").strip()
+        if t:
+            rows.append((int(r.get("create_time_ms") or 0), t))
     if not rows:
         return "（无数据）"
     rows.sort(reverse=True)
@@ -372,7 +408,7 @@ def sec_H(date: str = "", top: int = 3) -> Any:
 
     out: Dict[str, Any] = {}
     note = "" if not fallback else "（当日无快讯，已回退最近一日 %s）" % used
-    out["检索"] = "%s%s" % (os.path.basename(path), note)
+    out["检索"] = "%s%s" % ("库 t_news_flash", note)
     out["统计"] = "去重 %d 条 ｜ S %d ｜ A %d ｜ B %d ｜ C %d" % (
         len(seen), len(buckets["S"]), len(buckets["A"]),
         len(buckets["B"]), len(buckets["C"]))
