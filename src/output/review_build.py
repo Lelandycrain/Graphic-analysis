@@ -640,16 +640,20 @@ def sec_B(date: str = "", cap: int = 30) -> Any:
         except Exception:  # noqa: BLE001
             matched = {}
     table = []
+    amounts: Dict[str, float] = {}
+    if date and ladder:
+        try:
+            amounts = _q.amount_map([str(r.get("ticker") or r.get("code") or "")
+                                     for r in ladder[:cap]], date)
+        except Exception:  # noqa: BLE001
+            amounts = {}
     for r in ladder[:cap]:
         code = str(r.get("ticker") or r.get("code") or "").zfill(6)
         ex = extra.get(code) or {}
         seal = float(r.get("seal_money") or 0)
-        close_v, fs = ex.get("close"), ex.get("free_share")
-        seal_ratio = None
-        if seal and close_v and fs:
-            mcap = float(fs) * float(close_v)
-            if mcap > 0:
-                seal_ratio = seal / mcap * 100.0
+        # 封成比 = 封单金额 ÷ 当日成交额 × 100（用户口径；也可换算封单量÷涨停成交量）
+        amt = amounts.get(code)
+        seal_ratio = (seal / amt * 100.0) if (seal and amt) else None
         hit = (matched.get(code) or [{}])[0]
         table.append({
             "板数": int(r.get("continue_day_cnt") or 1), "代码": code,
@@ -667,8 +671,8 @@ def sec_B(date: str = "", cap: int = 30) -> Any:
                 "断层" if broken else "连续",
                 "、".join("%d板%d家" % (n, dist[n]) for n in hs) or "无2板以上",
                 dist.get(1, 0)),
-            "附加口径": "封成比=封单额/流通市值(东财非限售口径，偏大→封成比偏小)；"
-                        "ratio10/30=偏离红线占比（逐票日线+板块基准重算）",
+            "附加口径": "封成比=封单金额 ÷ 当日成交额 ×100%（%）；"
+                        "ratio10/30=偏离红线占比（逐票日线+板块基准重算，括号内为窗口 n）",
             "明细(2板以上)": table or "（无）"}
 
 
@@ -836,11 +840,15 @@ def sec_D(fast: bool = False, top: int = 10, date: str = "") -> Dict[str, Any]:
                     except Exception:  # noqa: BLE001
                         pass
                 d2 = d2.dropna(subset=[col]) if col in d2.columns else d2
-                d2 = d2.sort_values(col, ascending=False)
-                cols = [c for c in ("code", "name", "reason", col) if c in d2.columns]
-                out["龙虎榜"] = {"净买入Top10": d2[cols].head(10).to_dict("records"),
-                                 "净卖出Top10": d2[cols].tail(10).iloc[::-1].to_dict("records"),
-                                 "口径": "库 t_dragon_tiger（按 net_buy 排序 · %d 行）" % len(d2)}
+                if d2.empty:
+                    out["龙虎榜"] = ("（该日龙虎榜缺净买/净卖额：源字段未提供或已失效，"
+                                     "已尝试按官方字段 net_value 重取）")
+                else:
+                    d2 = d2.sort_values(col, ascending=False)
+                    cols = [c for c in ("code", "name", "reason", col) if c in d2.columns]
+                    out["龙虎榜"] = {"净买入Top10": d2[cols].head(10).to_dict("records"),
+                                     "净卖出Top10": d2[cols].tail(10).iloc[::-1].to_dict("records"),
+                                     "口径": "库 t_dragon_tiger（按 %s 排序 · %d 行）" % (col, len(d2))}
             elif df is not None and not df.empty:
                 out["龙虎榜"] = "（库有数据但缺 net_buy 列，无法按净额排序）"
             else:

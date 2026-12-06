@@ -253,6 +253,31 @@ def bars_recent(codes, end, n: int = 2, adjust: str = "forward") -> dict:
     return out
 
 
+def amount_map(codes, date) -> dict:
+    """某日多只股票的成交额（元）→ {code: amount}（一条 IN 查询）。"""
+    from sqlalchemy import text
+
+    out: dict = {}
+    cs = [str(c).zfill(6) for c in (codes or []) if str(c).strip()]
+    if not cs:
+        return out
+    ph = ",".join(":c%d" % i for i in range(len(cs)))
+    p = {("c%d" % i): c for i, c in enumerate(cs)}
+    p["d"] = _iso(date)
+    sql = text("SELECT code, amount FROM t_daily_bar "
+               "WHERE trade_date = :d AND adjust = 'forward' AND code IN (%s)" % ph)
+    try:
+        with _eng().connect() as c:
+            for code, amt in c.execute(sql, p).fetchall():
+                try:
+                    out[str(code).zfill(6)] = float(amt)
+                except (TypeError, ValueError):
+                    continue
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
 def prev_trade_date(date):
     """上一个交易日（t_trade_calendar）；无则 None。"""
     from sqlalchemy import text
