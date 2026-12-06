@@ -1010,7 +1010,7 @@ def _t_stock_fund(d, rows):
 
 
 register("stock_fund", "t_stock_fund_daily", ("trade_date", "period", "code"),
-         _fetch_stock_fund, _t_stock_fund)
+         _fetch_stock_fund, _t_stock_fund, realtime=True)
 
 
 # ================= 板块涨幅排名每日快照 =================
@@ -1052,7 +1052,7 @@ def _t_sector_rank(d, rows):
 
 
 register("sector_rank", "t_sector_rank_daily", ("trade_date", "tag", "sector_code"),
-         _fetch_sector_rank, _t_sector_rank)
+         _fetch_sector_rank, _t_sector_rank, realtime=True)
 
 
 # ================= 飙升榜（当日实时；与 hot_rank 同表不同 rank_type） =================
@@ -1411,7 +1411,6 @@ _PREFETCH_SEGMENTS: Dict[str, tuple] = {
     # 陆续定稿（探测式）：盘后 / 隔夜 / 周末
     "dragon_tiger": ("after", "overnight", "weekly"),
     "hot_rank": ("after", "overnight", "weekly"),
-    "anomaly": ("after", "overnight", "weekly"),
     "abnormal_monitor": ("after", "overnight", "weekly"),
     # 盘前就要用的：日历 / 新股 / 静态字典
     "ipo_calendar": ("pre", "after", "overnight", "weekly"),
@@ -1430,9 +1429,7 @@ _PREFETCH_SEGMENTS: Dict[str, tuple] = {
     # 自建快照：资金流（历史靠每日落库）、自由流通股本（换手率用）
     "fund_flow": ("close", "after", "overnight", "weekly"),
     "free_float": ("close", "after", "overnight", "weekly"),
-    # 自建快照（本轮新增）
-    "stock_fund": ("close", "after", "overnight", "weekly"),
-    "sector_rank": ("close", "after", "overnight", "weekly"),
+    # 自建快照（本轮新增）：注意 stock_fund/sector_rank 是 realtime（只能当日取）
     "unlock": ("pre", "after", "overnight", "weekly"),
     "holder_change": ("pre", "after", "overnight", "weekly"),
     # 资讯（news_flash）等：不设限制 → 全时段（含周末）都可入库

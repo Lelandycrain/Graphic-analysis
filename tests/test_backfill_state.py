@@ -125,7 +125,10 @@ def test_scheduled_job_close_also_sector_constituent(monkeypatch):
 
     A._scheduled_job("close", 1)
     assert ("seg", "close") in got
-    assert ("items", ("sector_constituent",), "20261204") in got
+    # 收盘档：板块成分 + 两张当日实时快照（板块涨幅 / 个股资金 Top）
+    items_call = next(x for x in got if x[0] == "items")
+    assert items_call[2] == "20261204"
+    assert set(items_call[1]) == {"sector_constituent", "sector_rank", "stock_fund"}
 
     got.clear()
     A._scheduled_job("overnight", 1)

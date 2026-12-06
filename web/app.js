@@ -341,29 +341,46 @@ function renderFeatures(){
   $('#featBody').innerHTML = html;
 }
 
-/* 重型数据项（HEAVY）：按当前日期单独补（全A/全板块，较慢，量力而行） */
-const HEAVY_ITEMS = [
-  ['daily_snapshot', '收盘快照'],
-  ['valuation_snapshot', '估值快照'],
-  ['financial_statement', '财报三表'],
-  ['corporate_action', '除复权'],
-  ['stock_sector_map', '个股板块'],
-  ['sector_constituent', '板块成分']
+/* 补数芯片：HEAVY（全A/全板块，按所选日期）+ 每日快照（实时项 → 服务端自动用最近交易日）
+   [key, 名称, liveOnly(1=仅当日实时), 代价提示] */
+const ITEM_CHIPS = [
+  ['daily_snapshot', '收盘快照', 0, '全A'],
+  ['valuation_snapshot', '估值快照', 0, '全A'],
+  ['financial_statement', '财报三表', 0, '逐股·最慢'],
+  ['corporate_action', '除复权', 0, '逐股'],
+  ['stock_sector_map', '个股板块', 0, '逐股'],
+  ['sector_constituent', '板块成分', 0, '全板块'],
+  ['stock_fund', '个股资金Top', 1, '5档×Top100'],
+  ['sector_rank', '板块涨幅', 1, '814个板块'],
+  ['auction_snapshot', '竞价快照', 1, '观察集≤200'],
+  ['skyrocket', '飙升榜', 1, '日榜'],
+  ['anomaly', '异动原因', 1, '当日'],
+  ['unlock', '限售解禁', 0, '按所选日'],
+  ['holder_change', '增减持', 0, '按所选日']
 ];
 
 function renderItemChips(){
   const w = $('#itemChips');
   if (!w) return;
-  w.innerHTML = HEAVY_ITEMS.map(([k, t]) =>
-    `<button class="chip" data-item="${k}" style="font-size:11.5px">${t}</button>`).join('');
+  w.innerHTML = ITEM_CHIPS.map(([k, t, live, cost]) =>
+    `<button class="chip" data-item="${k}" data-live="${live}" title="${cost}" ` +
+    `style="font-size:11.5px">${t}${live ? '·实时' : ''}</button>`).join('');
   w.querySelectorAll('[data-item]').forEach(b => {
     b.onclick = async () => {
       if (!ONLINE){ toast('未连接服务器，先点右上角「连接」'); return; }
       const k = b.dataset.item;
-      if (!confirm('补「' + b.textContent + '」（全A/全板块，可能几分钟）？\n日期：' + dateState.value)) return;
+      const live = b.dataset.live === '1';
+      const tip = live
+        ? '补「' + b.textContent.replace('·实时', '') + '」（仅当日实时，将写入最近交易日）？'
+        : '补「' + b.textContent + '」（' + (b.title || '') + '，可能几分钟）？\n日期：' + dateState.value;
+      if (!confirm(tip)) return;
+      const q = live ? ('/api/backfill?items=' + encodeURIComponent(k))
+                     : ('/api/backfill?items=' + encodeURIComponent(k) + '&date=' + dateArg());
       try{
-        await api('/api/backfill?items=' + encodeURIComponent(k) + '&date=' + dateArg(), null, 15000);
-        toast('已开始补「' + b.textContent + '」…');
+        const r = await api(q, null, 15000);
+        const it = (r && r.items && r.items[k]) || {};
+        if (it.error){ toast('未执行：' + it.error); return; }
+        toast('已开始补「' + b.textContent.replace('·实时', '') + '」…');
         pollBackfill(b);
       }catch(e){ toast('失败：' + e.message); }
     };
@@ -828,9 +845,23 @@ async function pollBackfill(btn){
         btn.textContent = '⏳ 补数中…' + (i * 2) + 's';
       } else {
         const l = s.last || {};
-        const msg = s.error ? ('补数失败：' + s.error)
-          : ('补数完成 · done ' + (l.done || 0) + ' / skipped ' + (l.skipped || 0) +
-             ' / failed ' + (l.failed || 0) + (l.segment ? '（' + l.segment + '）' : ''));
+        let msg;
+        if (s.error){
+          msg = '补数失败：' + s.error;
+        } else if (l.items && typeof l.items === 'object'){
+          const l2 = l.items;
+          const errs = Object.keys(l2).filter(k => l2[k] && l2[k].error);
+          const parts = Object.keys(l2).filter(k => l2[k] && l2[k].rows !== undefined)
+            .map(k => k + ' ' + l2[k].rows);
+          msg = '补数完成' + (parts.length ? (' · ' + parts.join(' / ')) : '') +
+                (errs.length ? (' ｜ 失败：' + errs.join(',') +
+                                '（' + (l2[errs[0]].error || '') + '）') : '');
+        } else if (l.done !== undefined){
+          msg = '补数完成 · done ' + (l.done || 0) + ' / skipped ' + (l.skipped || 0) +
+                ' / failed ' + (l.failed || 0) + (l.segment ? '（' + l.segment + '）' : '');
+        } else {
+          msg = '补数完成';
+        }
         toast(msg);
         btn.textContent = old; btn.disabled = false;
         return;

@@ -26,8 +26,6 @@ def test_registered_in_db():
 
 def test_prefetch_segments_cover_new_items():
     expect = {
-        "stock_fund": ("close", "after", "overnight", "weekly"),
-        "sector_rank": ("close", "after", "overnight", "weekly"),
         "unlock": ("pre", "after", "overnight", "weekly"),
         "holder_change": ("pre", "after", "overnight", "weekly"),
     }
@@ -35,6 +33,13 @@ def test_prefetch_segments_cover_new_items():
         assert repo._PREFETCH_SEGMENTS.get(item) == segs, item
         for s in segs:
             assert s in TF.SEGMENTS
+    # 当日实时项：不进预取（由 09:26 / 15:35 定时 dump）
+    # 注：auction_snapshot 保留「竞价两段」的就绪标记，但 realtime=True 仍会被预取层跳过
+    for it in ("stock_fund", "sector_rank", "auction_snapshot", "anomaly", "skyrocket"):
+        assert repo.DATA_ITEMS[it].get("realtime") is True, it
+        assert it in repo.LIVE_ONLY, it
+    for it in ("stock_fund", "sector_rank", "anomaly", "skyrocket"):
+        assert it not in repo._PREFETCH_SEGMENTS, it
 
 
 def test_stock_fund_transform():

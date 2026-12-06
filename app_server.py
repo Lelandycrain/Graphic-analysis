@@ -93,10 +93,11 @@ def _run_items_backfill(items, date=None):
             d_latest = dt.datetime.now().strftime("%Y%m%d")
         if not d:
             d = d_latest          # 未指定日期 → 最近交易日（不是"今天"，周末也正确）
+        today = dt.datetime.now().strftime("%Y%m%d")
         for it in wanted:
             try:
-                if it in repo.LIVE_ONLY and d != d_latest:
-                    res[it] = {"error": "仅当日实时（最近交易日 %s），不能写入 %s" % (d_latest, d)}
+                if it in repo.LIVE_ONLY and d != today:
+                    res[it] = {"error": "仅当日实时（今天 %s），不能写入 %s" % (today, d)}
                     _BACKFILL_STATE["items"] = dict(res)
                     continue
                 spec = repo.DATA_ITEMS.get(it) or {}
@@ -336,7 +337,8 @@ class Handler(BaseHTTPRequestHandler):
                 from src.data import repo as _r
                 if items_raw in ("list", "__list__"):
                     return self._json({"ok": True, "items": sorted(_r.DATA_ITEMS),
-                                       "heavy": sorted(_r._HEAVY)})
+                                       "heavy": sorted(_r._HEAVY),
+                                       "live_only": sorted(_r.LIVE_ONLY)})
                 names = [x.strip() for x in items_raw.split(",") if x.strip()]
                 bad = [x for x in names if x not in _r.DATA_ITEMS]
                 if bad:
@@ -569,7 +571,8 @@ def _scheduled_job(seg, days=1):
         from src.data import repo
         d = repo._recent_trade_days(1)[0]
         d = d.strftime("%Y%m%d") if hasattr(d, "strftime") else str(d).replace("-", "")
-        _run_items_backfill(["sector_constituent"], d)
+        # 收盘档：板块成分（HEAVY）+ 两张「当日实时」快照（板块涨幅、个股资金 Top）
+        _run_items_backfill(["sector_constituent", "sector_rank", "stock_fund"], d)
     except Exception:  # noqa: BLE001
         pass
 
