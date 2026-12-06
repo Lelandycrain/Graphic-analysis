@@ -44,6 +44,9 @@ padding:5px 12px;text-decoration:none;backdrop-filter:blur(2px)}
 padding:5px 12px;border-radius:16px}
 .toc a:hover{background:rgba(255,255,255,.28)}
 section{margin-top:30px;scroll-margin-top:14px}
+.tbl-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:8px}
+.tbl-scroll table{min-width:660px}
+.news{max-width:220px;white-space:normal;font-size:11.5px;color:#5b6675}
 h2{font-size:19px;color:var(--accent);border-left:5px solid var(--accent2);padding-left:12px;
 margin-bottom:16px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 h2 small{font-size:12px;color:var(--sub);font-weight:400;margin-left:auto}
@@ -322,18 +325,25 @@ def _sec_b(b: Any) -> str:
                     '<div class="co"><b>%d 家</b><br>%s</div></div>'
                     % (cls, n, len(items), _e(names)))
     chain = '<div class="chain">%s</div>' % '<div class="arrow">→</div>'.join(segs) if segs else ""
-    head = "<tr><th>板数</th><th>代码</th><th>名称</th><th>题材</th><th>首封</th><th class=\"num\">封单(亿)</th></tr>"
+    head = ("<tr><th>板数</th><th>代码</th><th>名称</th><th>题材</th><th>首封</th>"
+            "<th class=\"num\">封单(亿)</th><th class=\"num\">封成比%</th>"
+            "<th class=\"num\">ratio10</th><th class=\"num\">ratio30</th><th>资讯</th></tr>")
     body = "".join(
         "<tr><td class=\"%s\">%s</td><td>%s</td><td class=\"%s\">%s</td><td>%s</td><td>%s</td>"
-        "<td class=\"num\">%s</td></tr>"
+        "<td class=\"num\">%s</td><td class=\"num\">%s</td><td class=\"num\">%s</td>"
+        "<td class=\"num\">%s</td><td class=\"news\">%s</td></tr>"
         % (UP, _e(r.get("板数")), _e(r.get("代码")), UP, _e(r.get("名称")),
-           _e(r.get("题材")), _e(r.get("首封")), _e(r.get("封单(亿)")))
+           _e(r.get("题材")), _e(r.get("首封")), _e(r.get("封单(亿)")),
+           _e(r.get("封成比%")), _e(r.get("ratio10")), _e(r.get("ratio30")),
+           _e(r.get("资讯") or "—"))
         for r in rows[:20])
     shape = b.get("梯队形态")
     note = '<div class="note">梯队形态：%s</div>' % _e(shape) if shape else ""
+    if b.get("附加口径"):
+        note += '<div class="note">口径：%s</div>' % _e(b.get("附加口径"))
     small = "%d 只（2 板以上）" % len(rows) if rows else ""
-    return _section("b", "B 连板梯队与龙头", small,
-                    chain + ("<table>%s%s</table>" % (head, body) if rows else "") + note)
+    tbl = ('<div class="tbl-scroll"><table>%s%s</table></div>' % (head, body)) if rows else ""
+    return _section("b", "B 连板梯队与龙头", small, chain + tbl + note)
 
 
 def _pair_table(items: Sequence[Mapping[str, Any]]) -> str:
@@ -395,6 +405,19 @@ def _sec_d(d: Any) -> str:
                          '</div>' % (' style="margin-top:14px"' if no > 1 else "", no, title,
                                      "".join(rows)))
             no += 1
+    lhb = d.get("龙虎榜")
+    if isinstance(lhb, list) and lhb:
+        heads = [h for h in ("code", "name", "reason", "net_buy", "amount")
+                 if h in lhb[0]][:6] or list(lhb[0].keys())[:6]
+        th = "".join("<th>%s</th>" % _e(h) for h in heads)
+        tb = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % _e(r.get(h)) for h in heads)
+                     for r in lhb[:20])
+        parts.append('<div class="stage" style="margin-top:14px"><div class="stage-hd">'
+                     '<div class="stage-no">%d</div><div class="t">龙虎榜 %s</div></div>'
+                     '<div class="tbl-scroll"><table><tr>%s</tr>%s</table></div></div>'
+                     % (no, _e(d.get("龙虎榜-口径") or ""), th, tb))
+    elif isinstance(lhb, str):
+        parts.append('<div class="note">龙虎榜：%s</div>' % _e(lhb))
     return _section("d", "D 资金面与龙虎榜", "即时 / 3 / 5 / 10 / 20 日", "".join(parts))
 
 
@@ -413,30 +436,55 @@ def _sec_e(e: Any) -> str:
     note = ""
     if not e.get("炸板集中题材") and rows:
         note = '<div class="note">官方炸板池无「题材」字段，排序按开板次数，不按题材聚类。</div>'
+    hui = [r for r in (e.get("盘中回落Top10") or []) if isinstance(r, dict)]
+    extra = ""
+    if hui:
+        head2 = ('<tr><th>代码</th><th>名称</th><th class="num">最大涨幅%</th>'
+                 '<th class="num">收盘涨幅%</th><th class="num">回落%</th></tr>')
+        body2 = "".join('<tr><td>%s</td><td>%s</td><td class="num">%s</td>'
+                        '<td class="num">%s</td><td class="num down">%s</td></tr>'
+                        % (_e(r.get("代码")), _e(r.get("名称")), _e(r.get("最大涨幅%")),
+                           _e(r.get("收盘涨幅%")), _e(r.get("回落%"))) for r in hui)
+        extra = ('<div class="stage" style="margin-top:14px"><div class="stage-hd">'
+                 '<div class="stage-no">2</div><div class="t">盘中回落 Top10（最高涨幅−收盘涨幅）</div>'
+                 '</div><div class="tbl-scroll"><table>%s%s</table></div></div>' % (head2, body2))
     small = "%s · %s" % (e.get("跌停") or "", e.get("炸板") or "")
-    return _section("e", "E 亏钱效应与风险排查", small, risk + table + note)
+    return _section("e", "E 亏钱效应与风险排查", small, risk + table + note + extra)
 
 
 def _sec_c(c: Any) -> str:
     if not isinstance(c, dict) or not c:
         return _empty_section("C 主线题材与板块强度", c)
     parts: List[str] = []
+    if c.get("口径"):
+        parts.append('<div class="note">口径：%s</div>' % _e(c.get("口径")))
     read = c.get("读法")
     if read:
         parts.append('<div class="driver"><b>读法：</b>%s</div>' % _md(read))
+
+    def chips_num(items, cls=""):
+        return "".join('<div class="cat %s"><div class="n">%s</div><div class="p">%s 家</div></div>'
+                       % (cls, _e(x.get("名称")), _e(x.get("涨停家数")))
+                       for x in (items or []))
+
     con = c.get("概念")
     if isinstance(con, dict):
         def chips(items, cls=""):
             return "".join('<div class="cat %s"><div class="n">%s</div><div class="p">%s</div></div>'
                            % (cls, _e(x.get("名称")), _signed(x.get("涨跌幅%")))
                            for x in (items or []))
-        up = chips(con.get("涨幅Top"))
-        dn = chips(con.get("跌幅Top"), "dn")
-        parts.append('<div class="stage"><div class="stage-hd"><div class="stage-no">1</div>'
-                     '<div class="t">概念 Top10 / 跌幅 Top5</div></div>'
-                     '<div class="cats">%s</div><div class="cats" style="margin-top:8px">%s</div>'
-                     '</div>' % (up, dn))
-    else:
+        if con.get("家数Top") is not None:
+            parts.append('<div class="stage"><div class="stage-hd"><div class="stage-no">1</div>'
+                         '<div class="t">概念 · 涨停家数 Top</div></div>'
+                         '<div class="cats">%s</div></div>' % chips_num(con.get("家数Top")))
+        else:
+            up = chips(con.get("涨幅Top"))
+            dn = chips(con.get("跌幅Top"), "dn")
+            parts.append('<div class="stage"><div class="stage-hd"><div class="stage-no">1</div>'
+                         '<div class="t">概念 Top10 / 跌幅 Top5</div></div>'
+                         '<div class="cats">%s</div><div class="cats" style="margin-top:8px">%s</div>'
+                         '</div>' % (up, dn))
+    elif isinstance(con, str):
         parts.append('<div class="stage"><div class="stage-hd"><div class="stage-no">1</div>'
                      '<div class="t">概念</div></div><div class="risk">%s</div></div>' % _e(con))
     tables: List[str] = []
@@ -444,10 +492,19 @@ def _sec_c(c: Any) -> str:
     for key, title in (("行业", "行业 Top10 / 跌幅 Top5"), ("特色指数", "特色指数 Top10")):
         d = c.get(key)
         if isinstance(d, dict):
-            items = list(d.get("涨幅Top") or []) + list(d.get("跌幅Top") or [])
-            tables.append('<div class="stage"><div class="stage-hd"><div class="stage-no">%d</div>'
-                          '<div class="t">%s</div></div>%s</div>'
-                          % (no, title, _pair_table(items)))
+            if d.get("家数Top") is not None:
+                items = list(d.get("家数Top") or [])
+                body = "".join('<tr><td>%s</td><td class="num">%s</td></tr>'
+                               % (_e(x.get("名称")), _e(x.get("涨停家数"))) for x in items)
+                tables.append('<div class="stage"><div class="stage-hd"><div class="stage-no">%d</div>'
+                              '<div class="t">%s（涨停家数）</div></div>'
+                              '<table><tr><th>名称</th><th class="num">涨停家数</th></tr>%s</table>'
+                              '</div>' % (no, title, body))
+            else:
+                items = list(d.get("涨幅Top") or []) + list(d.get("跌幅Top") or [])
+                tables.append('<div class="stage"><div class="stage-hd"><div class="stage-no">%d</div>'
+                              '<div class="t">%s</div></div>%s</div>'
+                              % (no, title, _pair_table(items)))
             no += 1
         elif isinstance(d, str):
             tables.append('<div class="stage"><div class="stage-hd"><div class="stage-no">%d</div>'

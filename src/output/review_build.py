@@ -323,21 +323,84 @@ def sec_TARGET(date: str = "") -> Dict[str, Any]:
 
 
 def sec_A(date: str = "") -> Dict[str, Any]:
-    """大盘与情绪：指数 / 成交额 / 涨停-封板率-连板（官方 statistics）。"""
+    """大盘与情绪：指数 / 成交额 / 涨停-封板率-连板。
+
+    指数与成交额：**库优先**（t_index_daily / t_daily_bar 可历史复算），
+    库缺才退回实时接口，并在文案里标注「实时」——不拿最新数据冒充所选日期。
+    """
     out: Dict[str, Any] = {}
-    try:
-        idx = index_snapshot() or {}
-        if idx:
-            out["指数"] = " ｜ ".join("%s %+.2f%%" % (k, float(v.get("pct") or 0))
-                                     for k, v in idx.items())
-    except Exception as e:  # noqa: BLE001
-        out["指数"] = _err(e)
-    try:
-        amt = index_amount() or {}
-        if amt.get("total"):
-            out["成交额"] = "沪深京 %.0f 亿（沪深 %.0f 亿）" % (amt["total"], amt.get("hs") or 0)
-    except Exception as e:  # noqa: BLE001
-        out["成交额"] = _err(e)
+    main_idx = (("000001", "上证"), ("399001", "深成"), ("399006", "创业板"),
+                ("000300", "沪深300"), ("899050", "北证50"))
+    got_idx = False
+    is_hist = False
+    if date:
+        try:
+            import datetime as _dt
+            is_hist = str(date) != _dt.datetime.now().strftime("%Y%m%d")
+        except Exception:  # noqa: BLE001
+            is_hist = False
+    if date:
+        try:
+            from src.data import repo as _repo
+            _repo.ensure_index_day(date)          # 库缺该日 → 现场补一次
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            from src.data import query as _q
+            idf = _q.index_daily_all()
+            if idf is not None and not idf.empty:
+                idf = idf.copy()
+                idf["d"] = idf["trade_date"].astype(str).str.replace("-", "")
+                d = str(date)
+                parts = []
+                for code, nm in main_idx:
+                    sub = idf[idf["index_code"] == code]
+                    if sub.empty:
+                        continue
+                    prev = sub[sub["d"] < d].sort_values("d")["close"].tail(1)
+                    cur = sub[sub["d"] == d]["close"].tail(1)
+                    if prev.empty or cur.empty:
+                        continue
+                    p0, p1 = float(prev.iloc[0]), float(cur.iloc[0])
+                    if not p0 or not p1 or p1 == p0:
+                        continue
+                    parts.append("%s %+.2f%%" % (nm, (p1 / p0 - 1) * 100))
+                if parts:
+                    out["指数"] = " ｜ ".join(parts) + "（库 t_index_daily · %s）" % d
+                    got_idx = True
+        except Exception as e:  # noqa: BLE001
+            out["指数(库)"] = _err(e)
+    if not got_idx:
+        if is_hist:
+            out["指数"] = ("（未取：所选 %s 的指数未入库（t_index_daily 缺该日）——"
+                           "历史日期不拿实时指数替代）" % date)
+        else:
+            try:
+                idx = index_snapshot() or {}
+                if idx:
+                    out["指数"] = " ｜ ".join("%s %+.2f%%" % (k, float(v.get("pct") or 0))
+                                             for k, v in idx.items()) + "（实时）"
+            except Exception as e:  # noqa: BLE001
+                out["指数"] = _err(e)
+    amt_db = None
+    if date:
+        try:
+            from src.data import query as _q
+            amt_db = _q.amount_by_date(date)
+        except Exception:  # noqa: BLE001
+            amt_db = None
+    if amt_db:
+        out["成交额"] = "全A %.0f 亿（库 t_daily_bar · %s）" % (amt_db / 1e8, date)
+    elif is_hist:
+        out["成交额"] = "（未取：所选 %s 成交额未入库（t_daily_bar 缺该日））" % date
+    else:
+        try:
+            amt = index_amount() or {}
+            if amt.get("total"):
+                out["成交额"] = "沪深京 %.0f 亿（沪深 %.0f 亿）（实时）" % (
+                    amt["total"], amt.get("hs") or 0)
+        except Exception as e:  # noqa: BLE001
+            out["成交额"] = _err(e)
     try:
         st = None
         try:  # 库优先：t_limit_up_stat（表列），炸板家数用 zb_count 兜底
@@ -381,6 +444,114 @@ def sec_A(date: str = "") -> Dict[str, Any]:
     return out
 
 
+def _bench_of(code: str) -> str:
+    """按板块给偏离基准指数（与 sec_TARGET 同口径）。"""
+    p3 = code[:3]
+    if p3 in ("688", "689"):
+        return "000688"
+    if p3 in ("300", "301"):
+        return "399102"
+    if p3 in ("600", "601", "603", "605"):
+        return "000002"
+    if code[:2] in ("43", "83", "87", "88", "89", "92"):
+        return "899050"
+    return "399107"
+
+
+def _b_extra(codes: List[str], date: str) -> Dict[str, Dict[str, Any]]:
+    """B 段附加列：ratio10/ratio30（逐票偏离红线重算）+ 收盘价/自由流通股本（算封成比）。"""
+    from src.data import query as _q
+    from src.factors import dev_windows as DW
+
+    out: Dict[str, Dict[str, Any]] = {}
+    if date:
+        try:
+            from src.data import repo as _repo
+            _repo.ensure_index_day(date)          # 该日指数缺 → 补一次（ratio 依赖基准）
+        except Exception:  # noqa: BLE001
+            pass
+    idx = _q.index_daily_all()
+    if idx is not None and not idx.empty:
+        idx = idx.copy()
+        idx["d"] = idx["trade_date"].astype(str).str.replace("-", "")
+    fmap: Dict[str, float] = {}
+    if date:
+        ff = _q.free_float_df(date)
+        if ff is not None and not ff.empty:
+            for _, r in ff.iterrows():
+                try:
+                    v = float(r.get("free_share"))
+                except (TypeError, ValueError):
+                    continue
+                if v > 0:
+                    fmap[str(r["code"]).zfill(6)] = v
+    missing = [str(c).zfill(6) for c in codes if str(c).zfill(6) not in fmap]
+    if date and missing:
+        # 库缺 → 东财 F10 补（有界、多线程），并顺手入库
+        try:
+            from concurrent.futures import ThreadPoolExecutor
+
+            from src.data import free_float as FF
+            from src.data import repo as _repo
+
+            def _one(c):
+                try:
+                    v, _b = FF.free_shares(c, prefer="em")
+                    return c, v
+                except Exception:  # noqa: BLE001
+                    return c, None
+
+            got: Dict[str, float] = {}
+            with ThreadPoolExecutor(max_workers=8) as ex:
+                for c, v in ex.map(_one, missing[:40]):
+                    if v:
+                        got[c] = float(v)
+            if got:
+                fmap.update(got)
+                rows = [{"trade_date": date, "code": c, "free_share": int(v),
+                         "source": "em_free"} for c, v in got.items()]
+                try:
+                    _repo.save_item_rows("free_float", rows, date)
+                except Exception:  # noqa: BLE001
+                    pass
+        except Exception:  # noqa: BLE001
+            pass
+    series: Dict[str, list] = {}
+    if date:
+        try:
+            series = _q.bars_recent([str(x).zfill(6) for x in codes], date, n=45)
+        except Exception:  # noqa: BLE001
+            series = {}
+    for c in codes:
+        code = str(c).zfill(6)
+        seq = series.get(code) or []
+        if len(seq) < 31:
+            out[code] = {"close": (float(seq[-1][2]) if seq and seq[-1][2] else None),
+                         "free_share": fmap.get(code)}
+            continue
+        cal = [str(r[0])[:10].replace("-", "") for r in seq]
+        closes = {d: float(r[2]) for d, r in zip(cal, seq) if r[2] is not None}
+        bench = _bench_of(code)
+        bx = idx[idx["index_code"] == bench] if (idx is not None and not idx.empty) else None
+        bmap = ({str(r["d"]): float(r["close"]) for _, r in bx.iterrows()}
+                if bx is not None and not bx.empty else {})
+        cal2 = [d for d in cal if d in bmap]
+        if len(cal2) < 31:
+            out[code] = {"close": float(df["close"].iloc[-1]), "free_share": fmap.get(code)}
+            continue
+        idx_closes = {d: bmap[d] for d in cal2}
+        end_d = date if (date and date in cal2) else cal2[-1]
+        try:
+            wins = DW.dev_windows(closes, idx_closes, cal2, end_d, windows=range(3, 31))
+            rl = DW.red_line(wins)
+        except Exception:  # noqa: BLE001
+            rl = {}
+        out[code] = {"ratio10": rl.get("ratio10"), "ratio30": rl.get("ratio30"),
+                     "level": rl.get("level"), "close": float(closes.get(cal[-1]) or 0) or None,
+                     "free_share": fmap.get(code)}
+    return out
+
+
 def sec_B(date: str = "", cap: int = 30) -> Any:
     """连板梯队：按板数降序、同板按首封时间升序；并给梯队形态。"""
     rows = _pool_rows("limit_up_pool", date)   # 库优先（query→repo 现取）
@@ -402,26 +573,103 @@ def sec_B(date: str = "", cap: int = 30) -> Any:
     hs = [n for n in sorted(dist) if n >= 2]
     broken = bool(hs) and max(hs) >= 4 and any(n not in hs for n in range(2, max(hs)))
     ladder = [r for r in rows if int(r.get("continue_day_cnt") or 1) >= 2]
-    table = [{"板数": int(r.get("continue_day_cnt") or 1), "代码": r.get("ticker"),
-              "名称": r.get("name"), "题材": (r.get("limit_up_reason") or "")[:18],
-              "首封": r.get("limit_up_time"),
-              "封单(亿)": round(float(r.get("seal_money") or 0) / 1e8, 2)}
-             for r in ladder[:cap]]
+    extra: Dict[str, Dict[str, Any]] = {}
+    if date and ladder:
+        try:
+            extra = _b_extra([str(r.get("ticker") or r.get("code") or "") for r in ladder[:cap]], date)
+        except Exception:  # noqa: BLE001
+            extra = {}
+    matched: Dict[str, List[Dict[str, Any]]] = {}
+    if date and ladder:
+        try:
+            from src.data import query as _q
+            from src.factors import news_flash as NF
+            ndf = _q.news_flash_df(2000, date)
+            items = [{"id": r.get("news_id"), "create_time_ms": r.get("create_time_ms"),
+                      "title": r.get("title"), "summary": r.get("summary"),
+                      "encoded_url": r.get("encoded_url")} for _, r in ndf.iterrows()]
+            stocks = [{"code": r.get("ticker") or r.get("code"),
+                       "reason": r.get("limit_up_reason") or ""} for r in ladder]
+            matched = NF.match_by_stock(stocks, items, max_per=1) or {}
+        except Exception:  # noqa: BLE001
+            matched = {}
+    table = []
+    for r in ladder[:cap]:
+        code = str(r.get("ticker") or r.get("code") or "").zfill(6)
+        ex = extra.get(code) or {}
+        seal = float(r.get("seal_money") or 0)
+        close_v, fs = ex.get("close"), ex.get("free_share")
+        seal_ratio = None
+        if seal and close_v and fs:
+            mcap = float(fs) * float(close_v)
+            if mcap > 0:
+                seal_ratio = seal / mcap * 100.0
+        hit = (matched.get(code) or [{}])[0]
+        table.append({
+            "板数": int(r.get("continue_day_cnt") or 1), "代码": code,
+            "名称": r.get("name"), "题材": (r.get("limit_up_reason") or "")[:18],
+            "首封": r.get("limit_up_time"),
+            "封单(亿)": round(seal / 1e8, 2) if seal else None,
+            "封成比%": round(seal_ratio, 3) if seal_ratio is not None else None,
+            "ratio10": round(float(ex["ratio10"]) * 100, 1) if ex.get("ratio10") is not None else None,
+            "ratio30": round(float(ex["ratio30"]) * 100, 1) if ex.get("ratio30") is not None else None,
+            "资讯": (str(hit.get("title") or "")[:28] or None),
+        })
     return {"梯队形态": "%s（%s）｜首板 %d 家" % (
                 "断层" if broken else "连续",
                 "、".join("%d板%d家" % (n, dist[n]) for n in hs) or "无2板以上",
                 dist.get(1, 0)),
+            "附加口径": "封成比=封单额/流通市值(东财非限售口径，偏大→封成比偏小)；"
+                        "ratio10/30=偏离红线占比（逐票日线+板块基准重算）",
             "明细(2板以上)": table or "（无）"}
 
 
-def sec_C(top: int = 10, bottom: int = 5) -> Dict[str, Any]:
-    """主线题材：行业 / 概念 / 特色指数 的涨幅 Top 与跌幅 Top（官方指数快照）。"""
+def _sec_c_hist(date: str, top: int = 10):
+    """历史日期的「板块强度」：用当日涨停股的行业/概念**家数**（库可复算）。"""
+    try:
+        import datetime as _dt
+        from collections import Counter
+
+        from src.data import query as _q
+
+        if not date or str(date) == _dt.datetime.now().strftime("%Y%m%d"):
+            return None                       # 当日走实时
+        pool = _q.limit_up_pool_df(date)
+        if pool is None or pool.empty:
+            return None
+        codes = {str(c).zfill(6) for c in pool["code"].tolist()}
+        smap = _q.sector_map_df()
+        if smap is None or smap.empty:
+            return None
+        h3: Dict[str, str] = {}
+        conc: Dict[str, set] = {}
+        for _, r in smap.iterrows():
+            c = str(r["code"]).zfill(6)
+            if r["type"] == "industry" and r.get("level") == "h3":
+                h3[c] = r["sector_code"]
+            elif r["type"] == "concept":
+                conc.setdefault(r["sector_code"], set()).add(c)
+        c3 = Counter(h3.get(c, "未分类") for c in codes)
+        cc = sorted(((n, len(codes & cs)) for n, cs in conc.items()), key=lambda x: -x[1])[:top]
+        return {"口径": "历史（涨停股家数 · 库 t_limit_up_pool + t_stock_sector_map · %s）" % date,
+                "行业": {"家数Top": [{"名称": k, "涨停家数": v} for k, v in c3.most_common(top)]},
+                "概念": {"家数Top": [{"名称": k, "涨停家数": v} for k, v in cc]}}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def sec_C(date: str = "", top: int = 10, bottom: int = 5) -> Dict[str, Any]:
+    """主线题材：当日=行业/概念涨幅榜（实时）；历史=涨停股行业/概念家数（库）。"""
+    hist = _sec_c_hist(date, top) if date else None
+    if hist:
+        return hist
     out: Dict[str, Any] = {}
     try:
         ranked = sector_rank.rank_multi(("industry", "cn_concept", "tszs"),
                                         top=top, bottom=bottom)
     except Exception as e:  # noqa: BLE001
         return {"板块排名": _err(e)}
+    out["口径"] = ("实时（板块涨幅无历史接口%s）" % (" · 所选 " + str(date) if date else ""))
     for tag, title in (("industry", "行业"), ("cn_concept", "概念"), ("tszs", "特色指数")):
         d = ranked.get(tag) or {}
         if not d.get("total"):
@@ -434,22 +682,83 @@ def sec_C(top: int = 10, bottom: int = 5) -> Dict[str, Any]:
     return out
 
 
-def sec_D(fast: bool = False, top: int = 5) -> Dict[str, Any]:
-    """资金面：行业/概念 × 即时/3/5/10/20 日 —— 净流入 Top 与净流出 Top。"""
+def sec_D(fast: bool = False, top: int = 5, date: str = "") -> Dict[str, Any]:
+    """资金面：行业/概念 × 即时/3/5/10/20 日 + 龙虎榜。
+
+    - 当日：实时接口（`ths_fund`）
+    - 历史：读**自建快照** `t_fund_flow_daily`（每日收盘后落库）；库里没有该日 → 明确标注
+    - 龙虎榜：库 `t_dragon_tiger` 优先，缺则官方 `dragon_tiger` 回补
+    """
     out: Dict[str, Any] = {}
     periods = (0,) if fast else (0, 3, 5, 10, 20)
-    for kind, title in (("industry", "行业"), ("concept", "概念")):
-        for p in periods:
-            label = "即时" if p == 0 else "%d日" % p
-            try:
-                up = ths_fund.fetch_fund_flow(kind, 1, "desc", "je", p)[:top]
-                dn = ths_fund.fetch_fund_flow(kind, 1, "asc", "je", p)[:top]
-            except Exception as e:  # noqa: BLE001
-                out["%s-%s" % (title, label)] = _err(e)
-                continue
-            out["%s-%s" % (title, label)] = {
-                "净流入Top": [{"名称": x.get("name"), "净额(亿)": x.get("net")} for x in up],
-                "净流出Top": [{"名称": x.get("name"), "净额(亿)": x.get("net")} for x in dn]}
+    db_blk: Dict[str, Any] = {}
+    if date:
+        try:
+            from src.data import query as _q
+            df = _q.fund_flow_df(date)
+            if df is not None and not df.empty:
+                for kind, title in (("industry", "行业"), ("concept", "概念")):
+                    sub = df[df["kind"] == kind]
+                    if sub.empty:
+                        continue
+                    for p in periods:
+                        s2 = sub[sub["period"] == p]
+                        if s2.empty:
+                            continue
+                        s2 = s2.sort_values("net", ascending=False)
+                        key = "%s-%s" % (title, "即时" if p == 0 else "%d日" % p)
+                        db_blk[key] = {
+                            "净流入Top": [{"名称": r["name"], "净额(亿)": r["net"]}
+                                          for _, r in s2.head(top).iterrows()],
+                            "净流出Top": [{"名称": r["name"], "净额(亿)": r["net"]}
+                                          for _, r in s2.tail(top).iloc[::-1].iterrows()],
+                        }
+                if db_blk:
+                    out.update(db_blk)
+                    out["口径"] = "库（自建快照 t_fund_flow_daily · %s）" % date
+        except Exception as e:  # noqa: BLE001
+            out["资金流(库)"] = _err(e)
+    if not db_blk:
+        for kind, title in (("industry", "行业"), ("concept", "概念")):
+            for p in periods:
+                label = "即时" if p == 0 else "%d日" % p
+                try:
+                    up = ths_fund.fetch_fund_flow(kind, 1, "desc", "je", p)[:top]
+                    dn = ths_fund.fetch_fund_flow(kind, 1, "asc", "je", p)[:top]
+                except Exception as e:  # noqa: BLE001
+                    out["%s-%s" % (title, label)] = _err(e)
+                    continue
+                out["%s-%s" % (title, label)] = {
+                    "净流入Top": [{"名称": x.get("name"), "净额(亿)": x.get("net")} for x in up],
+                    "净流出Top": [{"名称": x.get("name"), "净额(亿)": x.get("net")} for x in dn]}
+        out["口径"] = ("实时（该日资金流快照未入库%s）"
+                       % (" · 所选 " + str(date) if date else ""))
+    if date:
+        try:
+            from src.data import query as _q
+            from src.data import repo as _repo
+            df = _q.dragon_tiger_df(date)
+            if df is None or df.empty:
+                _repo.get_data("dragon_tiger", date)      # 历史回补（保留期内可补）
+                df = _q.dragon_tiger_df(date)
+            if df is not None and not df.empty:
+                cols = [c for c in ("code", "name", "reason", "net_buy", "amount")
+                        if c in df.columns]
+                out["龙虎榜"] = df[cols].head(20).to_dict("records")
+                out["龙虎榜-口径"] = "库 t_dragon_tiger（%d 行）" % len(df)
+            elif H.enabled():
+                items = (H.dragon_tiger(date) or {}).get("item") or []
+                if items:
+                    out["龙虎榜"] = [{k: r.get(k) for k in
+                                      ("code", "name", "reason", "net_buy", "amount")}
+                                     for r in items[:20]]
+                    out["龙虎榜-口径"] = "官方 dragon-tiger-list（%d 行，未入库）" % len(items)
+                else:
+                    out["龙虎榜"] = "（该日龙虎榜未公示/未返回）"
+            else:
+                out["龙虎榜"] = "（库无该日数据，且未配置官方 Key）"
+        except Exception as e:  # noqa: BLE001
+            out["龙虎榜"] = _err(e)
     return out
 
 
@@ -479,6 +788,40 @@ def sec_E(date: str = "", cap: int = 10, pools: Optional[Any] = None) -> Any:
     if zb:
         out["炸板明细(前%d)" % cap] = [{"代码": r.get("ticker"), "名称": r.get("name"),
                                        "开板次数": r.get("open_times")} for r in zb[:cap]]
+    # 盘中回落 Top10：(最高涨幅 − 收盘涨幅)；历史用库日K的 high/close/prev_close
+    if date:
+        try:
+            from src.data import query as _q
+            up = _pool_rows("limit_up_pool", date) or []
+            cand: Dict[str, str] = {}
+            for r in list(up) + list(zb):
+                c = str(r.get("ticker") or r.get("code") or "").zfill(6)
+                if c and c != "000000":
+                    cand[c] = r.get("name") or ""
+            tops = []
+            bars2 = {}
+            try:
+                bars2 = _q.bars_recent(list(cand.keys())[:120], date, n=2)
+            except Exception:  # noqa: BLE001
+                bars2 = {}
+            for c, nm in list(cand.items())[:120]:
+                seq = bars2.get(c) or []
+                if len(seq) < 2:
+                    continue
+                prev = float(seq[0][2] or 0)
+                hi = float(seq[1][1] or 0)
+                cl = float(seq[1][2] or 0)
+                if not prev or not hi:
+                    continue
+                mx = (hi / prev - 1) * 100
+                cc2 = (cl / prev - 1) * 100
+                tops.append({"代码": c, "名称": nm, "最大涨幅%": round(mx, 2),
+                             "收盘涨幅%": round(cc2, 2), "回落%": round(mx - cc2, 2)})
+            tops.sort(key=lambda x: -x["回落%"])
+            if tops:
+                out["盘中回落Top10"] = tops[:10]
+        except Exception as e:  # noqa: BLE001
+            out["盘中回落Top10"] = _err(e)
     return out
 
 
@@ -592,18 +935,63 @@ def sec_G(date: str = "", max_candidates: int = 30, with_float: bool = True,
     shares: Dict[str, Optional[float]] = {}
     basis = "未取"
     if with_float and bars:
-        shares = _free_shares_with_budget(list(bars), budget=45.0)
-        basis = "em_free" if any(shares.values()) else "未取"
+        # 1) 库优先（t_free_float），2) 缺的再用东财 F10 补并顺手入库
+        try:
+            from src.data import query as _q
+            ff = _q.free_float_df(date) if date else None
+            if ff is not None and not ff.empty:
+                for _, r in ff.iterrows():
+                    try:
+                        v = float(r.get("free_share"))
+                    except (TypeError, ValueError):
+                        continue
+                    if v > 0:
+                        shares[str(r["code"]).zfill(6)] = v
+                if shares:
+                    basis = "库 t_free_float"
+        except Exception:  # noqa: BLE001
+            pass
+        missing = [c for c in bars if c not in shares]
+        if missing:
+            got = _free_shares_with_budget(missing, budget=45.0)
+            rows = []
+            for c, v in got.items():
+                if v:
+                    shares[c] = v
+                    rows.append({"trade_date": date, "code": c, "free_share": int(v),
+                                 "source": "em_free"})
+            if rows:
+                try:
+                    from src.data import repo as _repo
+                    _repo.save_item_rows("free_float", rows, date)   # 顺手入库（历史可复用）
+                except Exception:  # noqa: BLE001
+                    pass
+                if basis == "未取":
+                    basis = "东财F10（非限售口径，换手偏小）"
     try:
         picked = WS.assemble(bars, names=NC.load_names(), shares=shares, pools=pools,
                              hot_codes=codes, st_codes=NC.st_codes(), top=top, as_of=date)
     except Exception as e:  # noqa: BLE001
         return _err(e)
     as_of = sorted({r.get("as_of") for r in picked if r.get("as_of")})
+
+    def _turn(code: str):
+        """实际换手率 = 当日成交股数 ÷ 自由流通股本 × 100。"""
+        fs = shares.get(code)
+        df = bars.get(code)
+        if not fs or df is None or len(df) == 0:
+            return None
+        try:
+            vol = float(df["volume"].iloc[-1])
+        except Exception:  # noqa: BLE001
+            return None
+        return round(vol / fs * 100.0, 2) if fs else None
+
     return {"候选": len(bars), "过期跳过": stale, "换手口径": basis,
             "数据截至": ("、".join(as_of) if as_of else "—"),
             "观察池": [{"代码": r["code"], "名称": r.get("name"),
-                        "10日涨幅%": round(float(r.get("pct10") or 0) * 100, 2)} for r in picked]
+                        "10日涨幅%": round(float(r.get("pct10") or 0) * 100, 2),
+                        "实际换手率%": _turn(r["code"])} for r in picked]
             or "（空：无同时满足条件）"}
 
 
@@ -630,60 +1018,91 @@ def grade_news(title: str) -> str:
 
 
 def sec_H(date: str = "", top: int = 3) -> Any:
-    """H 段：读当日快讯缓存（`data/cache/news_flash/news_flash_<date>.jsonl`），规则分级。
+    """H 段：**按所选日期**读两个库（t_news_flash + t_cls_telegraph），规则分级 + 涨停原因交叉。
 
-    取不到当日时**回退最近一日**并在“检索”里注明（不假装是当天）。
+    - 只取该日数据；该日没有就**明确留空并注明原因**，绝不用最新新闻充数。
+    - 去重：标题前 30 字相同视为同一事件；与当日涨停原因关键词交叉的标「★催化」。
     """
     import datetime as dt
-    import glob
-    import io
-    import json
+    from collections import Counter
 
     from src.data import query as _q
-    rows = []
-    used, fallback = date, False
+
+    rows: List[Any] = []          # (ms, title, src)
+    cnt = {"news_flash": 0, "cls": 0}
     try:
-        df = _q.news_flash_df(2000, date) if date else _q.news_flash_df(2000)
+        nf = _q.news_flash_df(2000, date) if date else _q.news_flash_df(2000)
+        if nf is not None and not nf.empty:
+            cnt["news_flash"] = len(nf)
+            for _, r in nf.iterrows():
+                t = str(r.get("title") or "").strip()
+                if t:
+                    rows.append((int(r.get("create_time_ms") or 0), t, "news_flash"))
     except Exception as e:  # noqa: BLE001
         return _err(e)
-    if df is None or df.empty:      # 当日无 → 回退最近（库最新）
-        try:
-            df = _q.news_flash_df(2000)
-            fallback = bool(date)
-        except Exception as e:  # noqa: BLE001
-            return _err(e)
-    if df is None or df.empty:
-        return "（未取：库无快讯；先运行 py run.py news_red 24）"
-    for _, r in df.iterrows():
-        t = str(r.get("title") or "").strip()
-        if t:
-            rows.append((int(r.get("create_time_ms") or 0), t))
+    try:
+        cl = _q.cls_telegraph_df(2000, date) if date else _q.cls_telegraph_df(2000)
+        if cl is not None and not cl.empty:
+            cnt["cls"] = len(cl)
+            for _, r in cl.iterrows():
+                t = str(r.get("title") or "").strip()
+                if not t:
+                    continue
+                try:
+                    ms = int(dt.datetime.fromisoformat(str(r.get("ts"))).timestamp() * 1000)
+                except Exception:  # noqa: BLE001
+                    ms = 0
+                lv = str(r.get("level") or "").upper()
+                rows.append((ms, ("【红字】" if lv in ("A", "B") else "") + t, "cls"))
+    except Exception:  # noqa: BLE001
+        pass
     if not rows:
-        return "（无数据）"
-    rows.sort(reverse=True)
-    buckets: Dict[str, List[Any]] = {"S": [], "A": [], "B": [], "C": []}
+        return ("（未取：所选日期 %s 两个库均无快讯（t_news_flash=%d / t_cls_telegraph=%d）。"
+                "历史快讯只能靠当日抓取入库，未入库的日期无法补回——故不回退最新新闻）"
+                % (date or "最新", cnt["news_flash"], cnt["cls"]))
+    uniq: List[Any] = []
     seen = set()
-    for ms, t in rows:
-        if t in seen:
+    for ms, t, src in rows:
+        key = t[:30]
+        if key in seen:
             continue
-        seen.add(t)
-        buckets[grade_news(t)].append((ms, t))
-
+        seen.add(key)
+        uniq.append((ms, t, src))
+    # 涨停原因 → 催化词 → 交叉标记
+    cat_keys = set()
+    try:
+        from src.factors import news_flash as NF
+        pool = _q.limit_up_pool_df(date) if date else None
+        if pool is not None and not pool.empty:
+            words = Counter()
+            for _, r in pool.iterrows():
+                words.update(NF.split_reasons([str(r.get("limit_up_reason") or "")], min_len=4))
+            if words:
+                for ms, t, _s in uniq:
+                    if any(w and w in t for w in words):
+                        cat_keys.add(t[:30])
+    except Exception:  # noqa: BLE001
+        pass
+    uniq.sort(key=lambda x: -x[0])
+    buckets: Dict[str, List[Any]] = {"S": [], "A": [], "B": [], "C": []}
+    for ms, t, _src in uniq:
+        tag = "★" if t[:30] in cat_keys else ""
+        buckets[grade_news(t)].append((ms, tag + t))
     out: Dict[str, Any] = {}
-    note = "" if not fallback else "（当日无快讯，已回退最近一日 %s）" % used
-    out["检索"] = "%s%s" % ("库 t_news_flash", note)
-    out["统计"] = "去重 %d 条 ｜ S %d ｜ A %d ｜ B %d ｜ C %d" % (
-        len(seen), len(buckets["S"]), len(buckets["A"]),
-        len(buckets["B"]), len(buckets["C"]))
+    out["检索"] = ("按所选日期 %s ｜ t_news_flash %d 条 + t_cls_telegraph %d 条"
+                   % (date or "（最新）", cnt["news_flash"], cnt["cls"]))
+    out["统计"] = "去重 %d 条 ｜ S %d ｜ A %d ｜ B %d ｜ C %d ｜ 涨停原因交叉命中 %d" % (
+        len(uniq), len(buckets["S"]), len(buckets["A"]),
+        len(buckets["B"]), len(buckets["C"]), len(cat_keys))
     for code, label, _pat in _NEWS_RULES:
         items = buckets[code][:top]
         if not items:
             continue
         out[label] = ["%s %s" % (
-            dt.datetime.fromtimestamp(ms / 1000.0).strftime("%m-%d %H:%M"), t)
-            for ms, t in items]
-    out["说明"] = ("分级=关键词规则（可复算），每级只列前 %d 条；仅作消息面提示，"
-                   "不构成投资建议" % top)
+            (dt.datetime.fromtimestamp(ms / 1000.0).strftime("%m-%d %H:%M") if ms else "--:--"),
+            t) for ms, t in items]
+    out["说明"] = ("分级=关键词规则（可复算）；★=与当日涨停原因命中（交叉筛选）；"
+                   "每级只列前 %d 条，仅作消息面提示" % top)
     return out
 
 
@@ -693,11 +1112,11 @@ def build_post(date: str = "", fast: bool = False, with_float: bool = True,
     data: Dict[str, Any] = {"date": date}
     data["A"] = sec_A(date)
     data["B"] = sec_B(date)
-    c_sec = sec_C()
+    c_sec = sec_C(date)
     if isinstance(c_sec, dict):
         c_sec["读法"] = CM.comment_mainline(c_sec)
     data["C"] = c_sec
-    d_sec = sec_D(fast=fast)
+    d_sec = sec_D(fast=fast, date=date)
     if isinstance(d_sec, dict):
         d_sec["读法"] = CM.comment_funds(d_sec)
     data["D"] = d_sec
@@ -813,13 +1232,13 @@ def build_intra(date: str = "") -> Dict[str, Any]:
         pools = None
     data["A"] = sec_A_intra(d, pools)
     data["B"] = sec_B(d, cap=20)
-    c = sec_C(top=8, bottom=5)
+    c = sec_C(d, top=8, bottom=5)
     if isinstance(c, dict):
         cm = CM.comment_mainline(c)
         if cm:
             c["读法"] = cm
     data["C"] = c
-    dd = sec_D(fast=True)
+    dd = sec_D(fast=True, date=d)
     if isinstance(dd, dict):
         cf = CM.comment_funds(dd)
         if cf:
@@ -962,7 +1381,7 @@ def build_weekly(date: str = "") -> Dict[str, Any]:
         data["周-情绪序列"] = _err(e)
     if rows:
         data["周-情绪序列"] = rows
-    data["周-主线"] = sec_C(top=5, bottom=3)
+    data["周-主线"] = sec_C(date, top=5, bottom=3)
     data["key_info"] = _weekly_key_info(rows)
     data["conclusion"] = _weekly_conclusion(rows)
     return data

@@ -12,18 +12,53 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from src.output import review_build as RB  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """单测禁止打网络：按日补指数 / 东财自由流通 / 资金流 一律 no-op。"""
+    monkeypatch.setattr("src.data.repo.ensure_index_day", lambda d: 0, raising=False)
+    monkeypatch.setattr("src.data.free_float.free_shares",
+                        lambda c, prefer="tushare": (None, None), raising=False)
+    monkeypatch.setattr("src.factors.ths_fund.fetch_fund_flow",
+                        lambda *a, **k: [], raising=False)
+    monkeypatch.setattr("src.data.repo.get_data",
+                        lambda *a, **k: (None, "test"), raising=False)
+    monkeypatch.setattr("src.data.repo.save_item_rows", lambda *a, **k: 0, raising=False)
+    monkeypatch.setattr(RB, "_hot_codes", lambda *a, **k: [], raising=False)
+    monkeypatch.setattr(RB, "_free_shares_with_budget", lambda *a, **k: {}, raising=False)
+
+
 def test_sec_A_degrades_without_key(monkeypatch):
-    """库/接口都取不到时，A 段「涨停」一行要明确写"未取"（不补 0）。"""
+    """历史日期且库/接口都取不到 → 明确「未取」，**不回退实时**。"""
     import pandas as pd
 
     monkeypatch.setattr(RB.H, "enabled", lambda: False)
     monkeypatch.setattr("src.data.query.limit_up_stat_df", lambda d="": pd.DataFrame())
+    monkeypatch.setattr("src.data.query.index_daily_all", lambda: pd.DataFrame())
+    monkeypatch.setattr("src.data.query.amount_by_date", lambda d: None)
     monkeypatch.setattr(RB, "index_snapshot", lambda: {"上证": {"pct": 0.4}})
     monkeypatch.setattr(RB, "index_amount", lambda: {"total": 18200.0, "hs": 17000.0})
     a = RB.sec_A("20261202")
-    assert "上证 +" in a["指数"]
-    assert "18200" in a["成交额"]
+    assert "未取" in a["指数"] and "不拿实时" in a["指数"]
+    assert "未取" in a["成交额"]
     assert "未取" in a["涨停/封板率/连板"]
+
+
+def test_sec_A_realtime_only_for_today(monkeypatch):
+    """当日（无库数据时）才允许回退实时，并标注「实时」。"""
+    import datetime as dt
+
+    import pandas as pd
+
+    today = dt.datetime.now().strftime("%Y%m%d")
+    monkeypatch.setattr(RB.H, "enabled", lambda: False)
+    monkeypatch.setattr("src.data.query.limit_up_stat_df", lambda d="": pd.DataFrame())
+    monkeypatch.setattr("src.data.query.index_daily_all", lambda: pd.DataFrame())
+    monkeypatch.setattr("src.data.query.amount_by_date", lambda d: None)
+    monkeypatch.setattr(RB, "index_snapshot", lambda: {"上证": {"pct": 0.4}})
+    monkeypatch.setattr(RB, "index_amount", lambda: {"total": 18200.0, "hs": 17000.0})
+    a = RB.sec_A(today)
+    assert "上证 +" in a["指数"] and "实时" in a["指数"]
+    assert "18200" in a["成交额"]
 
 
 def test_sec_B_shape_and_table(monkeypatch):
@@ -58,8 +93,8 @@ def test_summarise_rules():
 def test_build_post_keys(monkeypatch):
     monkeypatch.setattr(RB, "sec_A", lambda d="": {"指数": "x"})
     monkeypatch.setattr(RB, "sec_B", lambda d="", cap=30: "b")
-    monkeypatch.setattr(RB, "sec_C", lambda **k: {"行业": "c"})
-    monkeypatch.setattr(RB, "sec_D", lambda **k: {"行业-即时": "d"})
+    monkeypatch.setattr(RB, "sec_C", lambda *a, **k: {"行业": "c"})
+    monkeypatch.setattr(RB, "sec_D", lambda *a, **k: {"行业-即时": "d"})
     monkeypatch.setattr(RB, "sec_E", lambda d="", cap=10: {"跌停": "0 只", "炸板": "0 只"})
     monkeypatch.setattr(RB, "sec_F", lambda: "（空仓）")
     monkeypatch.setattr(RB, "sec_G", lambda *a, **k: "g")
@@ -69,7 +104,7 @@ def test_build_post_keys(monkeypatch):
 
 
 def test_build_dispatch_and_bad_phase(monkeypatch):
-    monkeypatch.setattr(RB, "sec_C", lambda **k: {})
+    monkeypatch.setattr(RB, "sec_C", lambda *a, **k: {})
     assert "周-情绪序列" in RB.build("weekly", "20261202") or "周-主线" in RB.build("weekly", "20261202")
     with pytest.raises(ValueError):
         RB.build("monthly", "20261202")
@@ -84,25 +119,29 @@ def test_grade_news_rules():
 
 
 def test_sec_H_reads_db_and_grades(monkeypatch):
-    """sec_H 读库 t_news_flash（当日无 → 回退最近一日），并按规则分级。"""
+    """sec_H 只读所选日期（两库合并）；无当日数据**不回退最新**。"""
     import pandas as pd
 
     rows = [{"title": "央行降准", "create_time_ms": 1700000000000},
             {"title": "公司中标订单", "create_time_ms": 1700000001000},
             {"title": "闲聊两句", "create_time_ms": 1700000002000}]
-    calls = {"n": 0}
-
-    def _fake(limit=2000, date=None):
-        calls["n"] += 1
-        return pd.DataFrame() if calls["n"] == 1 else pd.DataFrame(rows)
-
-    monkeypatch.setattr("src.data.query.news_flash_df", _fake)
+    monkeypatch.setattr("src.data.query.news_flash_df", lambda *a, **k: pd.DataFrame(rows))
+    monkeypatch.setattr("src.data.query.cls_telegraph_df", lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr("src.data.query.limit_up_pool_df", lambda *a, **k: pd.DataFrame())
     out = RB.sec_H("20261203")
     assert isinstance(out, dict)
     assert "S 1" in out["统计"] and "A 1" in out["统计"]
-    vals = [x for v in out.values() if isinstance(v, list) for x in v]
-    assert any("央行降准" in x for x in vals)
-    assert any("中标" in x for x in vals)
+    assert "t_news_flash 3 条" in out["检索"]
+
+
+def test_sec_H_no_data_no_fallback(monkeypatch):
+    """当日两库都空 → 明确注明，不拿最新新闻糊弄。"""
+    import pandas as pd
+
+    monkeypatch.setattr("src.data.query.news_flash_df", lambda *a, **k: pd.DataFrame())
+    monkeypatch.setattr("src.data.query.cls_telegraph_df", lambda *a, **k: pd.DataFrame())
+    out = RB.sec_H("20261203")
+    assert isinstance(out, str) and "未取" in out and "不回退" in out
 
 
 def test_sec_H_without_data_is_honest(monkeypatch):
@@ -164,8 +203,8 @@ def _stub_intra(monkeypatch, zt=None, zb=None, dn=None):
     zb = zb or [{"ticker": "300572", "name": "安车检测", "open_times": 17,
                  "price_change_ratio_pct": 4.1}]
     dn = dn or []
-    monkeypatch.setattr(RB, "sec_C", lambda **k: {"概念": {"涨幅Top": [], "跌幅Top": []}})
-    monkeypatch.setattr(RB, "sec_D", lambda **k: {"行业-即时": {"净流入Top": []}})
+    monkeypatch.setattr(RB, "sec_C", lambda *a, **k: {"概念": {"涨幅Top": [], "跌幅Top": []}})
+    monkeypatch.setattr(RB, "sec_D", lambda *a, **k: {"行业-即时": {"净流入Top": []}})
     monkeypatch.setattr(RB, "sec_F", lambda: {"来源": "paper", "持仓": []})
     monkeypatch.setattr(RB.H, "enabled", lambda: True)
     monkeypatch.setattr(RB.H, "limit_up_pool", lambda d: zt)
@@ -208,8 +247,8 @@ def test_intra_shares_one_pool_snapshot(monkeypatch):
         calls["dn"] += 1
         return []
 
-    monkeypatch.setattr(RB, "sec_C", lambda **k: {})
-    monkeypatch.setattr(RB, "sec_D", lambda **k: {})
+    monkeypatch.setattr(RB, "sec_C", lambda *a, **k: {})
+    monkeypatch.setattr(RB, "sec_D", lambda *a, **k: {})
     monkeypatch.setattr(RB, "sec_F", lambda: "（空仓）")
     monkeypatch.setattr(RB.H, "enabled", lambda: True)
     monkeypatch.setattr(RB.H, "limit_up_pool", up)

@@ -369,6 +369,21 @@ CREATE TABLE IF NOT EXISTS t_free_float (
   updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   UNIQUE KEY uk_ff (code, trade_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
+
+-- 资金流每日快照（**自建历史**：同花顺资金流只有实时，历史靠每天收盘后落库）
+CREATE TABLE IF NOT EXISTS t_fund_flow_daily (
+  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  trade_date DATE        NOT NULL,
+  kind       VARCHAR(16) NOT NULL COMMENT 'industry/concept',
+  period     INT         NOT NULL COMMENT '0=即时,3/5/10/20=日档',
+  name       VARCHAR(64) NOT NULL,
+  net        DECIMAL(20,4) NULL COMMENT '净额(亿，带符号)',
+  source     VARCHAR(16) NOT NULL DEFAULT 'ths',
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_ffd (trade_date, kind, period, name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
+
 -- ===================== E. 日历 / 新股（SC/ST） =====================
 CREATE TABLE IF NOT EXISTS t_ipo_calendar (
   id                BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

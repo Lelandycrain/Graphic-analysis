@@ -163,3 +163,100 @@ def news_flash_df(limit: int = 200, date=None) -> pd.DataFrame:
         d = _iso(date)
         df = df[df["create_time"].astype(str).str[:10] == d].reset_index(drop=True)
     return df.head(limit)
+
+
+def cls_telegraph_df(limit: int = 2000, date=None) -> pd.DataFrame:
+    """财联社电报（t_cls_telegraph）；date 给定时按 ts 当天过滤。"""
+    try:
+        df = store.load_df(_eng(), "t_cls_telegraph")
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame()
+    if df.empty:
+        return df
+    df = df.sort_values("ts", ascending=False).reset_index(drop=True)
+    if date is not None:
+        d = _iso(date)
+        df = df[df["ts"].astype(str).str[:10] == d].reset_index(drop=True)
+    return df.head(limit)
+
+
+def index_daily_all() -> pd.DataFrame:
+    """全部指数日K（t_index_daily），用于历史指数涨跌/基准。"""
+    try:
+        return store.load_df(_eng(), "t_index_daily")
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame()
+
+
+def amount_by_date(date):
+    """全 A 当日成交额（元）：t_daily_bar(adjust=forward) 求和；库空返回 None。"""
+    try:
+        d = _iso(date)
+        df = store.load_df(_eng(), "t_daily_bar",
+                           "trade_date = :d AND adjust = 'forward'", {"d": d})
+        if df is None or df.empty or "amount" not in df.columns:
+            return None
+        v = float(df["amount"].astype(float).sum())
+        return v if v > 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def fund_flow_df(date, kind: str = "", period=None) -> pd.DataFrame:
+    """自建资金流快照（t_fund_flow_daily）；kind/period 留空=全部。"""
+    try:
+        d = _iso(date)
+        where = "trade_date = :d"
+        p = {"d": d}
+        if kind:
+            where += " AND kind = :k"
+            p["k"] = kind
+        if period is not None:
+            where += " AND period = :p"
+            p["p"] = int(period)
+        return store.load_df(_eng(), "t_fund_flow_daily", where, p)
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame()
+
+
+def bars_recent(codes, end, n: int = 2, adjust: str = "forward") -> dict:
+    """批量取多只股票「截至 end 的最后 n 根」日K → {code: [(date, high, close), …]}。
+
+    用一条 `IN (...)` 查询完成（逐票查 1400 万行表会慢到爆）。
+    """
+    out: dict = {}
+    cs = [str(c).zfill(6) for c in (codes or []) if str(c).strip()]
+    if not cs:
+        return out
+    from sqlalchemy import text
+
+    ph = ",".join(":c%d" % i for i in range(len(cs)))
+    params = {("c%d" % i): c for i, c in enumerate(cs)}
+    params["a"] = adjust
+    params["e"] = _iso(end) if end else "2099-12-31"
+    sql = text("SELECT code, trade_date, high, close FROM t_daily_bar "
+               "WHERE code IN (%s) AND adjust = :a AND trade_date <= :e "
+               "ORDER BY code, trade_date" % ph)
+    try:
+        with _eng().connect() as conn:
+            rows = conn.execute(sql, params).fetchall()
+    except Exception:  # noqa: BLE001
+        return out
+    for code, td, hi, cl in rows:
+        try:
+            out.setdefault(str(code).zfill(6), []).append(
+                (td, None if hi is None else float(hi), None if cl is None else float(cl)))
+        except (TypeError, ValueError):
+            continue
+    if n:
+        out = {k: v[-n:] for k, v in out.items()}
+    return out
+
+
+def free_float_df(date) -> pd.DataFrame:
+    """某日自由流通股本（t_free_float）。"""
+    try:
+        d = _iso(date)
+        return store.load_df(_eng(), "t_free_float", "trade_date = :d", {"d": d})
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame()

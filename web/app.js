@@ -38,6 +38,7 @@ let KINDS = {}, FEATURES = [], TRADING = [];
 let curTask = null, timer = null, ONLINE = false, probing = false;
 /* 后端地址：默认同源（局域网 / 本机）；GitHub Pages 上由用户填 Cloudflare Tunnel 的 https 地址 */
 let API_BASE = (localStorage.getItem('api_base') || '').replace(/\/+$/, '');
+const LS_DATE = 'lastDate';       // 记住所选复盘日期（返回主界面不跳回今天）
 
 /* ---------------- 基础 ---------------- */
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
@@ -46,10 +47,11 @@ const parseYmd = s => {
   return new Date(y || 1970, (m || 1) - 1, dd || 1);
 };
 
-const dateState = { value: ymd(new Date()) };
+const dateState = { value: (localStorage.getItem(LS_DATE) || ymd(new Date())) };
 
 function setDate(v){
   if (v) dateState.value = v;
+  try { localStorage.setItem(LS_DATE, dateState.value); } catch (e) {}
   const d = parseYmd(dateState.value);
   $('#date').value = dateState.value;
   $('#dateText').textContent = dateState.value;

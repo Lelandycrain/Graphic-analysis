@@ -499,8 +499,9 @@ register("stock_sector_map", "t_stock_sector_map", ("code", "sector_code", "type
 
 
 # ================= 指数日K =================
-_INDEX_CODES = ["000001", "399001", "399006", "000300",
-                "000002", "399107", "899050", "399102", "000688"]
+# 注意：必须带交易所后缀——000001 作为「股票」是平安银行(.SZ)，作为「指数」是上证(.SH)
+_INDEX_CODES = ("000001.SH", "399001.SZ", "399006.SZ", "000300.SH",
+                "000002.SH", "399107.SZ", "899050.BJ", "399102.SZ", "000688.SH")
 
 
 def _fetch_index_daily(d):
@@ -512,7 +513,7 @@ def _fetch_index_daily(d):
             continue
         for r in rows:
             r = dict(r)
-            r["_code"] = code
+            r["_code"] = str(code).split(".")[0]
             out.append(r)
     return out
 
@@ -537,6 +538,36 @@ register("index_daily", "t_index_daily", ("trade_date", "index_code", "adjust"),
 
 
 # ================= 集合竞价快照（实时） =================
+_IDX_ENSURE_DONE: set = set()
+
+
+def ensure_index_day(d) -> int:
+    """补某**日**的 9 个指数（库缺才取一次并入库）；返回入库行数（0=无需/失败）。
+
+    同进程内同一天只尝试一次（避免历史报告重复打网络）。
+    """
+    key = str(d)
+    if key in _IDX_ENSURE_DONE:
+        return 0
+    _IDX_ENSURE_DONE.add(key)
+    try:
+        day = _norm_date(d)
+        df = store.load_df(_engine(), "t_index_daily", "trade_date = :d", {"d": day})
+        if df is not None and not df.empty and len(df) >= len(_INDEX_CODES):
+            return 0
+    except Exception:  # noqa: BLE001
+        day = _norm_date(d)
+    try:
+        rows = _fetch_index_daily(day)
+        df = _t_index_daily(day, rows)
+        if df is None or df.empty:
+            return 0
+        return int(store.upsert_df(_engine(), "t_index_daily", df,
+                                   ("trade_date", "index_code", "adjust")) or 0)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def _fetch_auction_snapshot(d):
     return hot_anomaly.auction_snapshot(_all_codes(), stage="final")
 
@@ -822,6 +853,95 @@ def _t_qvix(d, rows):
 register("qvix", "t_qvix", ("trade_date", "etf_type"), _fetch_qvix, _t_qvix)
 
 
+# ================= 资金流每日快照（自建历史） =================
+def _fetch_fund_flow(d):
+    """行业/概念 × 即时/3/5/10/20 日 净额 Top20（同花顺资金流；只有实时，故每日落库自建历史）。"""
+    from src.factors import ths_fund as TF
+
+    out: List[Dict[str, Any]] = []
+    for kind in ("industry", "concept"):
+        for p in (0, 3, 5, 10, 20):
+            for order in ("desc", "asc"):
+                try:
+                    rows = TF.fetch_fund_flow(kind, 1, order, "je", p) or []
+                except Exception:  # noqa: BLE001
+                    continue
+                for x in rows[:20]:
+                    nm, net = x.get("name"), x.get("net")
+                    if not nm or net is None:
+                        continue
+                    try:
+                        netv = float(net)
+                    except (TypeError, ValueError):
+                        continue
+                    out.append({"trade_date": d, "kind": kind, "period": p,
+                                "name": str(nm)[:64], "net": netv, "source": "ths"})
+    return out
+
+
+def _t_fund_flow(d, rows):
+    out = []
+    for r in rows:
+        td = r.get("trade_date") or d
+        if hasattr(td, "date"):
+            td = td.date()
+        out.append({"trade_date": td, "kind": r.get("kind"), "period": r.get("period"),
+                    "name": r.get("name"), "net": r.get("net"), "source": r.get("source")})
+    return pd.DataFrame(out)
+
+
+register("fund_flow", "t_fund_flow_daily",
+         ("trade_date", "kind", "period", "name"), _fetch_fund_flow, _t_fund_flow)
+
+
+# ================= 自由流通股本（东财 F10 优先，Tushare 保留） =================
+def _fetch_free_float(d):
+    """当日「涨停池 ∪ 热榜」股票的自由流通股本（东财 F10 非限售口径；有界 ≤400 只）。"""
+    from src.data import free_float as FF
+
+    codes = set()
+    for tbl in ("t_limit_up_pool", "t_hot_rank"):
+        try:
+            df = store.load_df(_engine(), tbl, "trade_date = :d", {"d": d})
+            if df is not None and not df.empty and "code" in df.columns:
+                codes |= {str(c).zfill(6) for c in df["code"].tolist()}
+        except Exception:  # noqa: BLE001
+            continue
+    codes = sorted(c for c in codes if c)
+    if not codes:
+        return []
+    out: List[Dict[str, Any]] = []
+
+    def _one(c):
+        shares, basis = FF.free_shares(c, prefer="em")   # 无 token → 自动降级东财
+        if not shares:
+            return None
+        return {"trade_date": d, "code": c, "free_share": int(shares),
+                "source": (basis or "em_free")}
+
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=8) as ex:
+            for r in ex.map(_one, codes[:400]):
+                if r:
+                    out.append(r)
+    except Exception:  # noqa: BLE001
+        return out
+    return out
+
+
+def _t_free_float(d, rows):
+    out = []
+    for r in rows:
+        out.append({"trade_date": r.get("trade_date") or d, "code": str(r.get("code")).zfill(6),
+                    "free_share": r.get("free_share"), "source": r.get("source") or "em_free"})
+    return pd.DataFrame(out)
+
+
+register("free_float", "t_free_float", ("code", "trade_date"),
+         _fetch_free_float, _t_free_float)
+
+
 # ================= 连板天梯（从当日涨停池派生） =================
 def _fetch_lianban_ladder(d):
     df = store.load_df(_engine(), "t_limit_up_pool", "trade_date = :d", {"d": d})
@@ -974,6 +1094,23 @@ def _fetch_and_store(item, d):
         raise
 
 
+def save_item_rows(item: str, rows, trade_date) -> int:
+    """把**已取到**的 rows 按 item 的 transform 入库（供视图层顺手存快照，如自由流通股本）。"""
+    spec = DATA_ITEMS.get(item)
+    if not spec:
+        return 0
+    try:
+        d = _norm_date(trade_date)
+        df = spec["transform"](d, rows or [])
+        n = 0 if df is None else len(df)
+        if not n:
+            return 0
+        store.upsert_df(_engine(), spec["table"], df, spec["unique"])
+        return n
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 def save_live(item: str, rows, trade_date) -> int:
     """把**实时**取到的数据顺手入库（realtime 项不参与预取，但看到就存一份）。
 
@@ -1046,6 +1183,9 @@ _PREFETCH_SEGMENTS: Dict[str, tuple] = {
     "futures_basis": ("overnight", "pre", "weekly"),
     "futures_contract": ("overnight", "pre", "weekly"),
     "option_contract": ("overnight", "pre", "weekly"),
+    # 自建快照：资金流（历史靠每日落库）、自由流通股本（换手率用）
+    "fund_flow": ("close", "after", "overnight", "weekly"),
+    "free_float": ("close", "after", "overnight", "weekly"),
     # 资讯（news_flash）等：不设限制 → 全时段（含周末）都可入库
 }
 
