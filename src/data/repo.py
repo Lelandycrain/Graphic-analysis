@@ -76,13 +76,24 @@ register("limit_up_pool", "t_limit_up_pool", ("trade_date", "code"),
 
 def _t_dragon_tiger(d, data):
     items = (data or {}).get("stock_items") or []
-    out = [{
-        "trade_date": d, "code": _code(r), "name": r.get("name"), "board_type": "all",
-        "change_pct": _pick(r, "change_pct", "change_ratio"),
-        "net_buy_amount": _pick(r, "net_buy_amount", "net_amount"),
-        "buy_amount": _pick(r, "buy_amount", "buy"), "sell_amount": _pick(r, "sell_amount", "sell"),
-        "reason": _pick(r, "reason", "explain"), "source": "ths",
-    } for r in items]
+    out = []
+    for r in items:
+        conc = r.get("concept_list") or []
+        reason = "、".join(str(c.get("name") or "") for c in conc[:3]
+                           if isinstance(c, dict) and c.get("name"))
+        chg = r.get("change")
+        try:
+            chg = float(chg) * 100 if chg is not None else None   # 小数 → 百分数
+        except (TypeError, ValueError):
+            chg = None
+        out.append({
+            "trade_date": d, "code": _code(r), "name": r.get("name"), "board_type": "all",
+            "change_pct": chg,
+            "net_buy_amount": _pick(r, "net_value", "net_buy_amount", "net_amount"),
+            "buy_amount": _pick(r, "buy_value", "buy_amount"),
+            "sell_amount": _pick(r, "sell_value", "sell_amount"),
+            "reason": (reason or "")[:128] or None, "source": "ths",
+        })
     return pd.DataFrame(out)
 
 

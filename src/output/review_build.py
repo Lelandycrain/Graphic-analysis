@@ -322,125 +322,170 @@ def sec_TARGET(date: str = "") -> Dict[str, Any]:
     return out
 
 
-def sec_A(date: str = "") -> Dict[str, Any]:
-    """大盘与情绪：指数 / 成交额 / 涨停-封板率-连板。
+def _idx_pct_map(idf, day8: str, codes) -> Dict[str, float]:
+    """{code: 当日涨跌幅%}（用库内上一可用收盘；同日同值/缺失跳过）。"""
+    out: Dict[str, float] = {}
+    if idf is None or getattr(idf, "empty", True) or not day8:
+        return out
+    df = idf.copy()
+    df["d"] = df["trade_date"].astype(str).str.replace("-", "")
+    for code in codes:
+        sub = df[df["index_code"] == code]
+        if sub.empty:
+            continue
+        prev = sub[sub["d"] < day8].sort_values("d")["close"].tail(1)
+        cur = sub[sub["d"] == day8]["close"].tail(1)
+        if prev.empty or cur.empty:
+            continue
+        p0, p1 = float(prev.iloc[0]), float(cur.iloc[0])
+        if p0 <= 0 or p1 == p0:
+            continue
+        out[code] = (p1 / p0 - 1) * 100
+    return out
 
-    指数与成交额：**库优先**（t_index_daily / t_daily_bar 可历史复算），
-    库缺才退回实时接口，并在文案里标注「实时」——不拿最新数据冒充所选日期。
+
+def _f_pct(v):
+    return ("%+.2f%%" % v) if isinstance(v, (int, float)) else "—"
+
+
+def _f_yi(v):
+    return ("%.0f 亿" % (v / 1e8)) if v else "—"
+
+
+def sec_A(date: str = "") -> Dict[str, Any]:
+    """A 大盘与情绪：指数 / 三市成交额 / 涨停·封板率·连板·晋级率·最高板·跌停（今日/昨日）+ 特色指数。
+
+    全库优先（可历史复算）；历史日期缺数据**留空并说明**，不拿实时替代。
     """
+    from src.data import query as _q
+
     out: Dict[str, Any] = {}
-    main_idx = (("000001", "上证"), ("399001", "深成"), ("399006", "创业板"),
-                ("000300", "沪深300"), ("899050", "北证50"))
-    got_idx = False
-    is_hist = False
-    if date:
-        try:
-            import datetime as _dt
-            is_hist = str(date) != _dt.datetime.now().strftime("%Y%m%d")
-        except Exception:  # noqa: BLE001
-            is_hist = False
-    if date:
+    d = str(date or "")
+    prev8 = ""
+    try:
+        prev = _q.prev_trade_date(d) if d else None
+        if prev is not None:
+            prev8 = prev.strftime("%Y%m%d") if hasattr(prev, "strftime") \
+                else str(prev).replace("-", "")
+    except Exception:  # noqa: BLE001
+        prev8 = ""
+    if d:
         try:
             from src.data import repo as _repo
-            _repo.ensure_index_day(date)          # 库缺该日 → 现场补一次
+            _repo.ensure_index_day(d)
+            if prev8:
+                _repo.ensure_index_day(prev8)
         except Exception:  # noqa: BLE001
             pass
-        try:
-            from src.data import query as _q
-            idf = _q.index_daily_all()
-            if idf is not None and not idf.empty:
-                idf = idf.copy()
-                idf["d"] = idf["trade_date"].astype(str).str.replace("-", "")
-                d = str(date)
-                parts = []
-                for code, nm in main_idx:
-                    sub = idf[idf["index_code"] == code]
-                    if sub.empty:
-                        continue
-                    prev = sub[sub["d"] < d].sort_values("d")["close"].tail(1)
-                    cur = sub[sub["d"] == d]["close"].tail(1)
-                    if prev.empty or cur.empty:
-                        continue
-                    p0, p1 = float(prev.iloc[0]), float(cur.iloc[0])
-                    if not p0 or not p1 or p1 == p0:
-                        continue
-                    parts.append("%s %+.2f%%" % (nm, (p1 / p0 - 1) * 100))
-                if parts:
-                    out["指数"] = " ｜ ".join(parts) + "（库 t_index_daily · %s）" % d
-                    got_idx = True
-        except Exception as e:  # noqa: BLE001
-            out["指数(库)"] = _err(e)
-    if not got_idx:
-        if is_hist:
-            out["指数"] = ("（未取：所选 %s 的指数未入库（t_index_daily 缺该日）——"
-                           "历史日期不拿实时指数替代）" % date)
-        else:
-            try:
-                idx = index_snapshot() or {}
-                if idx:
-                    out["指数"] = " ｜ ".join("%s %+.2f%%" % (k, float(v.get("pct") or 0))
-                                             for k, v in idx.items()) + "（实时）"
-            except Exception as e:  # noqa: BLE001
-                out["指数"] = _err(e)
-    amt_db = None
-    if date:
-        try:
-            from src.data import query as _q
-            amt_db = _q.amount_by_date(date)
-        except Exception:  # noqa: BLE001
-            amt_db = None
-    if amt_db:
-        out["成交额"] = "全A %.0f 亿（库 t_daily_bar · %s）" % (amt_db / 1e8, date)
-    elif is_hist:
-        out["成交额"] = "（未取：所选 %s 成交额未入库（t_daily_bar 缺该日））" % date
-    else:
-        try:
-            amt = index_amount() or {}
-            if amt.get("total"):
-                out["成交额"] = "沪深京 %.0f 亿（沪深 %.0f 亿）（实时）" % (
-                    amt["total"], amt.get("hs") or 0)
-        except Exception as e:  # noqa: BLE001
-            out["成交额"] = _err(e)
+    rows: List[Dict[str, Any]] = []
     try:
-        st = None
-        try:  # 库优先：t_limit_up_stat（表列），炸板家数用 zb_count 兜底
-            from src.data import query as _q
-            _sdf = _q.limit_up_stat_df(date)
-            if _sdf is not None and not _sdf.empty:
-                _r = _sdf.iloc[0]
-                _oc = _r.get("open_count")
-                if _oc is None:
-                    _oc = _r.get("zb_count")
-                st = {"limit_up_stock_count": _r.get("zt_count"),
-                      "seal_rate": _r.get("seal_rate"), "open_stock_count": _oc,
-                      "max_board": _r.get("max_board"), "lianban_count": _r.get("lianban_count")}
-        except Exception:  # noqa: BLE001
-            st = None
-        if not st:
-            if not H.enabled():
-                out["涨停/封板率/连板"] = "（未取：库无统计且未配置官方 API Key）"
-                st = {}
-            else:
-                st = H.limit_up_statistics(date) or {}
-        if st:
-            zt = st.get("limit_up_stock_count")
-            sr = _pct(st.get("seal_rate"))
-            lb = st.get("lianban_count")
-            if lb is None:
-                cnt = {x.get("board_level"): int(x.get("stock_count") or 0)
-                       for x in (st.get("page_boards") or [])}
-                lb = sum(cnt.get(k, 0) for k in ("two", "three", "four", "five_plus"))
-            mb = st.get("max_board")
-            if mb is None:
-                ex = [int(x.get("board_num") or 0) for x in (st.get("exact_boards") or [])]
-                mb = max(ex) if ex else None
-            out["涨停/封板率/连板"] = "涨停 %s ｜ 炸板 %s ｜ 封板率 %s ｜ 连板 %s ｜ 最高 %s 板" % (
-                zt if zt is not None else "—",
-                st.get("open_stock_count") if st.get("open_stock_count") is not None else "—",
-                ("%.1f%%" % (sr * 100)) if sr is not None else "—",
-                lb if lb is not None else "—", mb if mb is not None else "—")
+        idf = _q.index_daily_all()
+        main = (("000001", "上证指数"), ("399001", "深证成指"), ("399006", "创业板指"),
+                ("000688", "科创50"), ("899050", "北证50"))
+        codes = [c for c, _n in main]
+        m_t = _idx_pct_map(idf, d, codes)
+        m_p = _idx_pct_map(idf, prev8, codes)
+        for code, nm in main:
+            rows.append({"指标": nm, "今日": _f_pct(m_t.get(code)),
+                         "昨日": _f_pct(m_p.get(code))})
     except Exception as e:  # noqa: BLE001
-        out["涨停/封板率/连板"] = _err(e)
+        out["指数(库)"] = _err(e)
+    try:
+        rows.append({"指标": "沪深京成交额",
+                     "今日": _f_yi(_q.amount_by_date(d)) if d else "—",
+                     "昨日": _f_yi(_q.amount_by_date(prev8)) if prev8 else "—"})
+    except Exception as e:  # noqa: BLE001
+        out["成交额"] = _err(e)
+
+    def _stat(day8):
+        try:
+            df = _q.limit_up_stat_df(day8) if day8 else None
+            if df is None or df.empty:
+                return {}
+            r = df.iloc[0]
+            zb = r.get("zb_count")
+            if zb is None:
+                zb = r.get("open_count")
+            return {"zt": r.get("zt_count"), "seal": r.get("seal_rate"),
+                    "lb": r.get("lianban_count"), "mb": r.get("max_board"),
+                    "dt": r.get("dt_count"), "zb": zb}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _i(v):
+        try:
+            return str(int(v))
+        except (TypeError, ValueError):
+            return "—"
+
+    def _r(v):
+        try:
+            return "%.1f%%" % (float(v) * 100)
+        except (TypeError, ValueError):
+            return "—"
+
+    t, p = _stat(d), _stat(prev8)
+    promote_t = promote_p = None
+    try:
+        hist = {h["date"]: set(h.get("zt_codes") or []) for h in _q.pool_history_list("ths")}
+        if d and prev8 and hist.get(prev8):
+            promote_t = 100.0 * len(hist.get(d, set()) & hist[prev8]) / len(hist[prev8])
+        prev2 = _q.prev_trade_date(prev8) if prev8 else None
+        prev2_8 = (prev2.strftime("%Y%m%d") if hasattr(prev2, "strftime")
+                   else str(prev2).replace("-", "")) if prev2 is not None else ""
+        if prev8 and prev2_8 and hist.get(prev2_8):
+            promote_p = 100.0 * len(hist.get(prev8, set()) & hist[prev2_8]) / len(hist[prev2_8])
+    except Exception:  # noqa: BLE001
+        pass
+    rows.extend([
+        {"指标": "涨停板数", "今日": _i(t.get("zt")), "昨日": _i(p.get("zt"))},
+        {"指标": "涨停封板率", "今日": _r(t.get("seal")), "昨日": _r(p.get("seal"))},
+        {"指标": "连板数", "今日": _i(t.get("lb")), "昨日": _i(p.get("lb"))},
+        {"指标": "连板晋级率", "今日": ("%.1f%%" % promote_t) if promote_t is not None else "—",
+         "昨日": ("%.1f%%" % promote_p) if promote_p is not None else "—"},
+        {"指标": "最高板", "今日": _i(t.get("mb")), "昨日": _i(p.get("mb"))},
+        {"指标": "跌停板数", "今日": _i(t.get("dt")), "昨日": _i(p.get("dt"))},
+    ])
+    out["表"] = rows
+    want = ("同花顺情绪指数", "最近多板", "昨日非ST炸板", "昨日非ST打板",
+            "微盘股", "大盘股", "昨日非ST连板", "昨日非ST涨停表现")
+    tszs: List[Dict[str, Any]] = []
+    try:
+        from src.data import db as _db
+        from src.data import store as _st
+        cdf = _st.load_df(_db.get_engine(), "t_sector_catalog", "tag = :t", {"t": "tszs"})
+        if cdf is not None and not cdf.empty:
+            name2code = {str(r["name"]): str(r["sector_code"]) for _, r in cdf.iterrows()}
+
+            def _sr(day8):
+                df = _q.sector_rank_rows(day8, "tszs") if day8 else None
+                if df is None or df.empty:
+                    return {}
+                return {str(r["sector_code"]): r.get("pct") for _, r in df.iterrows()}
+
+            s_t, s_p = _sr(d), _sr(prev8)
+            for nm in want:
+                code = name2code.get(nm)
+                if not code:
+                    hit = [c for n, c in name2code.items() if nm in n]
+                    code = hit[0] if hit else None
+                tv = s_t.get(code) if code else None
+                pv = s_p.get(code) if code else None
+                tszs.append({"名称": nm,
+                             "今日": _f_pct(tv) if tv is not None else "—",
+                             "昨日": _f_pct(pv) if pv is not None else "—"})
+    except Exception as e:  # noqa: BLE001
+        out["特色指数(库)"] = _err(e)
+    if tszs:
+        out["特色指数"] = tszs
+    out["来源"] = ("指数/成交额/涨停统计：库 t_index_daily + t_daily_bar + t_limit_up_stat"
+                   "（历史缺→空，不用实时）；晋级率：t_limit_up_pool 昨日涨停∩今日涨停 ÷ 昨日涨停；"
+                   "特色指数：库 t_sector_rank_daily（自建快照，未入库→空）")
+    out["涨停/封板率/连板"] = "涨停 %s ｜ 炸板 %s ｜ 封板率 %s ｜ 连板 %s ｜ 最高 %s 板" % (
+        _i(t.get("zt")), _i(t.get("zb")), _r(t.get("seal")),
+        _i(t.get("lb")), _i(t.get("mb")))
+    out["指数"] = " ｜ ".join("%s %s" % (r["指标"], r["今日"]) for r in rows[:5])
+    out["成交额"] = rows[5]["今日"] if len(rows) > 5 else "—"
     return out
 
 
@@ -547,6 +592,7 @@ def _b_extra(codes: List[str], date: str) -> Dict[str, Dict[str, Any]]:
         except Exception:  # noqa: BLE001
             rl = {}
         out[code] = {"ratio10": rl.get("ratio10"), "ratio30": rl.get("ratio30"),
+                     "n10": rl.get("worst_n10"), "n30": rl.get("worst_n30"),
                      "level": rl.get("level"), "close": float(closes.get(cal[-1]) or 0) or None,
                      "free_share": fmap.get(code)}
     return out
@@ -611,8 +657,10 @@ def sec_B(date: str = "", cap: int = 30) -> Any:
             "首封": r.get("limit_up_time"),
             "封单(亿)": round(seal / 1e8, 2) if seal else None,
             "封成比%": round(seal_ratio, 3) if seal_ratio is not None else None,
-            "ratio10": round(float(ex["ratio10"]) * 100, 1) if ex.get("ratio10") is not None else None,
-            "ratio30": round(float(ex["ratio30"]) * 100, 1) if ex.get("ratio30") is not None else None,
+            "ratio10": (("%.1f(%s)" % (float(ex["ratio10"]) * 100, ex.get("n10") or "?"))
+                        if ex.get("ratio10") is not None else None),
+            "ratio30": (("%.1f(%s)" % (float(ex["ratio30"]) * 100, ex.get("n30") or "?"))
+                        if ex.get("ratio30") is not None else None),
             "资讯": (str(hit.get("title") or "")[:28] or None),
         })
     return {"梯队形态": "%s（%s）｜首板 %d 家" % (
@@ -682,83 +730,125 @@ def sec_C(date: str = "", top: int = 10, bottom: int = 5) -> Dict[str, Any]:
     return out
 
 
-def sec_D(fast: bool = False, top: int = 5, date: str = "") -> Dict[str, Any]:
-    """资金面：行业/概念 × 即时/3/5/10/20 日 + 龙虎榜。
+def sec_D(fast: bool = False, top: int = 10, date: str = "") -> Dict[str, Any]:
+    """D 资金面与龙虎榜：行业/概念/个股/龙虎榜 四块 × 即时/3/5/10/20 日（各 Top10 流入/流出）。
 
-    - 当日：实时接口（`ths_fund`）
-    - 历史：读**自建快照** `t_fund_flow_daily`（每日收盘后落库）；库里没有该日 → 明确标注
-    - 龙虎榜：库 `t_dragon_tiger` 优先，缺则官方 `dragon_tiger` 回补
+    - 历史日期：**只读自建快照**（t_fund_flow_daily / t_stock_fund_daily）；没有就留空并说明，
+      **绝不拿实时数据替代**。
+    - 今日：实时接口（连即时都没有时也留空，不伪造）。
     """
+    from src.data import query as _q
+
     out: Dict[str, Any] = {}
     periods = (0,) if fast else (0, 3, 5, 10, 20)
-    db_blk: Dict[str, Any] = {}
-    if date:
-        try:
-            from src.data import query as _q
-            df = _q.fund_flow_df(date)
-            if df is not None and not df.empty:
-                for kind, title in (("industry", "行业"), ("concept", "概念")):
-                    sub = df[df["kind"] == kind]
-                    if sub.empty:
-                        continue
-                    for p in periods:
-                        s2 = sub[sub["period"] == p]
-                        if s2.empty:
-                            continue
-                        s2 = s2.sort_values("net", ascending=False)
-                        key = "%s-%s" % (title, "即时" if p == 0 else "%d日" % p)
-                        db_blk[key] = {
-                            "净流入Top": [{"名称": r["name"], "净额(亿)": r["net"]}
-                                          for _, r in s2.head(top).iterrows()],
-                            "净流出Top": [{"名称": r["name"], "净额(亿)": r["net"]}
-                                          for _, r in s2.tail(top).iloc[::-1].iterrows()],
-                        }
-                if db_blk:
-                    out.update(db_blk)
-                    out["口径"] = "库（自建快照 t_fund_flow_daily · %s）" % date
-        except Exception as e:  # noqa: BLE001
-            out["资金流(库)"] = _err(e)
-    if not db_blk:
+
+    def _lab(p):
+        return "即时" if p == 0 else "%d日" % p
+
+    def _pack(rows, name_key, net_key, topn):
+        return [{ "名称": r.get(name_key), "净额(亿)": r.get(net_key)} for r in rows[:topn]]
+
+    hist = bool(date)
+    has_any = False
+    if hist:
+        # 1) 行业 / 概念（t_fund_flow_daily）
         for kind, title in (("industry", "行业"), ("concept", "概念")):
+            try:
+                df = _q.fund_flow_df(date, kind)
+            except Exception as e:  # noqa: BLE001
+                out["%s-库" % title] = _err(e)
+                continue
+            if df is None or df.empty:
+                continue
+            has_any = True
             for p in periods:
-                label = "即时" if p == 0 else "%d日" % p
+                s2 = df[df["period"] == p]
+                if s2.empty:
+                    continue
+                s2 = s2.sort_values("net", ascending=False)
+                out["%s-%s" % (title, _lab(p))] = {
+                    "净流入Top": _pack(s2.to_dict("records"), "name", "net", top),
+                    "净流出Top": _pack(list(reversed(s2.to_dict("records"))), "name", "net", top)}
+        # 2) 个股（t_stock_fund_daily）
+        try:
+            sf = _q.stock_fund_df(date)
+            if sf is not None and not sf.empty:
+                has_any = True
+                for p in periods:
+                    s2 = sf[sf["period"] == p]
+                    if s2.empty:
+                        continue
+                    up = s2[s2["side"] == "up"].sort_values("net", ascending=False)
+                    dn = s2[s2["side"] == "down"].sort_values("net")
+                    out["个股-%s" % _lab(p)] = {
+                        "净流入Top": _pack(up.to_dict("records"), "name", "net", top),
+                        "净流出Top": _pack(dn.to_dict("records"), "name", "net", top)}
+        except Exception as e:  # noqa: BLE001
+            out["个股-库"] = _err(e)
+        out["口径"] = (("库（自建快照 t_fund_flow_daily + t_stock_fund_daily · %s）" % date)
+                       if has_any else
+                       "（该日资金流快照未入库：行业/概念/个股均空——历史只认自建快照，不拿实时替代）")
+    else:
+        # 3) 当日：实时（行业/概念/个股，各 5 档）
+        for kind, title in (("industry", "行业"), ("concept", "概念"), ("stock", "个股")):
+            for p in periods:
                 try:
                     up = ths_fund.fetch_fund_flow(kind, 1, "desc", "je", p)[:top]
                     dn = ths_fund.fetch_fund_flow(kind, 1, "asc", "je", p)[:top]
                 except Exception as e:  # noqa: BLE001
-                    out["%s-%s" % (title, label)] = _err(e)
+                    out["%s-%s" % (title, _lab(p))] = _err(e)
                     continue
-                out["%s-%s" % (title, label)] = {
-                    "净流入Top": [{"名称": x.get("name"), "净额(亿)": x.get("net")} for x in up],
-                    "净流出Top": [{"名称": x.get("name"), "净额(亿)": x.get("net")} for x in dn]}
-        out["口径"] = ("实时（该日资金流快照未入库%s）"
-                       % (" · 所选 " + str(date) if date else ""))
+                if not up and not dn:
+                    out["%s-%s" % (title, _lab(p))] = "（未取：实时接口无返回）"
+                    continue
+                out["%s-%s" % (title, _lab(p))] = {
+                    "净流入Top": _pack(up, "name", "net", top),
+                    "净流出Top": _pack(dn, "name", "net", top)}
+        out["口径"] = "实时（同花顺资金流：行业/概念/个股 × 5 档）"
+    # 4) 龙虎榜：净买入 Top10 / 净卖出 Top10
     if date:
         try:
-            from src.data import query as _q
             from src.data import repo as _repo
             df = _q.dragon_tiger_df(date)
             if df is None or df.empty:
-                _repo.get_data("dragon_tiger", date)      # 历史回补（保留期内可补）
+                try:
+                    _repo.get_data("dragon_tiger", date)     # 历史回补
+                except Exception:  # noqa: BLE001
+                    pass
                 df = _q.dragon_tiger_df(date)
             if df is not None and not df.empty:
-                cols = [c for c in ("code", "name", "reason", "net_buy", "amount")
-                        if c in df.columns]
-                out["龙虎榜"] = df[cols].head(20).to_dict("records")
-                out["龙虎榜-口径"] = "库 t_dragon_tiger（%d 行）" % len(df)
-            elif H.enabled():
-                items = (H.dragon_tiger(date) or {}).get("item") or []
-                if items:
-                    out["龙虎榜"] = [{k: r.get(k) for k in
-                                      ("code", "name", "reason", "net_buy", "amount")}
-                                     for r in items[:20]]
-                    out["龙虎榜-口径"] = "官方 dragon-tiger-list（%d 行，未入库）" % len(items)
-                else:
-                    out["龙虎榜"] = "（该日龙虎榜未公示/未返回）"
+                col = ("net_buy" if "net_buy" in df.columns
+                       else ("net_buy_amount" if "net_buy_amount" in df.columns else None))
             else:
-                out["龙虎榜"] = "（库无该日数据，且未配置官方 Key）"
+                col = None
+            if col:
+                import pandas as pd
+                d2 = df.copy()
+                d2[col] = pd.to_numeric(d2[col], errors="coerce")
+                if int(d2[col].notna().sum()) == 0:
+                    # 老数据缺净买额（字段映射修正前入库）→ 强制重取一次
+                    try:
+                        from src.data import repo as _r2
+                        _r2._fetch_and_store("dragon_tiger", date)
+                        df = _q.dragon_tiger_df(date)
+                        d2 = df.copy()
+                        d2[col] = pd.to_numeric(d2[col], errors="coerce")
+                    except Exception:  # noqa: BLE001
+                        pass
+                d2 = d2.dropna(subset=[col]) if col in d2.columns else d2
+                d2 = d2.sort_values(col, ascending=False)
+                cols = [c for c in ("code", "name", "reason", col) if c in d2.columns]
+                out["龙虎榜"] = {"净买入Top10": d2[cols].head(10).to_dict("records"),
+                                 "净卖出Top10": d2[cols].tail(10).iloc[::-1].to_dict("records"),
+                                 "口径": "库 t_dragon_tiger（按 net_buy 排序 · %d 行）" % len(d2)}
+            elif df is not None and not df.empty:
+                out["龙虎榜"] = "（库有数据但缺 net_buy 列，无法按净额排序）"
+            else:
+                out["龙虎榜"] = "（该日龙虎榜未入库/未公示）"
         except Exception as e:  # noqa: BLE001
             out["龙虎榜"] = _err(e)
+    out["来源"] = ("行业/概念：t_fund_flow_daily（自建）或同花顺资金流实时；个股：t_stock_fund_daily（自建，Top/Bottom100）"
+                   "或 ths_fund(kind=stock)；龙虎榜：t_dragon_tiger（缺则官方 dragon-tiger-list 回补）")
     return out
 
 
@@ -788,40 +878,31 @@ def sec_E(date: str = "", cap: int = 10, pools: Optional[Any] = None) -> Any:
     if zb:
         out["炸板明细(前%d)" % cap] = [{"代码": r.get("ticker"), "名称": r.get("name"),
                                        "开板次数": r.get("open_times")} for r in zb[:cap]]
-    # 盘中回落 Top10：(最高涨幅 − 收盘涨幅)；历史用库日K的 high/close/prev_close
+    # 盘中回落 Top10：**全市场**（不局限主板/涨跌停池）
     if date:
         try:
+            from src.data import db as _db
             from src.data import query as _q
-            up = _pool_rows("limit_up_pool", date) or []
-            cand: Dict[str, str] = {}
-            for r in list(up) + list(zb):
-                c = str(r.get("ticker") or r.get("code") or "").zfill(6)
-                if c and c != "000000":
-                    cand[c] = r.get("name") or ""
-            tops = []
-            bars2 = {}
-            try:
-                bars2 = _q.bars_recent(list(cand.keys())[:120], date, n=2)
-            except Exception:  # noqa: BLE001
-                bars2 = {}
-            for c, nm in list(cand.items())[:120]:
-                seq = bars2.get(c) or []
-                if len(seq) < 2:
-                    continue
-                prev = float(seq[0][2] or 0)
-                hi = float(seq[1][1] or 0)
-                cl = float(seq[1][2] or 0)
-                if not prev or not hi:
-                    continue
-                mx = (hi / prev - 1) * 100
-                cc2 = (cl / prev - 1) * 100
-                tops.append({"代码": c, "名称": nm, "最大涨幅%": round(mx, 2),
-                             "收盘涨幅%": round(cc2, 2), "回落%": round(mx - cc2, 2)})
-            tops.sort(key=lambda x: -x["回落%"])
+            from src.data import store as _st
+            prev = _q.prev_trade_date(date)
+            prev8 = (prev.strftime("%Y%m%d") if hasattr(prev, "strftime")
+                     else str(prev).replace("-", "")) if prev is not None else ""
+            tops = _q.retrace_top(date, prev8, top=10) if prev8 else []
             if tops:
-                out["盘中回落Top10"] = tops[:10]
+                try:
+                    sdf = _st.load_df(_db.get_engine(), "t_sec_info")
+                    nmap = dict(zip(sdf["code"].astype(str).str.zfill(6), sdf["name"]))
+                except Exception:  # noqa: BLE001
+                    nmap = {}
+                for r in tops:
+                    r["名称"] = nmap.get(r["代码"], "")
+                out["盘中回落Top10"] = tops
+            else:
+                out["盘中回落Top10"] = "（未取：该日全市场日K不足，需 t_daily_bar 连续两日）"
         except Exception as e:  # noqa: BLE001
             out["盘中回落Top10"] = _err(e)
+    out["来源"] = ("跌停/炸板：库 t_limit_down_pool / t_limit_break_pool；"
+                   "回落：t_daily_bar 全市场 JOIN（当日 high/close 与上一交易日 close）")
     return out
 
 

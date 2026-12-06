@@ -253,6 +253,86 @@ def bars_recent(codes, end, n: int = 2, adjust: str = "forward") -> dict:
     return out
 
 
+def prev_trade_date(date):
+    """上一个交易日（t_trade_calendar）；无则 None。"""
+    from sqlalchemy import text
+
+    try:
+        with _eng().connect() as c:
+            r = c.execute(text("SELECT MAX(trade_date) FROM t_trade_calendar "
+                               "WHERE trade_date < :d"), {"d": _iso(date)}).fetchone()
+        return r[0] if r and r[0] else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def retrace_top(date, prev_date, top: int = 10) -> list:
+    """**全市场**盘中回落 TopN：回落 = (最高 − 收盘) / 上一交易日收盘 × 100。
+
+    一条 JOIN 覆盖全A（不局限主板/涨停池）；返回 [{代码, 最高涨幅%, 收盘涨幅%, 回落%}]。
+    """
+    from sqlalchemy import text
+
+    if not date or not prev_date:
+        return []
+    sql = text(
+        "SELECT a.code, b.close AS pc, a.high AS hi, a.close AS cl "
+        "FROM t_daily_bar a "
+        "JOIN t_daily_bar b ON b.code = a.code AND b.trade_date = :p AND b.adjust = 'forward' "
+        "WHERE a.trade_date = :d AND a.adjust = 'forward' "
+        "AND b.close > 0 AND a.high IS NOT NULL AND a.close IS NOT NULL")
+    try:
+        with _eng().connect() as c:
+            rows = c.execute(sql, {"p": _iso(prev_date), "d": _iso(date)}).fetchall()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for code, pc, hi, cl in rows:
+        try:
+            pc, hi, cl = float(pc), float(hi), float(cl)
+        except (TypeError, ValueError):
+            continue
+        if pc <= 0:
+            continue
+        mx = (hi / pc - 1) * 100
+        cc2 = (cl / pc - 1) * 100
+        out.append({"代码": str(code).zfill(6), "最大涨幅%": round(mx, 2),
+                    "收盘涨幅%": round(cc2, 2), "回落%": round(mx - cc2, 2)})
+    out.sort(key=lambda x: -x["回落%"])
+    return out[:max(1, int(top))]
+
+
+def sector_rank_rows(date, tag: str = "") -> pd.DataFrame:
+    """某日板块涨幅排名（自建快照 t_sector_rank_daily）。"""
+    try:
+        d = _iso(date)
+        where = "trade_date = :d"
+        p = {"d": d}
+        if tag:
+            where += " AND tag = :t"
+            p["t"] = tag
+        return store.load_df(_eng(), "t_sector_rank_daily", where, p)
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame()
+
+
+def stock_fund_df(date, period=None, side: str = "") -> pd.DataFrame:
+    """某日个股资金流快照（t_stock_fund_daily）。"""
+    try:
+        d = _iso(date)
+        where = "trade_date = :d"
+        p = {"d": d}
+        if period is not None:
+            where += " AND period = :p"
+            p["p"] = int(period)
+        if side:
+            where += " AND side = :s"
+            p["s"] = side
+        return store.load_df(_eng(), "t_stock_fund_daily", where, p)
+    except Exception:  # noqa: BLE001
+        return pd.DataFrame()
+
+
 def free_float_df(date) -> pd.DataFrame:
     """某日自由流通股本（t_free_float）。"""
     try:

@@ -264,6 +264,24 @@ def _toc(keys: Sequence[str], extras: Sequence[Any] = ()) -> str:
 def _sec_a(a: Any) -> str:
     if not isinstance(a, dict) or not a:
         return _empty_section("A 大盘与情绪", a)
+    if isinstance(a.get("表"), list) and a["表"]:
+        head = ('<tr><th>指标</th><th class="num">今日</th>'
+                '<th class="num">昨日（上一交易日）</th></tr>')
+        body = "".join('<tr><td>%s</td><td class="num">%s</td><td class="num">%s</td></tr>'
+                       % (_e(r.get("指标")), _e(r.get("今日")), _e(r.get("昨日")))
+                       for r in a["表"])
+        parts = ['<div class="tbl-scroll"><table>%s%s</table></div>' % (head, body)]
+        tsz = a.get("特色指数")
+        if isinstance(tsz, list) and tsz:
+            h2 = ('<tr><th>特色指数</th><th class="num">今日</th><th class="num">昨日</th></tr>')
+            b2 = "".join('<tr><td>%s</td><td class="num">%s</td><td class="num">%s</td></tr>'
+                         % (_e(r.get("名称")), _e(r.get("今日")), _e(r.get("昨日")))
+                         for r in tsz)
+            parts.append('<div class="tbl-scroll" style="margin-top:12px">'
+                         '<table>%s%s</table></div>' % (h2, b2))
+        if a.get("来源"):
+            parts.append('<div class="note">来源：%s</div>' % _e(a.get("来源")))
+        return _section("a", "A 大盘与情绪", "今日 / 昨日（上一交易日）", "".join(parts))
     cards: List[str] = []
     idx: List[str] = []
     stats: List[str] = []
@@ -382,20 +400,23 @@ def _sec_d(d: Any) -> str:
     if not isinstance(d, dict) or not d:
         return _empty_section("D 资金面与龙虎榜", d)
     parts: List[str] = []
+    if d.get("口径"):
+        parts.append('<div class="note">口径：%s</div>' % _e(d.get("口径")))
     read = d.get("读法")
     if read:
         parts.append('<div class="driver"><b>读法：</b>%s</div>' % _md(read))
     no = 1
-    for prefix, title in (("行业", "行业资金（净额，亿元）"), ("概念", "概念资金（净额，亿元）")):
+    for prefix, title in (("行业", "行业资金（净额，亿元）"), ("概念", "概念资金（净额，亿元）"),
+                          ("个股", "个股资金（净额，亿元，Top/Bottom100）")):
         rows: List[str] = []
         for p in PERIODS:
             blk = d.get("%s-%s" % (prefix, p))
             if not isinstance(blk, dict):
                 continue
             up = " · ".join("%s %s" % (x.get("名称"), _signed(x.get("净额(亿)"), "亿"))
-                            for x in (blk.get("净流入Top") or [])[:3])
+                            for x in (blk.get("净流入Top") or [])[:10])
             dn = " · ".join("%s %s" % (x.get("名称"), _signed(x.get("净额(亿)"), "亿"))
-                            for x in (blk.get("净流出Top") or [])[:3])
+                            for x in (blk.get("净流出Top") or [])[:10])
             rows.append('<tr><td>%s</td><td class="up">%s</td><td class="down">%s</td></tr>'
                         % (_e(p), _e(up), _e(dn)))
         if rows:
@@ -406,7 +427,27 @@ def _sec_d(d: Any) -> str:
                                      "".join(rows)))
             no += 1
     lhb = d.get("龙虎榜")
-    if isinstance(lhb, list) and lhb:
+    if isinstance(lhb, dict) and (lhb.get("净买入Top10") or lhb.get("净卖出Top10")):
+        if lhb.get("口径"):
+            parts.append('<div class="note">龙虎榜口径：%s</div>' % _e(lhb.get("口径")))
+
+        def _lhb_tbl(rows, title, anchor_no):
+            rows = [r for r in (rows or []) if isinstance(r, dict)]
+            if not rows:
+                return ""
+            heads = [c for c in ("code", "name", "reason", "net_buy") if c in rows[0]] \
+                or list(rows[0].keys())[:4]
+            th = "".join("<th>%s</th>" % _e(h) for h in heads)
+            tb = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % _e(r.get(h)) for h in heads)
+                         for r in rows)
+            return ('<div class="stage" style="margin-top:14px"><div class="stage-hd">'
+                    '<div class="stage-no">%d</div><div class="t">%s</div></div>'
+                    '<div class="tbl-scroll"><table><tr>%s</tr>%s</table></div></div>'
+                    % (anchor_no, _e(title), th, tb))
+
+        parts.append(_lhb_tbl(lhb.get("净买入Top10"), "龙虎榜 · 净买入 Top10", no))
+        parts.append(_lhb_tbl(lhb.get("净卖出Top10"), "龙虎榜 · 净卖出 Top10", no + 1))
+    elif isinstance(lhb, list) and lhb:
         heads = [h for h in ("code", "name", "reason", "net_buy", "amount")
                  if h in lhb[0]][:6] or list(lhb[0].keys())[:6]
         th = "".join("<th>%s</th>" % _e(h) for h in heads)
@@ -418,7 +459,9 @@ def _sec_d(d: Any) -> str:
                      % (no, _e(d.get("龙虎榜-口径") or ""), th, tb))
     elif isinstance(lhb, str):
         parts.append('<div class="note">龙虎榜：%s</div>' % _e(lhb))
-    return _section("d", "D 资金面与龙虎榜", "即时 / 3 / 5 / 10 / 20 日", "".join(parts))
+    if d.get("来源"):
+        parts.append('<div class="note">来源：%s</div>' % _e(d.get("来源")))
+    return _section("d", "D 资金面与龙虎榜", "行业 / 概念 / 个股 / 龙虎榜 · 即时 3 5 10 20 日", "".join(parts))
 
 
 def _sec_e(e: Any) -> str:

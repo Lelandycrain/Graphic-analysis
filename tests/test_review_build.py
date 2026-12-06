@@ -28,37 +28,45 @@ def _no_network(monkeypatch):
 
 
 def test_sec_A_degrades_without_key(monkeypatch):
-    """历史日期且库/接口都取不到 → 明确「未取」，**不回退实时**。"""
+    """库/接口都取不到 → 表内全部「—」并给出来源说明（**不再回退实时**）。"""
     import pandas as pd
 
     monkeypatch.setattr(RB.H, "enabled", lambda: False)
     monkeypatch.setattr("src.data.query.limit_up_stat_df", lambda d="": pd.DataFrame())
     monkeypatch.setattr("src.data.query.index_daily_all", lambda: pd.DataFrame())
     monkeypatch.setattr("src.data.query.amount_by_date", lambda d: None)
-    monkeypatch.setattr(RB, "index_snapshot", lambda: {"上证": {"pct": 0.4}})
-    monkeypatch.setattr(RB, "index_amount", lambda: {"total": 18200.0, "hs": 17000.0})
+    monkeypatch.setattr("src.data.query.pool_history_list", lambda k="ths": [])
+    monkeypatch.setattr("src.data.query.prev_trade_date", lambda d: None)
     a = RB.sec_A("20261202")
-    assert "未取" in a["指数"] and "不拿实时" in a["指数"]
-    assert "未取" in a["成交额"]
-    assert "未取" in a["涨停/封板率/连板"]
+    assert isinstance(a.get("表"), list) and len(a["表"]) >= 6
+    assert all(r["今日"] == "—" for r in a["表"])
+    assert "t_index_daily" in a["来源"]
 
 
-def test_sec_A_realtime_only_for_today(monkeypatch):
-    """当日（无库数据时）才允许回退实时，并标注「实时」。"""
-    import datetime as dt
-
+def test_sec_A_table_shape(monkeypatch):
+    """有库数据时：今日/昨日两列 + 6 个指标 + 特色指数块。"""
     import pandas as pd
 
-    today = dt.datetime.now().strftime("%Y%m%d")
-    monkeypatch.setattr(RB.H, "enabled", lambda: False)
-    monkeypatch.setattr("src.data.query.limit_up_stat_df", lambda d="": pd.DataFrame())
-    monkeypatch.setattr("src.data.query.index_daily_all", lambda: pd.DataFrame())
-    monkeypatch.setattr("src.data.query.amount_by_date", lambda d: None)
-    monkeypatch.setattr(RB, "index_snapshot", lambda: {"上证": {"pct": 0.4}})
-    monkeypatch.setattr(RB, "index_amount", lambda: {"total": 18200.0, "hs": 17000.0})
-    a = RB.sec_A(today)
-    assert "上证 +" in a["指数"] and "实时" in a["指数"]
-    assert "18200" in a["成交额"]
+    idx = pd.DataFrame([
+        {"trade_date": "2026-12-03", "index_code": "000001", "close": 100.0},
+        {"trade_date": "2026-12-04", "index_code": "000001", "close": 101.0},
+    ])
+    stat = pd.DataFrame([{"zt_count": 30, "seal_rate": 0.8, "lianban_count": 10,
+                          "max_board": 5, "dt_count": 2, "zb_count": 5}])
+    monkeypatch.setattr("src.data.query.index_daily_all", lambda: idx)
+    monkeypatch.setattr("src.data.query.limit_up_stat_df", lambda d="": stat)
+    monkeypatch.setattr("src.data.query.amount_by_date", lambda d: 1.0e12)
+    monkeypatch.setattr("src.data.query.prev_trade_date", lambda d: "20261203")
+    monkeypatch.setattr("src.data.query.pool_history_list", lambda k="ths": [
+        {"date": "20261203", "zt_codes": ["1", "2"]},
+        {"date": "20261204", "zt_codes": ["1", "2"]}])
+    monkeypatch.setattr("src.data.query.sector_rank_rows", lambda d, t="": pd.DataFrame())
+    a = RB.sec_A("20261204")
+    m = {r["指标"]: r for r in a["表"]}
+    assert m["上证指数"]["今日"] == "+1.00%"
+    assert m["涨停板数"]["今日"] == "30"
+    assert m["连板晋级率"]["今日"] == "100.0%"
+    assert "特色指数" in a and len(a["特色指数"]) == 8
 
 
 def test_sec_B_shape_and_table(monkeypatch):
