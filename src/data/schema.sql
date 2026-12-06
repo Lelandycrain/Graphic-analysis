@@ -384,6 +384,65 @@ CREATE TABLE IF NOT EXISTS t_fund_flow_daily (
   UNIQUE KEY uk_ffd (trade_date, kind, period, name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
 
+-- 个股资金流每日快照（Top/Bottom × 5 档；同花顺个股资金流只有实时）
+CREATE TABLE IF NOT EXISTS t_stock_fund_daily (
+  id         BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  trade_date DATE        NOT NULL,
+  period     INT         NOT NULL COMMENT '0=即时,3/5/10/20',
+  side       VARCHAR(8)  NOT NULL COMMENT 'up=净流入榜 / down=净流出榜',
+  code       VARCHAR(10) NOT NULL,
+  name       VARCHAR(64) NULL,
+  net        DECIMAL(20,4) NULL COMMENT '净额(亿)',
+  source     VARCHAR(16) NOT NULL DEFAULT 'ths',
+  created_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_sfd (trade_date, period, code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
+
+-- 板块涨幅排名每日快照（板块涨幅无历史接口 → 每日落库）
+CREATE TABLE IF NOT EXISTS t_sector_rank_daily (
+  id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  trade_date  DATE        NOT NULL,
+  tag         VARCHAR(16) NOT NULL COMMENT 'industry/cn_concept/tszs',
+  sector_code VARCHAR(16) NOT NULL,
+  name        VARCHAR(64) NULL,
+  pct         DECIMAL(10,4) NULL,
+  rank_no     INT         NULL,
+  source      VARCHAR(16) NOT NULL DEFAULT 'ths',
+  created_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_srd (trade_date, tag, sector_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
+
+-- 限售解禁（按解禁日）
+CREATE TABLE IF NOT EXISTS t_unlock (
+  id           BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  code         VARCHAR(10) NOT NULL,
+  release_date DATE        NULL,
+  shares       DECIMAL(20,2) NULL COMMENT '解禁数量(股)',
+  ratio        DECIMAL(10,4) NULL COMMENT '占总股本%',
+  type         VARCHAR(32) NULL,
+  source       VARCHAR(16) NOT NULL DEFAULT 'akshare',
+  created_at   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at   DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_ul (code, release_date, type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
+
+-- 股东增减持（按公告日）
+CREATE TABLE IF NOT EXISTS t_holder_change (
+  id            BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  code          VARCHAR(10) NOT NULL,
+  ann_date      DATE        NULL,
+  holder        VARCHAR(128) NULL,
+  change_shares DECIMAL(20,2) NULL,
+  change_ratio  DECIMAL(10,4) NULL,
+  change_type   VARCHAR(16) NULL COMMENT '增持/减持',
+  source        VARCHAR(16) NOT NULL DEFAULT 'akshare',
+  created_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at    DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_hc (code, ann_date, holder, change_type)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
+
 -- ===================== E. 日历 / 新股（SC/ST） =====================
 CREATE TABLE IF NOT EXISTS t_ipo_calendar (
   id                BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,

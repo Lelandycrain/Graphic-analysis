@@ -69,9 +69,13 @@ def test_next_run_slots():
     nxt, seg = A._next_run(dt.datetime(2026, 12, 4, 20, 0))
     assert (seg, nxt.weekday(), nxt.hour) == ("weekly", 5, 9)
 
-    # 周日 12:00 → 下周一 15:35 close（跳过周末）
+    # 周日 12:00 → 下周一 09:26 auction（新增竞价档，早于 15:35）
     nxt, seg = A._next_run(dt.datetime(2026, 12, 6, 12, 0))
-    assert (seg, nxt.weekday(), nxt.hour) == ("close", 0, 15)
+    assert (seg, nxt.weekday(), nxt.hour, nxt.minute) == ("auction", 0, 9, 26)
+
+    # 周一 08:00 → 当天 09:26 auction
+    nxt, seg = A._next_run(dt.datetime(2026, 12, 7, 8, 0))
+    assert (seg, nxt.hour, nxt.minute) == ("auction", 9, 26)
 
     # 周一 10:00 → 当天 15:35 close
     nxt, seg = A._next_run(dt.datetime(2026, 12, 7, 10, 0))

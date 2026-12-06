@@ -45,9 +45,10 @@ _BACKFILL_STATE = {"started": False, "running": False, "last": None,
                    "segment": None, "days": 1,
                    "started_at": None, "finished_at": None, "error": None}
 
-# 定时触发时刻（本地时间）：收盘定稿 / 隔夜 / 周末资讯
-# 收盘档额外补「板块成分每日快照」（HEAVY，但量中等且必须每日一份才能回溯成分变化）
-_SCHEDULE = ((15, 35, "close"), (19, 30, "overnight"), (9, 0, "weekly"))
+# 定时触发时刻（本地时间）：竞价快照 / 收盘定稿 / 隔夜 / 周末资讯
+# 竞价档：09:26（开盘集合竞价定盘后）落库「竞价快照 + 飙升榜 + 异动」
+_SCHEDULE = ((9, 26, "auction"), (15, 35, "close"), (19, 30, "overnight"),
+             (9, 0, "weekly"))
 _SCHEDULER_STARTED = {"v": False}
 
 
@@ -76,7 +77,7 @@ def _run_items_backfill(items, date=None):
 
     from src.data import repo
 
-    d = str(date or "").strip() or dt.datetime.now().strftime("%Y%m%d")
+    d = str(date or "").strip()
     wanted = [i for i in (items or []) if i in repo.DATA_ITEMS]
     _BACKFILL_STATE.update(running=True, mode="items", items={},
                            segment=None, days=0,
@@ -84,10 +85,27 @@ def _run_items_backfill(items, date=None):
                            finished_at=None, error=None)
     res = {}
     try:
+        try:
+            latest = repo._recent_trade_days(1)[0]
+            d_latest = latest.strftime("%Y%m%d") if hasattr(latest, "strftime") \
+                else str(latest).replace("-", "")
+        except Exception:  # noqa: BLE001
+            d_latest = dt.datetime.now().strftime("%Y%m%d")
+        if not d:
+            d = d_latest          # 未指定日期 → 最近交易日（不是"今天"，周末也正确）
         for it in wanted:
             try:
-                df, src = repo.get_data(it, d)
-                res[it] = {"rows": 0 if df is None else len(df), "src": src}
+                if it in repo.LIVE_ONLY and d != d_latest:
+                    res[it] = {"error": "仅当日实时（最近交易日 %s），不能写入 %s" % (d_latest, d)}
+                    _BACKFILL_STATE["items"] = dict(res)
+                    continue
+                spec = repo.DATA_ITEMS.get(it) or {}
+                if spec.get("realtime"):
+                    n = repo.fetch_and_save_live(it, d)      # 实时项：取一次 + 入库
+                    res[it] = {"rows": n, "src": "live"}
+                else:
+                    df, src = repo.get_data(it, d)
+                    res[it] = {"rows": 0 if df is None else len(df), "src": src}
             except Exception as e:  # noqa: BLE001
                 res[it] = {"error": "%s: %s" % (type(e).__name__, e)}
             _BACKFILL_STATE["items"] = dict(res)      # 逐项可见
@@ -534,7 +552,16 @@ def _next_run(now=None):
 
 
 def _scheduled_job(seg, days=1):
-    """定时任务（A/B）：按时段补齐；**收盘档额外补板块成分每日快照**。"""
+    """定时任务（A/B）：按时段补齐；收盘额外补板块成分；竞价档落库实时快照。"""
+    if seg == "auction":
+        try:
+            from src.data import repo
+            d = repo._recent_trade_days(1)[0]
+            d = d.strftime("%Y%m%d") if hasattr(d, "strftime") else str(d).replace("-", "")
+            _run_items_backfill(["auction_snapshot", "skyrocket", "anomaly"], d)
+        except Exception:  # noqa: BLE001
+            pass
+        return
     _run_backfill(seg, days)
     if seg != "close":
         return

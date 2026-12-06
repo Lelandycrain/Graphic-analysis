@@ -568,8 +568,37 @@ def ensure_index_day(d) -> int:
         return 0
 
 
+# 仅「当日实时」可得、不能写入历史日期的数据项（防止把"今天"的数据记到历史日）
+LIVE_ONLY = {"auction_snapshot", "anomaly", "skyrocket", "stock_fund", "sector_rank"}
+
+
+def _auction_codes(d) -> List[str]:
+    """竞价快照的观察集（有界）：当日涨停池∪热榜；为空则取上一交易日涨停池。"""
+    codes = set()
+    for tbl in ("t_limit_up_pool", "t_hot_rank"):
+        try:
+            df = store.load_df(_engine(), tbl, "trade_date = :d", {"d": d})
+            if df is not None and not df.empty and "code" in df.columns:
+                codes |= {str(c).zfill(6) for c in df["code"].tolist()}
+        except Exception:  # noqa: BLE001
+            continue
+    if not codes:
+        try:
+            df = store.load_df(_engine(), "t_limit_up_pool")
+            if df is not None and not df.empty:
+                prev = max(df["trade_date"])
+                sub = df[df["trade_date"] == prev]
+                codes = {str(c).zfill(6) for c in sub["code"].tolist()}
+        except Exception:  # noqa: BLE001
+            pass
+    return sorted(codes)[:200]
+
+
 def _fetch_auction_snapshot(d):
-    return hot_anomaly.auction_snapshot(_all_codes(), stage="final")
+    codes = _auction_codes(d)
+    if not codes:
+        return []
+    return hot_anomaly.auction_snapshot(codes, stage="final")
 
 
 def _t_auction_snapshot(d, rows):
@@ -942,6 +971,221 @@ register("free_float", "t_free_float", ("code", "trade_date"),
          _fetch_free_float, _t_free_float)
 
 
+# ================= 个股资金流每日快照（Top/Bottom × 5 档） =================
+def _fetch_stock_fund(d):
+    from src.factors import ths_fund as TF
+
+    out: List[Dict[str, Any]] = []
+    for p in (0, 3, 5, 10, 20):
+        for side, order in (("up", "desc"), ("down", "asc")):
+            try:
+                rows = TF.fetch_fund_flow("stock", 2, order, "je", p) or []
+            except Exception:  # noqa: BLE001
+                continue
+            for x in rows[:100]:
+                code = str(x.get("code") or "").strip()
+                if len(code) != 6 or not code.isdigit():
+                    continue
+                net = x.get("net")
+                if net is None:
+                    continue
+                try:
+                    netv = float(net)
+                except (TypeError, ValueError):
+                    continue
+                out.append({"trade_date": d, "period": p, "side": side,
+                            "code": code, "name": (x.get("name") or "")[:64],
+                            "net": netv, "source": "ths"})
+    return out
+
+
+def _t_stock_fund(d, rows):
+    out = []
+    for r in rows:
+        out.append({"trade_date": r.get("trade_date") or d, "period": r.get("period"),
+                    "side": r.get("side"), "code": str(r.get("code")).zfill(6),
+                    "name": r.get("name"), "net": r.get("net"),
+                    "source": r.get("source") or "ths"})
+    return pd.DataFrame(out)
+
+
+register("stock_fund", "t_stock_fund_daily", ("trade_date", "period", "code"),
+         _fetch_stock_fund, _t_stock_fund)
+
+
+# ================= 板块涨幅排名每日快照 =================
+def _fetch_sector_rank(d):
+    from src.factors import sector_rank as SR
+
+    cat = store.load_df(_engine(), "t_sector_catalog")
+    if cat is None or cat.empty:
+        return []
+    out: List[Dict[str, Any]] = []
+    for tag in ("industry", "cn_concept", "tszs"):
+        sub = cat[cat["tag"] == tag]
+        if sub.empty:
+            continue
+        codes = [str(c) for c in sub["sector_code"].tolist() if c]
+        names = dict(zip(sub["sector_code"].astype(str), sub["name"].astype(str)))
+        try:
+            pct = SR.day_pct(codes)
+        except Exception:  # noqa: BLE001
+            continue
+        rows = sorted(({"sector_code": c, "name": names.get(c, ""), "pct": float(p)}
+                       for c, p in (pct or {}).items()),
+                      key=lambda r: -r["pct"])
+        for i, r in enumerate(rows, 1):
+            out.append({"trade_date": d, "tag": tag, "sector_code": r["sector_code"],
+                        "name": r["name"], "pct": r["pct"], "rank_no": i,
+                        "source": "ths"})
+    return out
+
+
+def _t_sector_rank(d, rows):
+    out = []
+    for r in rows:
+        out.append({"trade_date": r.get("trade_date") or d, "tag": r.get("tag"),
+                    "sector_code": r.get("sector_code"), "name": r.get("name"),
+                    "pct": r.get("pct"), "rank_no": r.get("rank_no"),
+                    "source": r.get("source") or "ths"})
+    return pd.DataFrame(out)
+
+
+register("sector_rank", "t_sector_rank_daily", ("trade_date", "tag", "sector_code"),
+         _fetch_sector_rank, _t_sector_rank)
+
+
+# ================= 飙升榜（当日实时；与 hot_rank 同表不同 rank_type） =================
+def _t_skyrocket(d, rows):
+    out = [{
+        "trade_date": d, "code": _code(r), "name": r.get("name"),
+        "rank_type": "skyrocket",
+        "rank_no": _pick(r, "rank", "rank_no", "rankNo"),
+        "heat": _pick(r, "heat", "hot_value", "hotValue"), "source": "ths",
+    } for r in rows]
+    return pd.DataFrame(out)
+
+
+register("skyrocket", "t_hot_rank", ("trade_date", "code", "rank_type"),
+         lambda d: hot_anomaly.skyrocket_list("day", 100), _t_skyrocket, realtime=True)
+
+
+# ================= 限售解禁 / 股东增减持 =================
+def _dstr(v):
+    if hasattr(v, "date"):
+        try:
+            return v.date()
+        except Exception:  # noqa: BLE001
+            pass
+    s = str(v or "")[:10].replace("/", "-")
+    try:
+        return dt.date.fromisoformat(s)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _fetch_unlock(d):
+    """当日解禁明细（AKShare `stock_restricted_release_detail_em`）；不可用 → []（missing 退避）。"""
+    try:
+        import akshare as ak
+    except Exception:  # noqa: BLE001
+        return []
+    fn = getattr(ak, "stock_restricted_release_detail_em", None)
+    if not callable(fn):
+        return []
+    try:
+        df = fn(start_date=str(d), end_date=str(d))
+    except Exception:  # noqa: BLE001
+        return []
+    if df is None or len(df) == 0:
+        return []
+    out = []
+    for _, r in df.iterrows():
+        code = str(r.get("股票代码") or r.get("代码") or "").strip()
+        if len(code) != 6:
+            continue
+        out.append({"code": code, "release_date": r.get("解禁时间") or d,
+                    "shares": r.get("解禁数量"), "ratio": r.get("解禁股数占总股本比例"),
+                    "type": str(r.get("限售股类型") or "")[:32], "source": "akshare"})
+    return out
+
+
+def _t_unlock(d, rows):
+    out = []
+    for r in rows:
+        out.append({"code": str(r.get("code")).zfill(6),
+                    "release_date": _dstr(r.get("release_date") or d),
+                    "shares": r.get("shares"), "ratio": r.get("ratio"),
+                    "type": r.get("type"), "source": r.get("source") or "akshare"})
+    return pd.DataFrame(out)
+
+
+register("unlock", "t_unlock", ("code", "release_date", "type"), _fetch_unlock, _t_unlock)
+
+
+def _fetch_holder_change(d):
+    """当日公告的股东增减持（AKShare）；接口不可用/被限流 → []（missing 退避）。"""
+    try:
+        import akshare as ak
+    except Exception:  # noqa: BLE001
+        return []
+    fn = getattr(ak, "stock_hold_management_detail_em", None)
+    if not callable(fn):
+        return []
+    try:
+        df = fn()
+    except Exception:  # noqa: BLE001
+        return []
+    if df is None or len(df) == 0:
+        return []
+    want = _dstr(d)
+    out = []
+    for _, r in df.iterrows():
+        code = str(r.get("代码") or r.get("股票代码") or "").strip()
+        if len(code) != 6:
+            continue
+        ann = _dstr(r.get("公告日期") or r.get("日期"))
+        if want is not None and ann is not None and ann != want:
+            continue
+        out.append({"code": code, "ann_date": ann or want,
+                    "holder": str(r.get("股东名称") or "")[:128],
+                    "change_shares": r.get("变动股数"),
+                    "change_ratio": r.get("变动占总股本比例"),
+                    "change_type": str(r.get("变动类型") or "")[:16],
+                    "source": "akshare"})
+    return out
+
+
+def _t_holder_change(d, rows):
+    out = []
+    for r in rows:
+        out.append({"code": str(r.get("code")).zfill(6),
+                    "ann_date": _dstr(r.get("ann_date") or d),
+                    "holder": r.get("holder"), "change_shares": r.get("change_shares"),
+                    "change_ratio": r.get("change_ratio"),
+                    "change_type": r.get("change_type"),
+                    "source": r.get("source") or "akshare"})
+    return pd.DataFrame(out)
+
+
+register("holder_change", "t_holder_change",
+         ("code", "ann_date", "holder", "change_type"),
+         _fetch_holder_change, _t_holder_change)
+
+
+def fetch_and_save_live(item: str, trade_date) -> int:
+    """**realtime 项**专用：取一次并入库（竞价快照 / 异动 / 飙升榜）；失败返回 0。"""
+    spec = DATA_ITEMS.get(item)
+    if not spec:
+        return 0
+    try:
+        d = _norm_date(trade_date)
+        rows = spec["fetch"](d)
+        return save_live(item, rows, d)
+    except Exception:  # noqa: BLE001
+        return 0
+
+
 # ================= 连板天梯（从当日涨停池派生） =================
 def _fetch_lianban_ladder(d):
     df = store.load_df(_engine(), "t_limit_up_pool", "trade_date = :d", {"d": d})
@@ -1186,6 +1430,11 @@ _PREFETCH_SEGMENTS: Dict[str, tuple] = {
     # 自建快照：资金流（历史靠每日落库）、自由流通股本（换手率用）
     "fund_flow": ("close", "after", "overnight", "weekly"),
     "free_float": ("close", "after", "overnight", "weekly"),
+    # 自建快照（本轮新增）
+    "stock_fund": ("close", "after", "overnight", "weekly"),
+    "sector_rank": ("close", "after", "overnight", "weekly"),
+    "unlock": ("pre", "after", "overnight", "weekly"),
+    "holder_change": ("pre", "after", "overnight", "weekly"),
     # 资讯（news_flash）等：不设限制 → 全时段（含周末）都可入库
 }
 
