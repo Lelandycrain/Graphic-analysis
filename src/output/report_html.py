@@ -435,11 +435,28 @@ def _sec_d(d: Any) -> str:
             rows = [r for r in (rows or []) if isinstance(r, dict)]
             if not rows:
                 return ""
-            heads = [c for c in ("code", "name", "reason", "net_buy") if c in rows[0]] \
-                or list(rows[0].keys())[:4]
-            th = "".join("<th>%s</th>" % _e(h) for h in heads)
-            tb = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % _e(r.get(h)) for h in heads)
-                         for r in rows)
+            amt_keys = ("net_buy_amount", "net_buy", "buy_amount", "sell_amount")
+            label = {"code": "代码", "name": "名称", "reason": "题材/原因",
+                     "net_buy_amount": "净买额", "net_buy": "净买额",
+                     "buy_amount": "买入额", "sell_amount": "卖出额"}
+            want = ("code", "name", "reason", "net_buy_amount", "net_buy",
+                    "buy_amount", "sell_amount")
+            heads = [c for c in want if c in rows[0]] or list(rows[0].keys())[:4]
+
+            def _cell(h, r):
+                v = r.get(h)
+                if h in amt_keys and v is not None:
+                    try:
+                        return "%+.2f 亿" % (float(v) / 1e8)
+                    except (TypeError, ValueError):
+                        return _e(v)
+                return _e(v)
+
+            th = "".join("<th%s>%s</th>" % (' class="num"' if h in amt_keys else "",
+                                            _e(label.get(h, h))) for h in heads)
+            tb = "".join("<tr>%s</tr>" % "".join(
+                "<td%s>%s</td>" % (' class="num"' if h in amt_keys else "", _cell(h, r))
+                for h in heads) for r in rows)
             return ('<div class="stage" style="margin-top:14px"><div class="stage-hd">'
                     '<div class="stage-no">%d</div><div class="t">%s</div></div>'
                     '<div class="tbl-scroll"><table><tr>%s</tr>%s</table></div></div>'
@@ -448,10 +465,22 @@ def _sec_d(d: Any) -> str:
         parts.append(_lhb_tbl(lhb.get("净买入Top10"), "龙虎榜 · 净买入 Top10", no))
         parts.append(_lhb_tbl(lhb.get("净卖出Top10"), "龙虎榜 · 净卖出 Top10", no + 1))
     elif isinstance(lhb, list) and lhb:
-        heads = [h for h in ("code", "name", "reason", "net_buy", "amount")
+        heads = [h for h in ("code", "name", "reason", "net_buy_amount", "net_buy", "amount")
                  if h in lhb[0]][:6] or list(lhb[0].keys())[:6]
-        th = "".join("<th>%s</th>" % _e(h) for h in heads)
-        tb = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % _e(r.get(h)) for h in heads)
+        label2 = {"code": "代码", "name": "名称", "reason": "题材/原因",
+                  "net_buy_amount": "净买额", "net_buy": "净买额", "amount": "成交额"}
+
+        def _c2(h, r):
+            v = r.get(h)
+            if h in ("net_buy_amount", "net_buy", "amount") and v is not None:
+                try:
+                    return "%+.2f 亿" % (float(v) / 1e8)
+                except (TypeError, ValueError):
+                    return _e(v)
+            return _e(v)
+
+        th = "".join("<th>%s</th>" % _e(label2.get(h, h)) for h in heads)
+        tb = "".join("<tr>%s</tr>" % "".join("<td>%s</td>" % _c2(h, r) for h in heads)
                      for r in lhb[:20])
         parts.append('<div class="stage" style="margin-top:14px"><div class="stage-hd">'
                      '<div class="stage-no">%d</div><div class="t">龙虎榜 %s</div></div>'
