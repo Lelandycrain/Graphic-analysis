@@ -14,7 +14,7 @@ UP, DOWN = "up", "down"
 
 # 版面版本：改动 CSS/结构时**必须**改这里
 # 作用：/report 命中磁盘缓存时会核对 meta，版本不符则强制重建（避免手机上看到旧版式）
-REPORT_VERSION = "7.53"
+REPORT_VERSION = "7.55"
 
 _CSS = """
 :root{--bg:#f4f6f9;--card:#fff;--ink:#1a2233;--sub:#5b6675;--line:#e5e9ef;
@@ -264,6 +264,31 @@ def _toc(keys: Sequence[str], extras: Sequence[Any] = ()) -> str:
 def _sec_a(a: Any) -> str:
     if not isinstance(a, dict) or not a:
         return _empty_section("A 大盘与情绪", a)
+    if not a.get("表"):
+        # 盘中/盘前等使用 sec_A_intra：这里把旧字段合成「今日/昨日」表，保证与收盘定稿同一版面
+        rows: List[Dict[str, Any]] = []
+        for name, pct in re.findall(r"([\u4e00-\u9fa5A-Za-z0-9]+)\s*([+-]\d+(?:\.\d+)?)%",
+                                    str(a.get("指数") or "")):
+            rows.append({"指标": name, "今日": pct + "%", "昨日": "—"})
+        m = re.search(r"([\d,]+)\s*亿", str(a.get("成交额") or ""))
+        if m:
+            rows.append({"指标": "沪深京成交额", "今日": m.group(1) + " 亿", "昨日": "—"})
+        t = str(a.get("涨停/封板率/连板") or "")
+        m1 = re.search(r"涨停\s*(\S+?)\s*｜\s*炸板\s*(\S+?)\s*｜\s*封板率\s*(\S+?)\s*｜", t)
+        if m1:
+            rows.append({"指标": "涨停 / 炸板（封板率）",
+                         "今日": "%s / %s（%s）" % (m1.group(1), m1.group(2), m1.group(3)),
+                         "昨日": "—"})
+        m2 = re.search(r"连板\s*(\S+?)\s*｜\s*最高\s*(\S+?)\s*板", t)
+        if m2:
+            rows.append({"指标": "连板 / 最高板", "今日": "%s / %s" % (m2.group(1), m2.group(2)),
+                         "昨日": "—"})
+        if rows:
+            a = dict(a)
+            a["表"] = rows
+            a.setdefault("来源", "盘中口径（涨停池子计数 + 实时成交额）；昨日列为「—」（盘中不展示昨日对比）")
+    if not isinstance(a.get("表"), list) or not a["表"]:
+        return _empty_section("A 大盘与情绪", "（无数据）")
     if isinstance(a.get("表"), list) and a["表"]:
         head = ('<tr><th>指标</th><th class="num">今日</th>'
                 '<th class="num">昨日（上一交易日）</th></tr>')
