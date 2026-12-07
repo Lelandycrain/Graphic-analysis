@@ -17,14 +17,36 @@ from src.data import db, store  # noqa: E402
 from src.data.hithink import dump as D  # noqa: E402
 
 
+def _download(pqpath: str, kind: str = "daily-k-10d") -> bool:
+    """用官方预签名 URL（5 分钟有效）流式下载 parquet 到本地。"""
+    import urllib.request
+
+    url = D.dump_url(kind)
+    os.makedirs(os.path.dirname(pqpath), exist_ok=True)
+    tmp = pqpath + ".part"
+    n = 0
+    with urllib.request.urlopen(url, timeout=180) as r, open(tmp, "wb") as f:
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            f.write(chunk)
+            n += len(chunk)
+    if n <= 1000:
+        print("download too small:", n, flush=True)
+        return False
+    os.replace(tmp, pqpath)
+    print("downloaded:", pqpath, n, flush=True)
+    return True
+
+
 def main() -> int:
     pqpath = os.path.join("data", "cache", "hithink_dumps", "daily-k-10d.parquet")
     if os.path.exists(pqpath) and os.path.getsize(pqpath) > 1000:
         print("use existing parquet:", pqpath, flush=True)
     else:
         print("download daily-k-10d ...", flush=True)
-        D.download("daily-k-10d")
-        if not os.path.exists(pqpath):
+        if not _download(pqpath):
             print("download failed:", pqpath, flush=True)
             return 1
     import pyarrow.parquet as pq_arrow
