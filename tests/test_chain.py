@@ -71,8 +71,45 @@ def test_sec_chain_render_offline(monkeypatch):
                         "avg_pct": 7.15, "with_pct": 2},
             "rows": []}
     monkeypatch.setattr(CH, "chain_snapshot", lambda k, d: fake)
-    sec = RB.sec_CHAIN("20261207")
-    assert "涨停 1" in sec["摘要"] and "炸板 1" in sec["摘要"]
-    assert len(sec["分层强度"]) == 1 and len(sec["分层"]) == 1
+    monkeypatch.setattr(CH, "chain_history", lambda k, d, n=5: [
+        {"date": "20261204", "limit": 2, "break": 0, "avg_pct": 1.2},
+        {"date": "20261207", "limit": 1, "break": 1, "avg_pct": 7.15}])
+    sec = RB.sec_CHAIN("20261207", key="x")
+    blocks = sec["chains"]
+    assert len(blocks) == 1
+    assert "涨停 1" in blocks[0]["摘要"] and "炸板 1" in blocks[0]["摘要"]
+    assert len(blocks[0]["分层强度"]) == 1
+    assert len(blocks[0]["演进"]) == 2 and "1207" in blocks[0]["演进"][1]
     html = RH.render_html({"date": "20261207", "CHAIN": sec})
-    assert "产业链（华为算力）" in html and "2板" in html and "炸板" in html
+    assert "产业链" in html and "2板" in html and "近 5 日演进" in html
+
+
+def test_match_chains_by_keywords(monkeypatch):
+    """主线词 → 按 keywords 命中数排序；未命中不返回。"""
+    monkeypatch.setattr(CH, "list_chains", lambda: ["ai", "robot_humanoid", "huawei_compute"])
+    monkeypatch.setattr(CH, "load_chain", lambda k: {
+        "ai": {"keywords": ["人工智能", "算力", "CPO"]},
+        "robot_humanoid": {"keywords": ["机器人", "减速器"]},
+        "huawei_compute": {"keywords": ["昇腾", "算力"]},
+    }[k])
+    m = CH.match_chains(["算力", "CPO", "光模块", "减速器"])
+    assert m[0][0] == "ai" and m[0][1] == 2 and m[0][2] == ["算力", "CPO"]
+    rest = sorted(x[0] for x in m[1:])
+    assert rest == ["huawei_compute", "robot_humanoid"]
+    assert CH.match_chains(["白酒"]) == []
+
+
+def test_sec_chain_filters_by_mainline(monkeypatch):
+    """默认只展示命中主线的链，并注明匹配依据。"""
+    from src.output import review_build as RB
+
+    monkeypatch.setattr(CH, "mainline_terms", lambda d, **kw: ["人工智能", "算力"])
+    monkeypatch.setattr(CH, "match_chains", lambda t: [("ai", 2, ["人工智能", "算力"])])
+    monkeypatch.setattr(CH, "chain_snapshot", lambda k, d: {
+        "key": k, "name": "人工智能（AI）产业链", "layers": [], "rows": [],
+        "summary": {"total": 10, "limit": 2, "break": 1, "down": 0,
+                    "avg_pct": 3.1, "with_pct": 10}})
+    monkeypatch.setattr(CH, "chain_history", lambda k, d, n=5: [])
+    sec = RB.sec_CHAIN("20261207")
+    assert [b["名称"] for b in sec["chains"]] == ["人工智能（AI）产业链"]
+    assert "命中" in sec["匹配"]

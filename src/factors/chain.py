@@ -208,3 +208,130 @@ def snapshot_rows(key: str, date: str) -> List[Dict[str, Any]]:
     return chain_snapshot(key, date)["rows"]
 
 
+# ================= 主线匹配（只展示与当日主线相关的链） =================
+def mainline_terms(date: str, top_sectors: int = 20, top_words: int = 20) -> List[str]:
+    """当日「主线词」：板块涨幅前列名 + 涨停原因高频词（**只读库**，不触发补数/联网）。"""
+    from sqlalchemy import text as _sql
+
+    from src.data import db as _db
+
+    d = str(date).replace("-", "")[:8]
+    terms: List[str] = []
+    try:
+        with _db.get_engine().connect() as c:
+            rows = c.execute(_sql(
+                "SELECT name FROM t_sector_rank_daily WHERE trade_date=:d "
+                "AND pct IS NOT NULL AND tag IN ('industry','cn_concept') "
+                "AND name NOT LIKE '%昨日%' "
+                "ORDER BY pct DESC LIMIT :n"),
+                {"d": d, "n": int(top_sectors)}).fetchall()
+        terms += [str(r[0]) for r in rows if r[0]]
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        with _db.get_engine().connect() as c:
+            rows = c.execute(_sql(
+                "SELECT limit_up_reason FROM t_limit_up_pool "
+                "WHERE trade_date=:d AND limit_up_reason IS NOT NULL"), {"d": d}).fetchall()
+        import re
+        from collections import Counter
+
+        cnt: Counter = Counter()
+        for (s,) in rows:
+            for w in re.split(r"[、,，;；/\s]+", str(s)):
+                w = w.strip()
+                if 2 <= len(w) <= 12:
+                    cnt[w] += 1
+        terms += [w for w, _n in cnt.most_common(top_words)]
+    except Exception:  # noqa: BLE001
+        pass
+    seen, out = set(), []
+    for t in terms:
+        if t not in seen:
+            seen.add(t)
+            out.append(t)
+    return out
+
+
+def match_chains(terms: List[str]) -> List[tuple]:
+    """按 keywords 命中数给每条链打分：[(key, score, hits)]（score>0，降序）。"""
+    out = []
+    blob = "|".join(terms)
+    for key in list_chains():
+        try:
+            cfg = load_chain(key)
+        except Exception:  # noqa: BLE001
+            continue
+        hits = []
+        for kw in (cfg.get("keywords") or []):
+            if kw and kw in blob and kw not in [h for h, _ in hits]:
+                hits.append((kw, 1))
+        score = len(hits)
+        if score:
+            out.append((key, score, [h for h, _ in hits]))
+    out.sort(key=lambda x: -x[1])
+    return out
+
+
+def busiest_chains(date: str, n: int = 2) -> List[str]:
+    """兜底：当日涨停命中数最多的链（不依赖主线匹配）。"""
+    scored = []
+    for key in list_chains():
+        try:
+            sm = chain_snapshot(key, date)["summary"]
+            scored.append((key, sm["limit"] * 10 + sm["break"]))
+        except Exception:  # noqa: BLE001
+            continue
+    scored.sort(key=lambda x: -x[1])
+    return [k for k, s in scored[:n] if s > 0]
+
+
+def chain_history(key: str, end_date: str, n: int = 5) -> List[Dict[str, Any]]:
+    """近 n 个交易日该链的强弱演进（库 t_chain_daily：涨停/炸板家数 + 平均涨幅）。"""
+    from sqlalchemy import text as _sql
+
+    from src.data import db as _db
+
+    d = str(end_date).replace("-", "")[:8]
+    try:
+        with _db.get_engine().connect() as c:
+            rows = c.execute(_sql(
+                "SELECT trade_date, "
+                "SUM(status='涨停') AS lim, SUM(status='炸板') AS brk, "
+                "AVG(pct) AS avgp FROM t_chain_daily "
+                "WHERE chain=:k AND trade_date<=:d "
+                "GROUP BY trade_date ORDER BY trade_date DESC LIMIT :n"),
+                {"k": key, "d": d, "n": int(n)}).fetchall()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for td, lim, brk, avgp in reversed(rows):
+        out.append({"date": str(td).replace("-", ""), "limit": int(lim or 0),
+                    "break": int(brk or 0),
+                    "avg_pct": (round(float(avgp), 2) if avgp is not None else None)})
+    return out
+
+
+def sync_members() -> int:
+    """把 config/chains/*.json 的成员写入 t_chain_member（知识资产入库）。"""
+    import pandas as pd
+
+    from src.data import db as _db
+    from src.data import store as _store
+
+    rows = []
+    for key in list_chains():
+        cfg = load_chain(key)
+        for L in (cfg.get("layers") or []):
+            for nd in (L.get("nodes") or []):
+                for s in (nd.get("stocks") or []):
+                    rows.append({"chain": key, "layer": L.get("layer"), "seg": nd.get("seg"),
+                                 "code": _code6(s["code"]), "name": s.get("name"),
+                                 "role": s.get("role"), "source": "config"})
+    if not rows:
+        return 0
+    return _store.upsert_df(_db.get_engine(), "t_chain_member",
+                            pd.DataFrame(rows), ("chain", "code"))
+
+
+

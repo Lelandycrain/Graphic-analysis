@@ -775,13 +775,9 @@ document.querySelectorAll('.daybar a').forEach(function(a){
 </script>"""
 
 
-def _sec_chain(d: Mapping[str, Any]) -> str:
-    """产业链段：层卡片 + 个股状态筹码（涨停红 / 炸板橙 / 跌停绿 / 普通涨幅）。"""
-    summary = _e(d.get("摘要") or "")
-    layers = d.get("分层") or []
-    note = _e(d.get("口径") or "")
+def _chain_cards(block: Mapping[str, Any]) -> str:
     boxes = []
-    for i, L in enumerate(layers, 1):
+    for i, L in enumerate(block.get("分层") or [], 1):
         chips = []
         for nd in (L.get("nodes") or []):
             chips.append('<div style="margin:6px 0 2px;font-size:12px;color:#8a6a1a;'
@@ -827,10 +823,27 @@ def _sec_chain(d: Mapping[str, Any]) -> str:
                      '<div style="font-size:11.5px;color:#8894a4;margin-bottom:4px">%s</div>%s</div>'
                      % (i, _e(L.get("layer")), _e(L.get("desc")), _e(L.get("desc")),
                         "".join(chips)))
-    inner = ('<div class="driver"><b>%s</b></div>%s'
-             '<p style="font-size:11.5px;color:#8894a4;margin-top:8px">%s</p>'
-             % (summary, "".join(boxes), note))
-    return _section("chain", "产业链（华为算力）", "", inner)
+    return "".join(boxes)
+
+
+def _sec_chain(d: Mapping[str, Any]) -> str:
+    """产业链段：按当日主线筛出的链（≤2 条），每条含 5 日演进 + 层卡片 + 状态筹码。"""
+    blocks = d.get("chains") or []
+    head = ('<div class="driver"><b>当日主线：</b>%s　<b>链匹配：</b>%s</div>'
+            % (_e(d.get("主线") or "—"), _e(d.get("匹配") or "—")))
+    parts = [head]
+    for b in blocks:
+        evo = " ｜ ".join(_e(x) for x in (b.get("演进") or [])) or "（近 5 日无落库数据）"
+        parts.append('<div style="margin-top:14px"><div style="display:flex;gap:10px;'
+                     'align-items:center"><b style="font-size:15px;color:#1f4e79">%s</b>'
+                     '<span style="font-size:11.5px;color:#8894a4">%s</span></div>'
+                     '<div style="font-size:12px;color:#5b6675;margin-top:4px">'
+                     '<b>近 5 日演进：</b>%s</div>%s</div>'
+                     % (_e(b.get("名称") or b.get("key")), _e(b.get("摘要")), evo,
+                        _chain_cards(b)))
+    parts.append('<p style="font-size:11.5px;color:#8894a4;margin-top:8px">%s</p>'
+                 % _e(d.get("口径") or ""))
+    return _section("chain", "产业链（主线匹配 · 近5日演进）", "", "".join(parts))
 
 
 _TPL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "review.html")

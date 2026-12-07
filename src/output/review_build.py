@@ -1272,40 +1272,72 @@ def export_filename(date: str, segment: str) -> str:
     return "A股复盘_%s_%s.html" % (d, label or segment)
 
 
-def sec_CHAIN(date: str = "", key: str = "huawei_compute") -> Dict[str, Any]:
-    """产业链标注（知识资产 config/chains/*.json × 当日涨停/炸板/行情，按代码交叉）."""
+def _chain_block(key: str, date: str) -> Dict[str, Any]:
+    """单个产业链 → 报告块（摘要 / 分层 / 分层强度 / 5 日演进）。"""
+    from src.factors import chain as CH
+
+    snap = CH.chain_snapshot(key, date)
+    tbl = []
+    for L in snap["layers"]:
+        limit, brk, down = [], [], []
+        for nd in L["nodes"]:
+            for s in nd["stocks"]:
+                tag = "%s(%s)" % (s["name"], s["status"]) if s["status"] != "—" else s["name"]
+                if s["status"] == "涨停":
+                    limit.append("%s %s" % (tag, s.get("boards_text") or ""))
+                elif s["status"] == "炸板":
+                    brk.append(tag)
+                elif s["status"] == "跌停":
+                    down.append(tag)
+        pcts = [s["pct"] for nd in L["nodes"] for s in nd["stocks"]
+                if s.get("pct") is not None]
+        tbl.append({"层": L["layer"],
+                    "环节": "、".join(nd["seg"] for nd in L["nodes"]),
+                    "平均": ("%+.2f%%" % (sum(pcts) / len(pcts))) if pcts else "—",
+                    "涨停": "、".join(limit) or "—",
+                    "炸板/跌停": "、".join(brk + down) or "—"})
+    sm = snap["summary"]
+    evo = CH.chain_history(key, date, 5)
+    return {"key": key, "名称": snap["name"],
+            "摘要": "标的 %d ｜ 涨停 %d ｜ 炸板 %d ｜ 跌停 %d ｜ 链上均值 %s" % (
+                sm["total"], sm["limit"], sm["break"], sm["down"],
+                ("%+.2f%%" % sm["avg_pct"]) if sm["avg_pct"] is not None else "—"),
+            "分层强度": tbl, "分层": snap["layers"],
+            "演进": ["%s 涨停%s/炸板%s 均值%s" % (r["date"][4:], r["limit"], r["break"],
+                                                 ("%+.2f%%" % r["avg_pct"]) if r["avg_pct"] is not None else "—")
+                     for r in evo]}
+
+
+def sec_CHAIN(date: str = "", key: str = "", top_n: int = 2) -> Dict[str, Any]:
+    """产业链段：**先按当日主线筛选**，只展示相关链（避免链太多看不过来）。
+
+    · 主线词 = 库 t_sector_rank_daily 当日涨幅前列板块名 + 涨停原因拆分词；
+    · 每条链用配置里的 `keywords` 命中数打分，取分最高且 >0 的 top_n 条；
+    · 全部未命中 → 展示涨停数最多的那条，并注明"未匹配主线"；
+    · 每条链附「近 5 日强弱演进」（库 t_chain_daily）。
+    """
     from src.factors import chain as CH
 
     try:
-        snap = CH.chain_snapshot(key, date)
-        # 报告渲染用的按层归并表（悬浮表格，避免条目过多）
-        tbl = []
-        for L in snap["layers"]:
-            limit, brk, down = [], [], []
-            for nd in L["nodes"]:
-                for s in nd["stocks"]:
-                    tag = "%s(%s)" % (s["name"], s["status"]) if s["status"] != "—" else s["name"]
-                    if s["status"] == "涨停":
-                        limit.append("%s %s" % (tag, s.get("boards_text") or ""))
-                    elif s["status"] == "炸板":
-                        brk.append(tag)
-                    elif s["status"] == "跌停":
-                        down.append(tag)
-            pcts = [s["pct"] for nd in L["nodes"] for s in nd["stocks"]
-                    if s.get("pct") is not None]
-            tbl.append({"层": L["layer"],
-                        "环节": "、".join(nd["seg"] for nd in L["nodes"]),
-                        "平均": ("%+.2f%%" % (sum(pcts) / len(pcts))) if pcts else "—",
-                        "涨停": "、".join(limit) or "—",
-                        "炸板/跌停": "、".join(brk + down) or "—"})
-        sm = snap["summary"]
-        return {"摘要": "标的 %d ｜ 涨停 %d ｜ 炸板 %d ｜ 跌停 %d ｜ 链上均值 %s" % (
-                    sm["total"], sm["limit"], sm["break"], sm["down"],
-                    ("%+.2f%%" % sm["avg_pct"]) if sm["avg_pct"] is not None else "—"),
-                "分层强度": tbl,
-                "分层": snap["layers"],
-                "口径": "配置 config/chains/%s.json（%d 层）× 库 t_limit_up_pool/break/down + "
-                        "t_daily_bar（按证券代码交叉 · %s）" % (key, len(snap["layers"]), date)}
+        terms = CH.mainline_terms(date)
+        if key:                        # 显式指定链：跳过筛选
+            keys = [key]
+            matched = []
+        else:
+            matched = CH.match_chains(terms)
+            keys = [k for k, _s, _h in matched][:top_n]
+            if not keys:
+                keys = CH.busiest_chains(date, top_n)
+        if not keys:
+            return {"口径": "（无可展示产业链：config/chains/ 为空）"}
+        blocks = [_chain_block(k, date) for k in keys]
+        hit_txt = "；".join("%s 命中 %s" % (k, "、".join(h)) for k, _s, h in
+                            [(a, b, c) for a, b, c in matched if a in keys]) or "未匹配主线"
+        return {"主线": "、".join(terms[:8]) or "（无，库中无板块涨幅/涨停原因）",
+                "匹配": hit_txt,
+                "chains": blocks,
+                "口径": "主线←库 t_sector_rank_daily + t_limit_up_pool；链配置 config/chains/*.json；"
+                        "交叉 t_limit_up_pool/break/down + t_daily_bar；演进←库 t_chain_daily（%s）" % date}
     except Exception as e:  # noqa: BLE001
         return {"口径": _err(e)}
 

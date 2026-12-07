@@ -1299,6 +1299,10 @@ register("margin", "t_margin", ("trade_date", "market"), _fetch_margin, _t_margi
 def _fetch_chain_daily(d):
     from src.factors import chain as CH
 
+    try:
+        CH.sync_members()          # 知识资产（config）顺手入库，便于查询/回溯
+    except Exception:  # noqa: BLE001
+        pass
     keys = CH.list_chains() or ["huawei_compute"]
     rows = []
     for k in keys:
