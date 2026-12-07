@@ -1322,13 +1322,19 @@ def _task_set(d, item, status, source=None, error_code=None, next_probe_at=None)
 
 
 # ================= 取数 + 入库 + 登记 =================
-def _fetch_and_store(item, d):
+def _fetch_and_store(item, d, replace=False):
     spec = DATA_ITEMS[item]
     try:
         rows = spec["fetch"](d)
         df = spec["transform"](d, rows)
         n = 0 if df is None else len(df)
         if n:
+            if replace:
+                # 池口径整日替换：先删当日（含盘中快照），再写收盘定稿，
+                # 否则「盘中涨停、收盘炸板」的票会残留在涨停池里
+                with _engine().begin() as c:
+                    c.execute(text("DELETE FROM %s WHERE trade_date=:d" % spec["table"]),
+                              {"d": d})
             store.upsert_df(_engine(), spec["table"], df, spec["unique"])
             _task_set(d, item, "fetched", source="ths")
             return df, "fetched"
@@ -1403,6 +1409,10 @@ def get_data(item: str, trade_date, realtime: bool = False):
 
 # ================= 启动补齐 =================
 # 启动补齐跳过的「全A/逐股」重型项（由 query 库缺时现场补 _ensure / 定期任务跑）
+# 池口径：盘中是「实时快照」，收盘必须**整日替换**（炸板/打开的票要从涨停池里消失）
+POOL_ITEMS = {"limit_up_pool", "limit_down_pool", "limit_break_pool"}
+# 这些段视为「已收盘/定稿」，池类要强制重取并整日替换
+FINAL_SEGMENTS = {"close", "after", "overnight", "weekly"}
 _HEAVY = {"daily_snapshot", "valuation_snapshot", "financial_statement", "corporate_action",
           "stock_sector_map", "sector_constituent"}
 
@@ -1490,11 +1500,14 @@ def startup_backfill(max_items: int = 200, days: int = 1,
                 summary["skipped"] += 1
                 continue
             summary["items"] += 1
-            if _task_get(d, item) == "fetched":
+            # 池类在「收盘/盘后/隔夜/周末」段必须重取并整日替换：
+            # 盘中写入的实时快照不能当作定稿（否则炸板股会留在涨停池）
+            force = item in POOL_ITEMS and seg in FINAL_SEGMENTS
+            if not force and _task_get(d, item) == "fetched":
                 summary["skipped"] += 1
                 continue
             try:
-                _fetch_and_store(item, d)
+                _fetch_and_store(item, d, replace=force)
                 summary["done"] += 1
             except Exception:  # noqa: BLE001
                 summary["failed"] += 1
@@ -1510,7 +1523,7 @@ def startup_backfill(max_items: int = 200, days: int = 1,
             summary["skipped"] += 1
             continue
         try:
-            _fetch_and_store(item, td)
+            _fetch_and_store(item, td, replace=(item in POOL_ITEMS and seg in FINAL_SEGMENTS))
             summary["done"] += 1
         except Exception:  # noqa: BLE001
             summary["failed"] += 1

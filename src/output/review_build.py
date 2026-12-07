@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import datetime as dt
 import os
 import re
 from typing import Any, Dict, List, Optional
@@ -1379,26 +1380,76 @@ def sec_A_intra(date: str = "", pools: Optional[Any] = None) -> Dict[str, Any]:
     `pools=(zt, zb, dt)` 可复用同一批池子，避免 A/E 两段数字相差 1~2 家。
     """
     out: Dict[str, Any] = {}
-    try:
-        idx = index_snapshot() or {}
-        if idx:
-            out["指数"] = " ｜ ".join("%s %+.2f%%" % (k, float(v.get("pct") or 0))
-                                     for k, v in idx.items())
-    except Exception as e:  # noqa: BLE001
-        out["指数"] = _err(e)
-    try:
-        amt = index_amount() or {}
-        if amt.get("total"):
-            out["成交额"] = "沪深京 %.0f 亿（沪深 %.0f 亿）" % (amt["total"], amt.get("hs") or 0)
-    except Exception as e:  # noqa: BLE001
-        out["成交额"] = _err(e)
+    _today = dt.date.today().strftime("%Y%m%d")
+    _hist = bool(date) and date != _today
+    if _hist:
+        # 历史日的「盘中段」→ 只能读库（当日定稿）。实时接口只能给今天，绝不冒充历史
+        out["口径"] = "历史日（%s）· 库定稿数据（该日盘中快照未留存）" % date
+        try:
+            from src.data import query as _q
+            from src.data import store as _store, db as _db
+            idx = _store.load_df(_db.get_engine(), "t_index_daily")
+            idx = idx[(idx["adjust"] == "none") & (idx["index_code"].isin(
+                ["000001.SH", "399001.SZ", "399006.SZ", "000688.SH", "899050.BJ"]))]
+            rows = []
+            for code, g in idx.groupby("index_code"):
+                g = g.sort_values("trade_date")
+                hit = g[g["trade_date"].astype(str).str.replace("-", "") == date]
+                if hit.empty:
+                    continue
+                pos = g.index.get_loc(hit.index[0])
+                if isinstance(pos, slice) or pos == 0:
+                    continue
+                prev = float(g["close"].iloc[pos - 1])
+                cur = float(g["close"].iloc[pos])
+                rows.append("%s %+.2f%%" % (code, (cur / prev - 1) * 100 if prev else 0))
+            out["指数"] = " ｜ ".join(rows) if rows else "（该日指数未入库）"
+        except Exception as e:  # noqa: BLE001
+            out["指数"] = _err(e)
+        try:
+            from sqlalchemy import text as _sqltext
+            from src.data import db as _db
+            with _db.get_engine().connect() as _c:
+                amt = _c.execute(_sqltext(
+                    "SELECT SUM(amount) FROM t_daily_bar WHERE trade_date=:d AND adjust='forward'"),
+                    {"d": date}).scalar()
+            out["成交额"] = ("全A %.0f 亿（库 t_daily_bar）" % (float(amt) / 1e8)) if amt else "（该日成交额未入库）"
+        except Exception as e:  # noqa: BLE001
+            out["成交额"] = _err(e)
+    if not _hist:
+        try:
+            idx = index_snapshot() or {}
+            if idx:
+                out["指数"] = " ｜ ".join("%s %+.2f%%" % (k, float(v.get("pct") or 0))
+                                         for k, v in idx.items())
+        except Exception as e:  # noqa: BLE001
+            out["指数"] = _err(e)
+        try:
+            amt = index_amount() or {}
+            if amt.get("total"):
+                out["成交额"] = "沪深京 %.0f 亿（沪深 %.0f 亿）" % (amt["total"], amt.get("hs") or 0)
+        except Exception as e:  # noqa: BLE001
+            out["成交额"] = _err(e)
     try:
         if not H.enabled():
             out["涨停/封板率/连板"] = "（未取：未配置官方 API Key）"
             return out
-        zt, zb, dn = pools if pools else (
-            H.limit_up_pool(date) or [], H.limit_break_pool(date) or [],
-            H.limit_down_pool(date) or [])
+        if pools:
+            zt, zb, dn = pools
+        elif _hist:
+            from src.data import query as _q
+
+            def _recs(df):
+                return df.to_dict("records") if (df is not None and len(df)) else []
+
+            zt = _recs(_q.limit_up_pool_df(date))
+            zb = _recs(_q.limit_break_pool_df(date))
+            dn = _recs(_q.limit_down_pool_df(date))
+            out["池口径"] = "库 t_limit_up_pool / t_limit_break_pool / t_limit_down_pool（定稿）"
+        else:
+            zt = H.limit_up_pool(date) or []
+            zb = H.limit_break_pool(date) or []
+            dn = H.limit_down_pool(date) or []
         try:
             lb = len([r for r in zt if int(r.get("continue_day_cnt") or 1) >= 2])
             mx = max([int(r.get("continue_day_cnt") or 1) for r in zt] or [0])
