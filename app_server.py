@@ -587,6 +587,20 @@ def _scheduled_job(seg, days=1):
     except Exception:  # noqa: BLE001
         pass
 
+    # 收盘后拉一次「最近 10 个交易日全市场日线」（含当日，未复权）→ t_daily_bar(adjust='none')
+    # 作用：当日偏离/回落/链上均值/成交额等历史计算立即可用，不必等次日
+    try:
+        import subprocess
+        import sys as _sys
+
+        _log = os.path.join(ROOT, "output", "dump10d.log")
+        with open(_log, "ab") as _fh:
+            subprocess.run([_sys.executable,
+                            os.path.join(ROOT, "scripts", "migrate_dump_10d.py"), "--fresh"],
+                           cwd=ROOT, timeout=900, stdout=_fh, stderr=subprocess.STDOUT)
+    except Exception:  # noqa: BLE001
+        pass
+
 
 def _scheduler_loop():
     import datetime as dt

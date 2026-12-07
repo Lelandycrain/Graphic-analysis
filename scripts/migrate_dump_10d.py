@@ -17,6 +17,16 @@ from src.data import db, store  # noqa: E402
 from src.data.hithink import dump as D  # noqa: E402
 
 
+def _force_refresh() -> None:
+    """`--fresh`：删除本地 parquet，强制重新下载（官方 dump 每日更新）。"""
+    pqpath = os.path.join("data", "cache", "hithink_dumps", "daily-k-10d.parquet")
+    for p in (pqpath, pqpath + ".part"):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+
 def _download(pqpath: str, kind: str = "daily-k-10d") -> bool:
     """用官方预签名 URL（5 分钟有效）流式下载 parquet 到本地。"""
     import urllib.request
@@ -74,4 +84,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if "--fresh" in sys.argv:
+        _force_refresh()
+        print("fresh: removed local parquet", flush=True)
     sys.exit(main())
