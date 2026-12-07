@@ -2,7 +2,7 @@
    v14（2026-12-06）：**HTML/JS/CSS 改为网络优先**（改了页面立即生效；断网才用缓存）
       + 版本号变更自动清旧缓存 + 新 SW 接管后页面自动刷新一次
    注意：SHELL 用相对路径，Pages 部署在 /<repo>/ 下时 scope 自动落在该子路径 */
-const CACHE = 'reviewapp-v14';
+const CACHE = 'reviewapp-v15';
 const SHELL = [
   './', './index.html', './app.js', './features.json',
   './manifest.json', './icon-192.png', './icon-512.png'

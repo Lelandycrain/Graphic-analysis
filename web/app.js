@@ -786,7 +786,10 @@ async function saveHoldings(){
 const LS_LAST = 'lastReport';
 
 function reportUrl(phase){
-  const q = new URLSearchParams({phase: phase || 'auto', date: dateArg() || ymd(new Date())});
+  const p = (phase || 'auto');
+  // 「一键（按时段）」= 此刻的行情 → 必须用**今天**，不能用界面上保存的历史日期
+  const dt = (p === 'auto') ? ymd(new Date()) : (dateArg() || ymd(new Date()));
+  const q = new URLSearchParams({phase: p, date: dt});
   const t = ($('#token') && $('#token').value || '').trim();
   if (t) q.set('token', t);
   return (API_BASE || '') + '/report?' + q.toString();
@@ -814,8 +817,12 @@ function renderLastReport(){
 }
 
 function openReport(phase, cached){
+  const p = (phase || 'auto');
+  if (p === 'auto'){
+    setDate(ymd(new Date()));      // 一键按时段 = 今天，把界面日期同步到今日
+  }
   const hint = $('#reportHint');
-  const base = reportUrl(phase);
+  const base = reportUrl(p);
   const url = cached ? base + '&cached=1' : base;
   if (!ONLINE){ toast('未连接后端，先点右上角「连接」'); }
   if (hint) hint.textContent = cached
