@@ -564,18 +564,31 @@ def _b_extra(codes: List[str], date: str) -> Dict[str, Dict[str, Any]]:
     series: Dict[str, list] = {}
     if date:
         try:
+            _ensure_bars_with_budget([str(x).zfill(6) for x in codes], date)   # 补当日日线
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             series = _q.bars_recent([str(x).zfill(6) for x in codes], date, n=45)
         except Exception:  # noqa: BLE001
             series = {}
     for c in codes:
         code = str(c).zfill(6)
         seq = series.get(code) or []
-        if len(seq) < 31:
-            out[code] = {"close": (float(seq[-1][2]) if seq and seq[-1][2] else None),
-                         "free_share": fmap.get(code)}
-            continue
         cal = [str(r[0])[:10].replace("-", "") for r in seq]
         closes = {d: float(r[2]) for d, r in zip(cal, seq) if r[2] is not None}
+        if date and date not in closes:          # 库里缺该日 → 用缓存日线（ensure_bars 刚补过）
+            try:
+                from src.factors import watchlist_scan as _WS
+                df2 = _WS.load_bars(code)
+                if df2 is not None and len(df2) >= 31:
+                    cal = [str(x)[:10].replace("-", "") for x in df2["trade_date"].tolist()]
+                    closes = {d: float(v) for d, v in zip(cal, df2["close"].tolist())}
+            except Exception:  # noqa: BLE001
+                pass
+        if len(closes) < 31:
+            out[code] = {"close": (float(closes[cal[-1]]) if cal and cal[-1] in closes else None),
+                         "free_share": fmap.get(code)}
+            continue
         bench = _bench_of(code)
         bx = idx[idx["index_code"] == bench] if (idx is not None and not idx.empty) else None
         bmap = ({str(r["d"]): float(r["close"]) for _, r in bx.iterrows()}
@@ -585,6 +598,12 @@ def _b_extra(codes: List[str], date: str) -> Dict[str, Dict[str, Any]]:
             out[code] = {"close": float(df["close"].iloc[-1]), "free_share": fmap.get(code)}
             continue
         idx_closes = {d: bmap[d] for d in cal2}
+        if date and date not in cal2:
+            # 该日本身没有个股日线 → **不拿旧日期顶替**，ratio 留空（先补日线再算）
+            out[code] = {"ratio10": None, "ratio30": None,
+                         "close": float(closes.get(cal[-1]) or 0) or None,
+                         "free_share": fmap.get(code)}
+            continue
         end_d = date if (date and date in cal2) else cal2[-1]
         try:
             wins = DW.dev_windows(closes, idx_closes, cal2, end_d, windows=range(3, 31))
