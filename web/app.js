@@ -818,6 +818,7 @@ function renderLastReport(){
 
 function openReport(phase, cached){
   const p = (phase || 'auto');
+  window.__lastSeg = p;            // 供「⬇ 导出 HTML」沿用同一时段
   if (p === 'auto'){
     setDate(ymd(new Date()));      // 一键按时段 = 今天，把界面日期同步到今日
   }
@@ -907,6 +908,19 @@ if (bfb){
     }catch(e){ toast('补数失败：' + e.message); }
   };
 }
+
+/* ⬇ 导出单文件 HTML：数据已内嵌（无外部依赖），离线/微信可直接打开 */
+const exb = $('#exportBtn');
+if (exb){
+  exb.onclick = () => {
+    if (!ONLINE){ toast('未连接服务器，先点右上角「连接」'); return; }
+    const seg = window.__lastSeg || 'auto';
+    const url = reportUrl(seg) + '&fresh=1&download=1';
+    toast('正在生成并导出（首次约 30~60 秒）…');
+    window.location.href = url;
+  };
+}
+
 
 const hAddBtn = $('#hAdd');
 if (hAddBtn) hAddBtn.onclick = addHolding;

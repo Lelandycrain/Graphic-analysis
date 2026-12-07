@@ -51,3 +51,34 @@ def test_template_fallback_when_missing(monkeypatch):
     html = RH.render_html(_minimal_data())
     assert "<!DOCTYPE html>" in html and "20261207" in html
     RH._TPL_CACHE.update(mtime=None, text="")
+
+
+# ---------- P3：静态单文件导出 ----------
+
+def test_export_filename():
+    from src.output import review_build as RB
+
+    fn = RB.export_filename("20261207", "close")
+    assert fn == "A股复盘_20261207_收盘定稿.html"
+    for seg in RB.SEGMENTS:
+        name = RB.export_filename("2026-12-07", seg)
+        assert name.startswith("A股复盘_20261207_") and name.endswith(".html")
+        assert not any(ch in name for ch in '/\\:*?"<>|（）()')
+    # 未知段名：原样回退，仍然可用
+    assert RB.export_filename("20261207", "unknown_seg") == "A股复盘_20261207_unknown_seg.html"
+
+
+def test_timebar_has_export_link():
+    html = RH.render_html({"date": "20261207", "segment": "close",
+                           "generated_at": "2026-12-07 16:00:00", "A": {"x": 1}})
+    assert "⬇ 导出 HTML" in html
+    assert "phase=close" in html and "download=1" in html
+
+
+def test_export_is_self_contained():
+    """离线可看：不得有任何外部资源引用（http(s):// / <link> / @import）。"""
+    html = RH.render_html({"date": "20261207", "segment": "am", "A": {"x": 1}})
+    assert "<link" not in html.lower()
+    assert "@import" not in html
+    assert "http://" not in html and "https://" not in html
+

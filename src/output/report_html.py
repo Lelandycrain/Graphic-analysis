@@ -15,7 +15,7 @@ UP, DOWN = "up", "down"
 
 # 版面版本：改动 CSS/结构时**必须**改这里
 # 作用：/report 命中磁盘缓存时会核对 meta，版本不符则强制重建（避免手机上看到旧版式）
-REPORT_VERSION = "7.56"
+REPORT_VERSION = "7.57"
 
 # 模板占位符（`{{NAME}}`）与段落锚点（用于出稿自检）
 _PLACEHOLDER_RE = re.compile(r"\{\{[A-Z_]+\}\}")
@@ -246,6 +246,9 @@ def _timebar(data: Mapping[str, Any]) -> str:
     d = date if len(date) == 8 and date.isdigit() else date
     if len(d) == 8 and d.isdigit():
         d = "%s-%s-%s" % (d[:4], d[4:6], d[6:])
+    # ⬇ 导出：手机点一下即可保存/分享（数据已内嵌，无外部依赖）
+    seg = str(data.get("segment") or data.get("phase") or "close")
+    dl = "?phase=%s&date=%s&download=1" % (_e(seg), _e(str(data.get("date") or "")))
     return ('<div class="timebar">'
             '<div class="cell"><span class="k">数据日</span>'
             '<span class="v">%s</span></div><div class="sep"></div>'
@@ -253,7 +256,8 @@ def _timebar(data: Mapping[str, Any]) -> str:
             '<span class="v gold">%s</span></div><div class="sep"></div>'
             '<div class="cell"><span class="k">当前</span>'
             '<span class="v rnow">—</span></div>'
-            '</div>' % (d, gen))
+            '<a class="dlbtn" href="%s" download>⬇ 导出 HTML</a>'
+            '</div>' % (d, gen, dl))
 
 
 def _toc(keys: Sequence[str], extras: Sequence[Any] = ()) -> str:

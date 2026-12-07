@@ -1262,6 +1262,16 @@ def build_post(date: str = "", fast: bool = False, with_float: bool = True,
     return data
 
 
+def export_filename(date: str, segment: str) -> str:
+    """导出/分享用的文件名：`A股复盘_20261207_收盘定稿.html`（去掉时段括号与非法字符）。"""
+    d = str(date).replace("-", "")[:8]
+    label = SEGMENT_LABEL.get(segment) or segment
+    for sep in ("（", "("):
+        label = label.split(sep)[0]
+    label = "".join(ch for ch in label if ch not in '/\\:*?"<>|').strip().replace(" ", "")
+    return "A股复盘_%s_%s.html" % (d, label or segment)
+
+
 def sec_CHAIN(date: str = "", key: str = "huawei_compute") -> Dict[str, Any]:
     """产业链标注（知识资产 config/chains/*.json × 当日涨停/炸板/行情，按代码交叉）."""
     from src.factors import chain as CH
