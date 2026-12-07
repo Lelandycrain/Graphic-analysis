@@ -1295,6 +1295,30 @@ def _t_margin(d, rows):
 register("margin", "t_margin", ("trade_date", "market"), _fetch_margin, _t_margin)
 
 
+# ================= 产业链（config/chains × 当日池子/行情） =================
+def _fetch_chain_daily(d):
+    from src.factors import chain as CH
+
+    keys = CH.list_chains() or ["huawei_compute"]
+    rows = []
+    for k in keys:
+        try:
+            rows += CH.snapshot_rows(k, str(d))
+        except Exception:  # noqa: BLE001
+            continue
+    return rows
+
+
+def _t_chain_daily(d, rows):
+    if not rows:
+        return pd.DataFrame()
+    return pd.DataFrame(rows)
+
+
+register("chain_daily", "t_chain_daily", ("trade_date", "chain", "code"),
+         _fetch_chain_daily, _t_chain_daily)
+
+
 # ================= 状态机 =================
 def _engine():
     return db.get_engine()
@@ -1429,6 +1453,7 @@ _PREFETCH_SEGMENTS: Dict[str, tuple] = {
     "limit_up_stat": ("close", "after", "overnight", "weekly"),
     "lianban_ladder": ("close", "after", "overnight", "weekly"),
     "index_daily": ("close", "after", "overnight", "weekly"),
+    "chain_daily": ("close", "after", "overnight", "weekly"),
     # 陆续定稿（探测式）：盘后 / 隔夜 / 周末
     "dragon_tiger": ("after", "overnight", "weekly"),
     "hot_rank": ("after", "overnight", "weekly"),

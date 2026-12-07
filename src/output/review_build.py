@@ -1254,8 +1254,50 @@ def build_post(date: str = "", fast: bool = False, with_float: bool = True,
         data["X"] = sec_X(date)
         data["FIN"] = sec_FIN(date)
         data["TARGET"] = sec_TARGET(date)
+        try:
+            data["CHAIN"] = sec_CHAIN(date)
+        except Exception as e:  # noqa: BLE001
+            data["CHAIN"] = {"口径": _err(e)}
     data["key_info"], data["conclusion"] = summarise(data)
     return data
+
+
+def sec_CHAIN(date: str = "", key: str = "huawei_compute") -> Dict[str, Any]:
+    """产业链标注（知识资产 config/chains/*.json × 当日涨停/炸板/行情，按代码交叉）."""
+    from src.factors import chain as CH
+
+    try:
+        snap = CH.chain_snapshot(key, date)
+        # 报告渲染用的按层归并表（悬浮表格，避免条目过多）
+        tbl = []
+        for L in snap["layers"]:
+            limit, brk, down = [], [], []
+            for nd in L["nodes"]:
+                for s in nd["stocks"]:
+                    tag = "%s(%s)" % (s["name"], s["status"]) if s["status"] != "—" else s["name"]
+                    if s["status"] == "涨停":
+                        limit.append("%s %s" % (tag, s.get("boards_text") or ""))
+                    elif s["status"] == "炸板":
+                        brk.append(tag)
+                    elif s["status"] == "跌停":
+                        down.append(tag)
+            pcts = [s["pct"] for nd in L["nodes"] for s in nd["stocks"]
+                    if s.get("pct") is not None]
+            tbl.append({"层": L["layer"],
+                        "环节": "、".join(nd["seg"] for nd in L["nodes"]),
+                        "平均": ("%+.2f%%" % (sum(pcts) / len(pcts))) if pcts else "—",
+                        "涨停": "、".join(limit) or "—",
+                        "炸板/跌停": "、".join(brk + down) or "—"})
+        sm = snap["summary"]
+        return {"摘要": "标的 %d ｜ 涨停 %d ｜ 炸板 %d ｜ 跌停 %d ｜ 链上均值 %s" % (
+                    sm["total"], sm["limit"], sm["break"], sm["down"],
+                    ("%+.2f%%" % sm["avg_pct"]) if sm["avg_pct"] is not None else "—"),
+                "分层强度": tbl,
+                "分层": snap["layers"],
+                "口径": "配置 config/chains/%s.json（%d 层）× 库 t_limit_up_pool/break/down + "
+                        "t_daily_bar（按证券代码交叉 · %s）" % (key, len(snap["layers"]), date)}
+    except Exception as e:  # noqa: BLE001
+        return {"口径": _err(e)}
 
 
 def _digits(s: Any) -> Optional[int]:

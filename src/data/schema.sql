@@ -730,6 +730,39 @@ CREATE TABLE IF NOT EXISTS t_margin (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 ROW_FORMAT=DYNAMIC;
 
 -- ===================== J. 取数状态机（核心） =====================
+CREATE TABLE IF NOT EXISTS t_chain_member (
+  id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  chain       VARCHAR(32) NOT NULL,
+  layer       VARCHAR(64) NULL,
+  seg         VARCHAR(64) NULL,
+  code        VARCHAR(10) NOT NULL,
+  name        VARCHAR(32) NULL,
+  role        VARCHAR(64) NULL,
+  source      VARCHAR(16) NOT NULL DEFAULT 'config',
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_chain_member (chain, code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS t_chain_daily (
+  id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  trade_date  DATE NOT NULL,
+  chain       VARCHAR(32) NOT NULL,
+  code        VARCHAR(10) NOT NULL,
+  name        VARCHAR(32) NULL,
+  status      VARCHAR(8)  NULL COMMENT '涨停/炸板/跌停/—',
+  pct         DECIMAL(8,3) NULL,
+  boards      INT NULL,
+  seal_money  DECIMAL(20,2) NULL,
+  layer       VARCHAR(64) NULL,
+  seg         VARCHAR(64) NULL,
+  source      VARCHAR(16) NOT NULL DEFAULT 'ths',
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uk_chain_daily (trade_date, chain, code),
+  KEY idx_chain_date (chain, trade_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 CREATE TABLE IF NOT EXISTS t_fetch_task (
   id            BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   trade_date    DATE        NOT NULL,

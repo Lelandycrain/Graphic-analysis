@@ -698,7 +698,7 @@ def _sec_h(h: Any) -> str:
 
 
 _KNOWN = {"date", "key_info", "conclusion", "generated_at", "phase",
-          "segment", "segment_label",
+          "segment", "segment_label", "CHAIN",
           "recent_days", "recent_ready", "A", "B", "C", "D", "E", "F", "G", "H"}
 
 
@@ -765,10 +765,68 @@ document.querySelectorAll('.daybar a').forEach(function(a){
 </script>"""
 
 
+def _sec_chain(d: Mapping[str, Any]) -> str:
+    """产业链段：层卡片 + 个股状态筹码（涨停红 / 炸板橙 / 跌停绿 / 普通涨幅）。"""
+    summary = _e(d.get("摘要") or "")
+    layers = d.get("分层") or []
+    note = _e(d.get("口径") or "")
+    boxes = []
+    for i, L in enumerate(layers, 1):
+        chips = []
+        for nd in (L.get("nodes") or []):
+            chips.append('<div style="margin:6px 0 2px;font-size:12px;color:#8a6a1a;'
+                         'font-weight:700">▶ %s</div>' % _e(nd.get("seg")))
+            row = []
+            for s in (nd.get("stocks") or []):
+                st = s.get("status") or "—"
+                pct = s.get("pct")
+                if st == "涨停":
+                    style = "background:#fdecec;border:1px solid #f3d0d0;color:#a51d1d"
+                    badge = "涨停" + (str(s.get("boards_text") or ""))
+                elif st == "炸板":
+                    style = "background:#fdf3e6;border:1px solid #f0d9b8;color:#b8690f"
+                    badge = "炸板"
+                elif st == "跌停":
+                    style = "background:#e8f6ef;border:1px solid #c8e6d8;color:#128a5b"
+                    badge = "跌停"
+                else:
+                    style = "background:#fbfcfe;border:1px solid #e5e9ef;color:#5b6675"
+                    badge = ""
+                pct_txt = "—" if pct is None else ("%+.2f%%" % float(pct))
+                extra = ""
+                if st == "涨停":
+                    extra = " · 封%.2f亿" % float(s.get("seal_yi") or 0)
+                elif st == "炸板":
+                    extra = " · 开板%s次" % (s.get("open_times") or "—")
+                row.append('<span style="display:inline-block;%s;border-radius:8px;'
+                           'padding:4px 8px;margin:3px 4px 3px 0;font-size:12px">'
+                           '<b>%s</b>%s<br><span style="font-size:11px">%s%s</span></span>'
+                           % (style, _e(s.get("name")),
+                              (' <span style="font-size:10px;font-weight:800">%s</span>' % _e(badge))
+                              if badge else "",
+                              _e(pct_txt), _e(extra)))
+            chips.append('<div style="display:flex;flex-wrap:wrap">%s</div>' % "".join(row))
+        boxes.append('<div style="border:1px solid #e5e9ef;border-radius:12px;'
+                     'padding:12px 14px;margin:10px 0;background:#fff">'
+                     '<div style="display:flex;gap:10px;align-items:center;margin-bottom:6px">'
+                     '<span style="width:24px;height:24px;border-radius:7px;background:#1f4e79;'
+                     'color:#fff;display:inline-flex;align-items:center;justify-content:center;'
+                     'font-size:12px;font-weight:800">%d</span>'
+                     '<b style="font-size:14px;color:#1f4e79">%s</b>'
+                     '<span style="font-size:11px;color:#8894a4;margin-left:auto">%s</span></div>'
+                     '<div style="font-size:11.5px;color:#8894a4;margin-bottom:4px">%s</div>%s</div>'
+                     % (i, _e(L.get("layer")), _e(L.get("desc")), _e(L.get("desc")),
+                        "".join(chips)))
+    inner = ('<div class="driver"><b>%s</b></div>%s'
+             '<p style="font-size:11.5px;color:#8894a4;margin-top:8px">%s</p>'
+             % (summary, "".join(boxes), note))
+    return _section("chain", "产业链（华为算力）", "", inner)
+
+
 def render_html(data: Mapping[str, Any]) -> str:
     """把与 txt/md 相同的 `data` 渲染成单文件 HTML（内联 CSS，无外部依赖）。"""
-    builders = (("A", _sec_a), ("B", _sec_b), ("C", _sec_c), ("D", _sec_d),
-                ("E", _sec_e), ("F", _sec_f), ("G", _sec_g), ("H", _sec_h))
+    builders = (("A", _sec_a), ("B", _sec_b), ("C", _sec_c), ("CHAIN", _sec_chain),
+                ("D", _sec_d), ("E", _sec_e), ("F", _sec_f), ("G", _sec_g), ("H", _sec_h))
     keys = [k for k, _ in builders if k in data]
     sections = "".join(fn(data[k]) for k, fn in builders if k in data)
     extra_items: List[Any] = []
