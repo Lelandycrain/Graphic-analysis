@@ -576,7 +576,16 @@ def _b_extra(codes: List[str], date: str) -> Dict[str, Dict[str, Any]]:
         seq = series.get(code) or []
         cal = [str(r[0])[:10].replace("-", "") for r in seq]
         closes = {d: float(r[2]) for d, r in zip(cal, seq) if r[2] is not None}
-        if date and date not in closes:          # 库里缺该日 → 用缓存日线（ensure_bars 刚补过）
+        if date and date not in closes:          # ① 库内未复权（10 日 dump 已导入）
+            try:
+                seq2 = (_q.bars_recent([code], date, n=45, adjust="none") or {}).get(code) or []
+                cal2n = [str(r[0])[:10].replace("-", "") for r in seq2]
+                if date in cal2n:
+                    cal = cal2n
+                    closes = {d: float(r[2]) for d, r in zip(cal, seq2) if r[2] is not None}
+            except Exception:  # noqa: BLE001
+                pass
+        if date and date not in closes:          # ② 缓存日线（ensure_bars 刚补过）
             try:
                 from src.factors import watchlist_scan as _WS
                 df2 = _WS.load_bars(code)
