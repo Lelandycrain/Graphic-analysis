@@ -31,4 +31,6 @@ def test_ensure_requires_key(monkeypatch):
 
     monkeypatch.delenv(H.KEY_ENV, raising=False)
     monkeypatch.setattr(H, "_key_file", lambda: "")
+    # 本机存在 `.hithink_key` 时，仅清环境变量不足以保证"无 Key" → 直接关掉
+    monkeypatch.setattr(H, "enabled", lambda: False)
     assert F.ensure_bars_official(["600519"], "20261127") == {"_": "no_key"}

@@ -7,6 +7,7 @@ hero + TOC + 指标卡 + 梯队链路 + 涨幅芯片 + 双列表格 + 阶段卡 
 from __future__ import annotations
 
 import html
+import os
 import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
@@ -14,7 +15,12 @@ UP, DOWN = "up", "down"
 
 # 版面版本：改动 CSS/结构时**必须**改这里
 # 作用：/report 命中磁盘缓存时会核对 meta，版本不符则强制重建（避免手机上看到旧版式）
-REPORT_VERSION = "7.55"
+REPORT_VERSION = "7.56"
+
+# 模板占位符（`{{NAME}}`）与段落锚点（用于出稿自检）
+_PLACEHOLDER_RE = re.compile(r"\{\{[A-Z_]+\}\}")
+_ANCHOR = {"A": "a", "B": "b", "C": "c", "CHAIN": "chain", "D": "d",
+           "E": "e", "F": "f", "G": "g", "H": "h"}
 
 _CSS = """
 :root{--bg:#f4f6f9;--card:#fff;--ink:#1a2233;--sub:#5b6675;--line:#e5e9ef;
@@ -823,8 +829,56 @@ def _sec_chain(d: Mapping[str, Any]) -> str:
     return _section("chain", "产业链（华为算力）", "", inner)
 
 
+_TPL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "review.html")
+_TPL_CACHE = {"mtime": None, "text": ""}
+
+
+def _load_template() -> str:
+    """读取页面模板（`templates/review.html`）；文件缺失时退回内联拼装（保证不中断）。"""
+    try:
+        mtime = os.path.getmtime(_TPL_PATH)
+    except OSError:
+        return ""
+    if _TPL_CACHE["mtime"] != mtime:
+        with open(_TPL_PATH, encoding="utf-8") as f:
+            _TPL_CACHE.update(mtime=mtime, text=f.read())
+    return _TPL_CACHE["text"]
+
+
+def _validate_html(html: str, data: Mapping[str, Any], required: List[str]) -> None:
+    """出稿自检：占位符残留 / 关键段落缺失，任一命中即报错（不放过半成品）。"""
+    left = _PLACEHOLDER_RE.findall(html)
+    if left:
+        raise RuntimeError("模板占位符未替换：%s" % ", ".join(sorted(set(left))[:5]))
+    missing = [k for k in required if k in data and ("id=\"%s\"" % _ANCHOR.get(k, k.lower()))
+               not in html and ("<h2>%s " % k) not in html]
+    if missing:
+        raise RuntimeError("报告缺少段落：%s" % ", ".join(missing))
+
+
+def _render_shell(data: Mapping[str, Any], sections: str, toc: str) -> str:
+    tpl = _load_template()
+    title = _e(data.get("date") or "")
+    hero = _hero(data, toc)
+    if not tpl:
+        return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">'
+                '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
+                '<meta name="report-version" content="%s">'
+                '<title>%s 中短线复盘</title><style>%s</style></head><body>'
+                '<div class="wrap">%s%s%s%s%s</div>%s</body></html>'
+                % (REPORT_VERSION, title, _CSS, hero, _timebar(data), _daystrip(data),
+                   sections, _foot(data), _LIVE_CLOCK + _OVERLAY))
+    out = tpl
+    for k, v in (("{{VERSION}}", REPORT_VERSION), ("{{TITLE}}", title), ("{{HERO}}", hero),
+                 ("{{TIMEBAR}}", _timebar(data)), ("{{DAYSTRIP}}", _daystrip(data)),
+                 ("{{SECTIONS}}", sections), ("{{FOOT}}", _foot(data)),
+                 ("{{SCRIPTS}}", _LIVE_CLOCK + _OVERLAY)):
+        out = out.replace(k, v)
+    return out
+
+
 def render_html(data: Mapping[str, Any]) -> str:
-    """把与 txt/md 相同的 `data` 渲染成单文件 HTML（内联 CSS，无外部依赖）。"""
+    """把与 txt/md 相同的 `data` 渲染成单文件 HTML（模板 + 数据，无外部依赖）。"""
     builders = (("A", _sec_a), ("B", _sec_b), ("C", _sec_c), ("CHAIN", _sec_chain),
                 ("D", _sec_d), ("E", _sec_e), ("F", _sec_f), ("G", _sec_g), ("H", _sec_h))
     keys = [k for k, _ in builders if k in data]
@@ -838,14 +892,9 @@ def render_html(data: Mapping[str, Any]) -> str:
         extra_items.append((a, k))
         extra_html.append(_sec_extra(k, v, a))
     toc = _toc(keys, extra_items)
-    return ('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8">'
-            '<meta name="viewport" content="width=device-width, initial-scale=1.0">'
-            '<meta name="report-version" content="%s">'
-            '<title>%s 中短线复盘</title><style>%s</style></head><body>'
-            '<div class="wrap">%s%s%s%s%s</div>%s</body></html>'
-            % (REPORT_VERSION, _e(data.get("date") or ""), _CSS, _hero(data, toc),
-               _timebar(data), _daystrip(data), sections + "".join(extra_html), _foot(data),
-               _LIVE_CLOCK + _OVERLAY))
+    out = _render_shell(data, sections + "".join(extra_html), toc)
+    _validate_html(out, data, [k for k, _ in builders])
+    return out
 
 
 

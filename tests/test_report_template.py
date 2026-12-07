@@ -53,14 +53,18 @@ def test_render_rejects_bad_fmt():
         RT.render(DATA, "html")
 
 
-def test_save_writes_txt_and_md(tmp_path):
+def test_save_writes_html_only_by_default(tmp_path):
+    """默认只出 HTML（P2 起 txt/md 不再作为主产物）；显式 txt=True 才写 txt/md。"""
     paths = RT.save(DATA, date="20261202", out_dir=str(tmp_path))
-    assert paths["txt"].endswith("review_template_20261202.txt")
-    assert paths["md"].endswith("review_template_20261202.md")
-    assert "关键信息" in Path(paths["txt"]).read_text(encoding="utf-8")
-    assert "## 关键信息" in Path(paths["md"]).read_text(encoding="utf-8")
+    assert "txt" not in paths and "md" not in paths
     assert paths["html"].endswith("review_template_20261202.html")
     assert "<!DOCTYPE html>" in Path(paths["html"]).read_text(encoding="utf-8")
+
+    dbg = RT.save(DATA, date="20261202", out_dir=str(tmp_path), txt=True)
+    assert dbg["txt"].endswith("review_template_20261202.txt")
+    assert dbg["md"].endswith("review_template_20261202.md")
+    assert "关键信息" in Path(dbg["txt"]).read_text(encoding="utf-8")
+    assert "## 关键信息" in Path(dbg["md"]).read_text(encoding="utf-8")
 
 
 def test_txt_strips_markdown_bold():

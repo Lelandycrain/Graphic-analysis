@@ -71,4 +71,6 @@ def test_empty_both_sides():
 def test_official_returns_empty_without_key(monkeypatch):
     monkeypatch.delenv("HITHINK_FINANCE_API_KEY", raising=False)
     monkeypatch.setattr("src.data.hithink._key_file", lambda: "")
+    # 本机存在 `.hithink_key` 时需显式关闭（否则仍能取到数据）
+    monkeypatch.setattr("src.data.hithink.enabled", lambda: False)
     assert RM.official("current") == []
