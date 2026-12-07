@@ -6,103 +6,149 @@
 <meta name="theme-color" content="#1f4e79">
 <title>区间统计 · A股短线复盘</title>
 <style>
-  /* 与主界面/报告同一套「深蓝 + 白金」令牌 */
-  :root{--bg:#eef1f6;--bg2:#f7f9fc;--card:#ffffff;--card2:#ffffff;--line:#e2e8f2;
-        --fg:#152034;--dim:#5b6675;--dim2:#8792a6;--acc:#1f4e79;--acc2:#2f6fb0;
-        --gold:#b8860b;--ok:#128a5b;--warn:#b8860b;--bad:#d92b2b;
-        --up:#d92b2b;--down:#128a5b;--r:16px;
+  :root{--bg:#eef1f6;--card:#fff;--line:#e2e8f2;--fg:#152034;--dim:#5b6675;--dim2:#8792a6;
+        --acc:#1f4e79;--acc2:#2f6fb0;--gold:#b8860b;--up:#d92b2b;--down:#128a5b;--r:16px;
         --sh:0 1px 2px rgba(19,38,64,.05), 0 12px 28px -16px rgba(19,38,64,.35)}
   *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-  body{margin:0;background:
-         radial-gradient(900px 420px at 50% -160px,rgba(47,111,176,.16),transparent 70%),
-         linear-gradient(180deg,#eef2f8 0%,#e9eef6 45%,#eef1f6 100%);
+  body{margin:0;background:linear-gradient(180deg,#eef2f8 0%,#e9eef6 45%,#eef1f6 100%);
        background-attachment:fixed;color:var(--fg);
        font:14px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;
        padding:calc(10px + env(safe-area-inset-top)) 12px 30px;min-height:100vh}
   .topbar{display:flex;align-items:center;gap:10px;margin:2px 2px 14px;padding:14px 16px;
           border-radius:18px;background:linear-gradient(135deg,#12283f 0%,#1f4e79 55%,#2f6fb0 100%);
-          box-shadow:0 14px 32px -16px rgba(20,50,80,.6)}
-  .topbar a{color:rgba(255,255,255,.9);text-decoration:none;font-size:12.5px;
-            border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:5px 11px;
-            background:rgba(255,255,255,.12)}
+          box-shadow:0 14px 32px -16px rgba(20,50,80,.6);flex-wrap:wrap}
+  .topbar a,.topbar button{color:rgba(255,255,255,.92);text-decoration:none;font-size:12.5px;
+          border:1px solid rgba(255,255,255,.28);border-radius:999px;padding:5px 11px;
+          background:rgba(255,255,255,.12);cursor:pointer;font-family:inherit}
   .topbar h1{font-size:16px;margin:0;flex:1;color:#fff;letter-spacing:.3px}
-  .topbar .pill{color:rgba(255,255,255,.88);border-color:rgba(255,255,255,.26);
-                background:rgba(255,255,255,.12)}
-  .card{background:var(--card);border:1px solid var(--line);
-        border-radius:var(--r);padding:13px;margin-bottom:11px;box-shadow:var(--sh)}
-  .chartwrap{position:relative}
-  #kline{width:100%;height:240px;display:block;border-radius:10px;background:#fff;
-         border:1px solid var(--line)}
-  /* 双把手区间滑块 */
-  .slider{position:relative;height:34px;margin-top:10px;touch-action:none;user-select:none}
-  .track{position:absolute;left:0;right:0;top:13px;height:8px;border-radius:4px;background:#e8eef7}
-  .sel{position:absolute;top:13px;height:8px;border-radius:4px;background:rgba(31,78,121,.28);
-       border:1px solid rgba(31,78,121,.45)}
-  .h{position:absolute;top:2px;width:18px;height:30px;border-radius:6px;
-     background:linear-gradient(180deg,#2f6fb0,#1f4e79);border:1px solid #1f4e79;cursor:grab;
-     box-shadow:0 6px 14px -6px rgba(19,38,64,.8)}
-  .h::after{content:"";position:absolute;left:8px;top:6px;width:2px;height:18px;
-            background:rgba(255,255,255,.7);border-radius:1px}
-  .rangeInfo{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px;
-             font-size:12.5px;color:var(--dim)}
-  .rangeInfo b{color:var(--fg)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);
+        padding:13px;margin-bottom:11px;box-shadow:var(--sh)}
+  #kline{width:100%;height:250px;display:block;border-radius:10px;background:#fff;
+         border:1px solid var(--line);cursor:crosshair;touch-action:none}
+  .hint{font-size:11.5px;color:var(--dim2);margin-top:6px;line-height:1.7}
+  .hint b{color:var(--acc2)}
+  .ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-top:9px}
+  .fld{display:flex;flex-direction:column;gap:4px}
+  .fld label{font-size:11px;color:var(--dim);font-weight:600}
+  input[type=date],select{background:#fff;border:1px solid var(--line);color:var(--fg);
+        border-radius:8px;padding:6px 9px;font:inherit;font-size:12.5px;outline:none}
+  input[type=date]:focus,select:focus{border-color:var(--acc2)}
+  .qchips{display:flex;gap:5px;flex-wrap:wrap}
+  .qb{padding:5px 10px;border-radius:999px;border:1px solid var(--line);background:#f7f9fc;
+      color:var(--dim);font-size:12px;cursor:pointer;font-family:inherit}
+  .qb:hover{border-color:var(--acc2);color:var(--fg)}
+  .info{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:9px;font-size:12.5px;color:var(--dim)}
+  .info b{color:var(--fg)}
   .pill{display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid var(--line);
-        font-size:11.5px;color:var(--dim);background:var(--bg2)}
+        font-size:11.5px;color:var(--dim);background:#f7f9fc}
   .pct-up{color:var(--up);font-weight:600}.pct-down{color:var(--down);font-weight:600}
   .tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
-  .tab{padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:var(--card);
-       color:var(--dim);font-size:13px;font-weight:600;cursor:pointer}
+  .tab{padding:7px 12px;border-radius:9px;border:1px solid var(--line);background:#fff;
+       color:var(--dim);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}
   .tab.on{color:#fff;background:linear-gradient(135deg,#1f4e79,#2f6fb0);border-color:transparent}
-  .sub{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0 8px;
-       font-size:12.5px;color:var(--dim)}
+  .summary{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--dim);margin:2px 0 8px}
+  .summary b{color:var(--fg)}
   table{width:100%;border-collapse:collapse;font-size:12.5px}
-  th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
-  th{color:#33445c;font-weight:600;position:sticky;top:0;background:#eef2f7}
+  th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+  th:first-child,th:nth-child(2),td:first-child,td:nth-child(2){text-align:left}
+  th{color:#33445c;font-weight:600;position:sticky;top:0;background:#eef2f7;z-index:2}
+  th.sortable{cursor:pointer;user-select:none}
+  th.sortable:hover{color:var(--acc2)}
+  th .arw{color:var(--acc2);font-size:10px;margin-left:3px}
   tbody tr:hover{background:rgba(31,78,121,.04)}
-  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  td.name{font-weight:650}
+  td.code{color:var(--dim2);font-size:11.5px;font-family:monospace}
+  .num{font-variant-numeric:tabular-nums}
+  .bar-cell{display:flex;align-items:center;justify-content:flex-end;gap:7px}
+  .mini{width:52px;height:6px;border-radius:3px;background:#e8eef7;overflow:hidden;flex:none}
+  .mini i{display:block;height:100%;border-radius:3px}
+  .warn5{color:var(--up);font-weight:600}
   .muted{color:var(--dim2);font-size:12px}
-  .bar{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--acc),transparent)}
+  .note{background:#fff;border:1px solid var(--line);border-left:3px solid var(--gold);
+        border-radius:10px;padding:12px 15px;margin-top:12px;font-size:12px;color:var(--dim);line-height:1.9}
+  .note b{color:var(--gold)}
+  .note .w{color:#b03a3a}
+  @media(max-width:760px){table{font-size:12px}th,td{padding:6px 6px}#kline{height:210px}}
 </style>
 </head>
 <body>
-
 <div class="topbar">
   <a href="index.html">← 返回</a>
   <h1>区间统计</h1>
   <span class="pill" id="panelHint">加载中…</span>
+  <button id="btnExport" title="导出单文件 HTML（数据内嵌，离线/微信可看）">⬇ 导出</button>
 </div>
 
-<section class="card chartwrap">
+<section class="card">
   <canvas id="kline"></canvas>
-  <div class="slider" id="slider">
-    <div class="track"></div>
-    <div class="sel" id="sel"></div>
-    <div class="h" id="hL"></div>
-    <div class="h" id="hR"></div>
+  <div class="hint">🖱️ <b>在K线上左右拖拽</b>框选区间；或<b>单击</b>设起始日、再单击设结束日。
+    <span style="color:#2f6fb0">蓝色高亮</span> = 当前统计区间</div>
+  <div class="ctl">
+    <div class="fld"><label>起始</label><input type="date" id="d1"></div>
+    <div class="fld"><label>结束</label><input type="date" id="d2"></div>
+    <div class="fld"><label>快捷区间</label>
+      <div class="qchips">
+        <button class="qb" data-d="5">近5日</button>
+        <button class="qb" data-d="10">近10日</button>
+        <button class="qb" data-d="20">近20日</button>
+        <button class="qb" data-d="0">本月</button>
+        <button class="qb" data-d="-1">上月</button>
+      </div>
+    </div>
   </div>
-  <div class="rangeInfo">
+  <div class="info">
     <span>区间：<b id="dStart">—</b> ~ <b id="dEnd">—</b></span>
-    <span>交易日：<b id="dDays">—</b> 天</span>
+    <span>交易日：<b id="dDays">—</b></span>
     <span>上证指数：<b id="dIdx">—</b></span>
-    <span class="muted">拖动上方滑块选择区间</span>
+    <span class="muted" id="kHint"></span>
   </div>
 </section>
 
 <section class="card">
   <div class="tabs" id="tabs"></div>
-  <div class="sub">
-    排序：
-    <button class="tab on" data-by="pct" id="byPct">区间涨跌幅</button>
-    <button class="tab" data-by="amount" id="byAmt">区间成交额</button>
-    <span class="muted" id="meta"></span>
+  <div class="ctl" style="margin:0 0 8px">
+    <div class="fld"><label>排序字段</label>
+      <select id="sortBy">
+        <option value="pct">区间涨跌幅</option>
+        <option value="amount">区间成交额</option>
+        <option value="amp">区间振幅</option>
+        <option value="strength">量价强度</option>
+        <option value="flow">资金动能(估算)</option>
+        <option value="days">交易日/样本数</option>
+      </select>
+    </div>
+    <div class="fld"><label>方向</label>
+      <select id="sortDir"><option value="desc">降序 ↓</option><option value="asc">升序 ↑</option></select>
+    </div>
+    <div class="fld"><label>&nbsp;</label><span class="muted" id="meta"></span></div>
   </div>
+  <div class="summary" id="summary"></div>
   <table>
-    <thead><tr><th>#</th><th id="colName">名称</th><th class="num">区间涨跌幅</th>
-      <th class="num">区间成交额(亿)</th><th class="num">样本数</th></tr></thead>
-    <tbody id="tbody"><tr><td colspan="5" class="muted">加载中…</td></tr></tbody>
+    <thead><tr>
+      <th style="width:38px">#</th>
+      <th id="colName" style="width:170px">名称</th>
+      <th class="sortable" data-s="pct">区间涨跌幅<span class="arw"></span></th>
+      <th class="sortable" data-s="amount">区间成交额<span class="arw"></span></th>
+      <th class="sortable" data-s="amp">区间振幅<span class="arw"></span></th>
+      <th class="sortable" data-s="strength">量价强度<span class="arw"></span></th>
+      <th class="sortable" data-s="flow">资金动能(估算)<span class="arw"></span></th>
+      <th class="sortable" data-s="days">交易日/样本<span class="arw"></span></th>
+    </tr></thead>
+    <tbody id="tbody"><tr><td colspan="8" class="muted">加载中…</td></tr></tbody>
   </table>
+  <div class="note">
+    <b>指标口径：</b><br>
+    • <b>区间涨跌幅</b> = 区间末收盘 ÷ 区间前一交易日收盘 − 1（前复权，等价于区间首日开盘前买入）<br>
+    • <b>区间成交额</b> = 区间内各交易日成交额累加；<b>区间振幅</b> = (区间最高 − 区间最低) ÷ 区间首日收盘
+      <span class="muted">（个股来自库 t_daily_bar；<b>行业/概念/地域无日K → 振幅一律 N/A</b>）</span><br>
+    • <b>量价强度</b> = 涨跌幅 × 量能倍数 × (涨为 1 / 跌为 0.5)，量能倍数 = 区间日均额 ÷ 区间前 60 日日均额
+      —— 自定义近似指标，<b>与同花顺客户端"区间强度"算法不等同</b><br>
+    • <b class="w">资金动能（估算）</b> = 区间成交额(亿) × 区间涨跌幅 —— 仅表示"量×价"的方向强弱，
+      <b class="w">不是真实主力资金净额</b>（官方主力资金接口对 REST 不开放）<br>
+    • 行业/概念/地域：涨跌幅 = 成分股等权平均，成交额为成分求和；数据随库更新，切换区间即时计算。
+  </div>
 </section>
 
-<script src="range.js"></script>
+<script src="range.js?v=20261207"></script>
 </body>
 </html>

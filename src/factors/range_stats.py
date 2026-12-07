@@ -37,13 +37,20 @@ def _slice_index(dates: pd.DatetimeIndex, start, end) -> Tuple[int, int]:
 
 
 def stock_stats(close: pd.DataFrame, amount: Optional[pd.DataFrame],
-                dates: pd.DatetimeIndex, start, end) -> pd.DataFrame:
-    """逐只个股的区间统计 → DataFrame[code, pct, amount, n_days]。
+                dates: pd.DatetimeIndex, start, end,
+                high: Optional[pd.DataFrame] = None,
+                low: Optional[pd.DataFrame] = None) -> pd.DataFrame:
+    """逐只个股的区间统计 → DataFrame[code, pct, amount, n_days, amp, strength, flow]。
 
     关键：**每只股票用自己的有效日**
       * 区间末值 = 区间内**最后一个有成交的收盘**（面板末日可能只有部分股票有数据）
       * 基准   = 区间开始前**最后一个有成交的收盘**（ffill 跨停牌，不引入区间内的值）
     这样不会因为"面板最后一天缺数据"导致全市场 pct 变成 NaN。
+
+    补充指标（口径见 docs/区间统计.md）：
+      amp      = (区间最高 − 区间最低) / 区间基准收盘   （需要 high/low，缺则 NaN）
+      strength = pct × 量能倍数 × (pct≥0 ? 1 : 0.5)     （量能倍数 = 区间日均额 / **区间前 60 日**日均额）
+      flow     = 区间成交额(亿) × pct                  （资金动能**估算**，非真实主力净额）
     """
     i0, i1 = _slice_index(dates, start, end)
     win = close.iloc[i0:i1 + 1]
@@ -58,14 +65,37 @@ def stock_stats(close: pd.DataFrame, amount: Optional[pd.DataFrame],
            else pd.Series(np.nan, index=close.columns))
     n_days = win.notna().sum()
 
-    out = pd.DataFrame({"pct": pct, "amount": amt, "n_days": n_days})
+    # 区间振幅（有 high/low 才算；板块无日K，保持 NaN）
+    amp = pd.Series(np.nan, index=close.columns)
+    if high is not None and low is not None:
+        hi = high.iloc[i0:i1 + 1].max()
+        lo = low.iloc[i0:i1 + 1].min()
+        amp = (hi - lo) / base.where(base > 0) * 100
+
+    # 量价强度：区间日均额 / 区间前 60 日日均额
+    strength = pd.Series(np.nan, index=close.columns)
+    flow = pd.Series(np.nan, index=close.columns)
+    if amount is not None:
+        i_prev = max(0, i0 - 60)
+        base_avg = amount.iloc[i_prev:i0].mean() if i0 > 0 else amount.iloc[:1].mean()
+        days = n_days.replace(0, np.nan)
+        vol_factor = (amt / days) / base_avg.where(base_avg > 0)
+        strength = pct * vol_factor * pct.map(lambda v: 1.0 if (v or 0) >= 0 else 0.5)
+        flow = (amt / 1e8) * pct
+
+    out = pd.DataFrame({"pct": pct, "amount": amt, "n_days": n_days,
+                        "amp": amp, "strength": strength, "flow": flow})
     out.index.name = "code"
     return out
 
 
 def aggregate(stats: pd.DataFrame, members: Mapping[str, Iterable[str]],
               min_members: int = 1) -> List[Dict]:
-    """按成分把个股统计聚合成分组统计（等权涨跌幅 + 求和成交额）。"""
+    """按成分把个股统计聚合成分组统计（等权涨跌幅 + 求和成交额）。
+
+    板块**没有日K**，故 amp（振幅）一律为 None（报告里标注 N/A，不编造）。
+    strength / flow 由成分的等权 pct 与求和成交额推算，口径与个股一致。
+    """
     pct = stats["pct"]
     amt = stats["amount"]
     rows: List[Dict] = []
@@ -77,12 +107,25 @@ def aggregate(stats: pd.DataFrame, members: Mapping[str, Iterable[str]],
         a = amt.reindex(idx).dropna()
         if p.empty and a.empty:
             continue
+        p_mean = float(p.mean()) if len(p) else None
+        a_sum = float(a.sum()) if len(a) else None
+        strength = None
+        if len(p) and len(a):
+            st = stats["strength"].reindex(idx).dropna()
+            if len(st):
+                strength = float(st.mean())
+        flow = None
+        if a_sum is not None and p_mean is not None:
+            flow = round(a_sum / 1e8 * p_mean, 2)
         rows.append({
             "name": name,
-            "pct": float(p.mean()) if len(p) else None,
-            "amount": float(a.sum()) if len(a) else None,
+            "pct": p_mean,
+            "amount": a_sum,
             "n": int(len(p)) if len(p) else int(len(a)),
             "n_members": int(len(idx)),
+            "amp": None,
+            "strength": strength,
+            "flow": flow,
         })
     return rows
 

@@ -407,6 +407,31 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as e:  # noqa: BLE001
                 return self._json({"error": "range 失败：%s: %s"
                                             % (type(e).__name__, e)}, 500)
+        if path == "/api/range_export":
+            # 区间统计 → 静态单文件 HTML（表格已渲染，离线/微信可看）
+            try:
+                from urllib.parse import quote
+
+                from src.factors import range_service as RS
+
+                start = (qs.get("start") or [""])[0]
+                end = (qs.get("end") or [""])[0]
+                if not start or not end:
+                    return self._json({"error": "需要 start 与 end"}, 400)
+                fn, body = RS.export_html(
+                    start, end,
+                    dim=(qs.get("dim") or ["industry"])[0],
+                    by=(qs.get("by") or ["pct"])[0],
+                    dir=(qs.get("dir") or ["desc"])[0],
+                    top=int((qs.get("top") or ["200"])[0]))
+                return self._send(200, body, "text/html; charset=utf-8",
+                                  {"Content-Disposition":
+                                   "attachment; filename*=UTF-8''%s" % quote(fn)})
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+            except Exception as e:  # noqa: BLE001
+                return self._json({"error": "range_export 失败：%s: %s"
+                                            % (type(e).__name__, e)}, 500)
         if path == "/api/index_daily":
             try:
                 from src.factors import range_service as RS
