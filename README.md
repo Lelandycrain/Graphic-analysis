@@ -98,6 +98,22 @@ py run.py review --phase post       # 强制某个时段：pre / intra / post / 
 py run.py review --open             # 生成后直接打开 HTML 报告
 ```
 
+### 1.5) 一键「强制取全量数据 + 出深度报告」
+
+需要**当天/某天数据完整无缺**时（例如换机器、清库后、或怀疑某表缺失），改用这一条：
+
+```bash
+py refresh_review.py                    # 今天：①近10日全A日线 → ②强制刷新当日全部预取项 → ③深度复盘(自动打开)
+py refresh_review.py 20261207           # 指定日期
+py refresh_review.py 20261207 --phase post --no-open
+py refresh_review.py --dry-run          # 只打印三步命令，不执行（秒回）
+py refresh_review.py --no-dump          # 跳过①（平时没必要重下 dump）
+py refresh_review.py --no-backfill      # 跳过②
+```
+
+三步含义见脚本头部注释；第②步等价于 `py run.py backfill --force --days 1 --segment after`，
+第③步等价于 `py run.py review <日期> --phase post --deep`。
+
 产物一律 **txt + md + html** 三份同源（`output/`）：
 
 | 时段 | 前缀 | 说明 |
