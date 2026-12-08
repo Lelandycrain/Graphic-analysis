@@ -1503,7 +1503,8 @@ def _recent_trade_days(n: int = 1) -> list:
 
 
 def startup_backfill(max_items: int = 200, days: int = 1,
-                     segment: Optional[str] = None) -> Dict[str, Any]:
+                     segment: Optional[str] = None,
+                     force: bool = False, dry_run: bool = False) -> Dict[str, Any]:
     """启动补齐（**原子层预取规则在此判定**）：
 
     ① 按**当前时段**（11 段；周末=weekly）补最近 days 个交易日的可预取项；
@@ -1531,12 +1532,16 @@ def startup_backfill(max_items: int = 200, days: int = 1,
             summary["items"] += 1
             # 池类在「收盘/盘后/隔夜/周末」段必须重取并整日替换：
             # 盘中写入的实时快照不能当作定稿（否则炸板股会留在涨停池）
-            force = item in POOL_ITEMS and seg in FINAL_SEGMENTS
-            if not force and _task_get(d, item) == "fetched":
+            # force=True：无视 fetched 状态，**全部重取**（强制刷新整库当日数据）
+            force_pool = item in POOL_ITEMS and seg in FINAL_SEGMENTS
+            if not (force or force_pool) and _task_get(d, item) == "fetched":
                 summary["skipped"] += 1
                 continue
+            if dry_run:
+                summary["done"] += 1
+                continue
             try:
-                _fetch_and_store(item, d, replace=force)
+                _fetch_and_store(item, d, replace=(force_pool or (force and item in POOL_ITEMS)))
                 summary["done"] += 1
             except Exception:  # noqa: BLE001
                 summary["failed"] += 1
@@ -1550,6 +1555,9 @@ def startup_backfill(max_items: int = 200, days: int = 1,
     for td, item in rows:
         if item not in DATA_ITEMS:
             summary["skipped"] += 1
+            continue
+        if dry_run:
+            summary["done"] += 1
             continue
         try:
             _fetch_and_store(item, td, replace=(item in POOL_ITEMS and seg in FINAL_SEGMENTS))
